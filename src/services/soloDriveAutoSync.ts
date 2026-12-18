@@ -2,7 +2,7 @@
  * MotoAtlas 3 — Sincronização Blindada com o Google Drive (Ponto 2.4) & Contrato Secção 3
  *
  * Premissas Inegociáveis cumpridas:
- * - Compatível estritamente com Safari / WebKit iOS 15.8.8 (fetch padrão + FormData/multipart manual,
+ * - Compatível estritamente com Safari / WebKit iOS 15.8.8 (fetch padrão + multipart manual,
  *   IndexedDB nativo e fallback seguro de UUIDv4 sem depender de `crypto.randomUUID()`).
  * - Arquitetura Local-First: gravação contínua a 1 Hz em IndexedDB (`RECORDING`), resistente a
  *   fecho acidental do Safari.
@@ -279,32 +279,35 @@ export function buildGpxFromBlackBoxLog(log: MotoAtlasBlackBoxLogV3): string {
     .map((pt) => {
       const pointTime = new Date(startMs + pt.t * 1000).toISOString();
       const speedMs = (pt.speedKmh / 3.6).toFixed(2);
-      return `      <trkpt lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}">
-        <ele>${pt.alt.toFixed(1)}</ele>
-        <time>${pointTime}</time>
-        <extensions>
-          <speed>${speedMs}</speed>
-          <course>${pt.heading.toFixed(1)}</course>
-          <lean>${pt.leanAngleDeg.toFixed(1)}</lean>
-        </extensions>
-      </trkpt>`;
+      return [
+        `      <trkpt lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}">`,
+        `        <ele>${pt.alt.toFixed(1)}</ele>`,
+        `        <time>${pointTime}</time>`,
+        '        <extensions>',
+        `          <speed>${speedMs}</speed>`,
+        `          <course>${pt.heading.toFixed(1)}</course>`,
+        `          <lean>${pt.leanAngleDeg.toFixed(1)}</lean>`,
+        '        </extensions>',
+        '      </trkpt>',
+      ].join('\n');
     })
-    .join('
-');
+    .join('\n');
 
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="MotoAtlas 3 Blackbox v3.0.0" xmlns="http://www.topografix.com/GPX/1/1">
-  <metadata>
-    <name>${escapeXml(`MotoAtlas_${log.rideId}`)}</name>
-    <time>${log.summary.startTime}</time>
-  </metadata>
-  <trk>
-    <name>${escapeXml(`${log.bike.brand} ${log.bike.model} (${log.riderProfile})`)}</name>
-    <trkseg>
-${trkpts}
-    </trkseg>
-  </trk>
-</gpx>`;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<gpx version="1.1" creator="MotoAtlas 3 Blackbox v3.0.0" xmlns="http://www.topografix.com/GPX/1/1">',
+    '  <metadata>',
+    `    <name>${escapeXml(`MotoAtlas_${log.rideId}`)}</name>`,
+    `    <time>${log.summary.startTime}</time>`,
+    '  </metadata>',
+    '  <trk>',
+    `    <name>${escapeXml(`${log.bike.brand} ${log.bike.model} (${log.riderProfile})`)}</name>`,
+    '    <trkseg>',
+    trkpts,
+    '    </trkseg>',
+    '  </trk>',
+    '</gpx>',
+  ].join('\n');
 }
 
 /**
@@ -578,8 +581,7 @@ async function uploadMultipartFileAndVerify(params: {
     '',
     content,
     `--${boundary}--`,
-  ].join('
-');
+  ].join('\r\n');
 
   const uploadResp = await fetch(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size',
