@@ -18,12 +18,20 @@ export type BikeBrandId =
 
 export type MotorcycleUsageMode = 'URBAN' | 'TOURING';
 
+export type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'UNKNOWN';
+
+export type UrbanAgilityLevel = 'CONSERVATIVE' | 'MODERATE' | 'AGILE';
+
 export type OfflineMapTheme = 'TACTICAL_DARK' | 'DAYLIGHT_HIGH_CONTRAST' | 'MILITARY_TOPO';
 
 export type MapCameraPerspective = '2D_NORTH' | '3D_TACTICAL' | 'BIRD_VIEW' | 'MILITARY_CHART';
 
 export interface RiderSettings {
   riderAlias: string;
+  bloodType?: BloodType;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  urbanFilteringAgility?: UrbanAgilityLevel;
   preferredRouteProfile: 'AI_SMART' | 'FAST' | 'NORMAL' | 'TOURING';
   avoidTollsByDefault: boolean;
   avoidUnpavedRoads: boolean;
@@ -72,17 +80,20 @@ export interface ApplicationSettings {
   };
 }
 
+export interface OfflineRegionEntry {
+  regionId: string;
+  displayName: string;
+  fileName: string;
+  sizeBytes: number;
+  downloadedAtISO: string;
+  isVerified: boolean;
+}
+
 export interface OfflineCartographySettings {
   preferOfflinePmtiles: boolean;
+  strictOfflineMode?: boolean;
   activePmtilesFileName: string | null;
-  availableRegions: Array<{
-    regionId: string;
-    displayName: string;
-    fileName: string;
-    sizeBytes: number;
-    downloadedAtISO: string;
-    isVerified: boolean;
-  }>;
+  availableRegions: OfflineRegionEntry[];
   mapTheme: OfflineMapTheme;
   cameraPerspective: MapCameraPerspective;
   oversizedHudControls: boolean;
@@ -105,6 +116,10 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
   updatedAtISO: new Date().toISOString(),
   rider: {
     riderAlias: 'Rider',
+    bloodType: 'UNKNOWN',
+    emergencyContactName: '',
+    emergencyContactPhone: '',
+    urbanFilteringAgility: 'MODERATE',
     preferredRouteProfile: 'AI_SMART',
     avoidTollsByDefault: false,
     avoidUnpavedRoads: true,
@@ -131,7 +146,7 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
     },
     bluetoothAudioPrewarm: {
       enabled: true,
-      prewarmLeadTimeMs: 350,
+      prewarmLeadTimeMs: 400,
     },
     blackboxRecording: {
       autoStartOnIgnitionOrMotion: true,
@@ -150,6 +165,7 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
   },
   cartography: {
     preferOfflinePmtiles: true,
+    strictOfflineMode: false,
     activePmtilesFileName: null,
     availableRegions: [],
     mapTheme: 'TACTICAL_DARK',
