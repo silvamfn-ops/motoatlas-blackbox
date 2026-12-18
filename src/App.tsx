@@ -65,7 +65,7 @@ export function App() {
 
       telemetryEngine.atualizarContextoAlertas({
         radares: combinados,
-        pontosNegros: PONTOS_NEGROS_ANSR_PT,
+        pontosNegros: PONTOS_NEGROS_ANSR,
         incidentes: [],
       });
 
@@ -159,7 +159,7 @@ export function App() {
         estiloMapa={estiloMapa}
         perspetivaMapa={perspetivaMapa}
         radares={radaresTotais}
-        pontosNegros={PONTOS_NEGROS_ANSR_PT}
+        pontosNegros={PONTOS_NEGROS_ANSR}
         incidentes={[]}
         onLongPressMapa={(c) => void marcarRadarAqui(c)}
       />
@@ -178,7 +178,7 @@ export function App() {
           </span>
           <span className="text-xs text-slate-500">|</span>
           <span className="text-xs font-semibold text-emerald-400">
-            {radaresTotais.length} Radares · {PONTOS_NEGROS_ANSR_PT.length} ANSR
+            {radaresTotais.length} Radares · {PONTOS_NEGROS_ANSR.length} ANSR
           </span>
         </div>
 
