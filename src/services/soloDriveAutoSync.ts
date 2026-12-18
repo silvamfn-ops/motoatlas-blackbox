@@ -48,9 +48,16 @@ export interface SyncCycleReport {
   }>;
 }
 
-/**
- * Gerador UUIDv4 compatível com Safari iOS 15.8.8 (mesmo em contexto HTTP ou WebView).
- */
+function resolveExportGpxPreference(settings: MotoAtlasSettings): boolean {
+  const raw = settings as unknown as {
+    appBlackbox?: { exportGpxAlongsideJson?: boolean };
+    blackbox?: { exportGpxAlongsideJson?: boolean };
+  };
+  return Boolean(
+    raw.appBlackbox?.exportGpxAlongsideJson ?? raw.blackbox?.exportGpxAlongsideJson ?? false
+  );
+}
+
 export function generateSafeUuidV4(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -136,10 +143,6 @@ export async function listAllStoredRides(): Promise<StoredBlackBoxRideRecord[]> 
   }
 }
 
-/**
- * Normaliza e valida um objeto garantindo 100% de conformidade com o contrato
- * `MotoAtlasBlackBoxLog v3.0` (Secção 3) para leitura no MotoAtlas Replay.
- */
 export function buildCompliantBlackBoxLogV3(
   raw: Partial<MotoAtlasBlackBoxLogV3> & { rideId: string }
 ): MotoAtlasBlackBoxLogV3 {
@@ -263,9 +266,6 @@ export function buildCompliantBlackBoxLogV3(
   };
 }
 
-/**
- * Gera um ficheiro GPX 1.1 válido a partir do `MotoAtlasBlackBoxLog v3.0` (exportação opcional).
- */
 export function buildGpxFromBlackBoxLog(log: MotoAtlasBlackBoxLogV3): string {
   const startMs = Date.parse(log.summary.startTime) || Date.now();
   const escapeXml = (str: string) =>
@@ -310,9 +310,6 @@ export function buildGpxFromBlackBoxLog(log: MotoAtlasBlackBoxLogV3): string {
   ].join('\n');
 }
 
-/**
- * ESTADO 1 (`RECORDING`): Inicia uma nova sessão de Caixa Negra diretamente no IndexedDB.
- */
 export async function startBlackBoxRecordingSession(params: {
   settings: MotoAtlasSettings;
   routeMode?: string;
@@ -362,17 +359,13 @@ export async function startBlackBoxRecordingSession(params: {
     uploadedByteSize: 0,
     lastError: null,
     retryCount: 0,
-    includeGpxExport: Boolean(params.settings.blackbox.exportGpxAlongsideJson),
+    includeGpxExport: resolveExportGpxPreference(params.settings),
     payload,
   };
 
   return putRideRecord(record);
 }
 
-/**
- * ESTADO 1 (`RECORDING`): Grava ponto telemétrico a 1 Hz (ou alerta / snapshot ambiental)
- * diretamente no IndexedDB para resistir a fecho acidental do Safari no iOS 15.8.8.
- */
 export async function appendBlackBoxTelemetryTick(params: {
   rideId: string;
   point?: BlackBoxTelemetryPoint;
@@ -414,10 +407,6 @@ export async function appendBlackBoxTelemetryTick(params: {
   await putRideRecord(existing);
 }
 
-/**
- * TRANSIÇÃO `RECORDING` -> `READY_TO_SYNC`:
- * Empacota a viagem concluída no schema `MotoAtlasBlackBoxLog v3.0` localmente no IndexedDB.
- */
 export async function finalizeRideToReadyToSync(params: {
   rideId: string;
   endTimeISO?: string;
@@ -465,10 +454,6 @@ export async function finalizeRideToReadyToSync(params: {
   return putRideRecord(updated);
 }
 
-/**
- * Recupera sessões que ficaram em `RECORDING` ou presas em `UPLOADING` após fecho
- * inesperado do Safari iOS, promovendo-as com segurança para `READY_TO_SYNC`.
- */
 export async function recoverInterruptedBlackBoxSessions(): Promise<number> {
   const all = await listAllStoredRides();
   let recoveredCount = 0;
@@ -484,7 +469,6 @@ export async function recoverInterruptedBlackBoxSessions(): Promise<number> {
       recoveredCount++;
     } else if (ride.state === 'RECORDING') {
       const lastUpdateMs = Date.parse(ride.updatedAtISO) || 0;
-      // Se não há ticks há mais de 3 minutos, fecha e empacota a gravação interrompida
       if (Date.now() - lastUpdateMs > 3 * 60 * 1000) {
         await finalizeRideToReadyToSync({ rideId: ride.rideId });
         recoveredCount++;
@@ -495,9 +479,6 @@ export async function recoverInterruptedBlackBoxSessions(): Promise<number> {
   return recoveredCount;
 }
 
-/**
- * Garante a existência da pasta dedicada `MotoAtlas_Logs` na raiz do Google Drive do utilizador.
- */
 async function ensureMotoAtlasLogsFolder(accessToken: string): Promise<string> {
   const query = encodeURIComponent(
     `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
@@ -549,12 +530,6 @@ async function ensureMotoAtlasLogsFolder(accessToken: string): Promise<string> {
   return created.id;
 }
 
-/**
- * Envia um ficheiro para o Google Drive via `uploadType=multipart` e valida estritamente:
- * - HTTP 200
- * - `file.id` não vazio
- * - `size > 0` bytes
- */
 async function uploadMultipartFileAndVerify(params: {
   accessToken: string;
   folderId: string;
@@ -595,7 +570,6 @@ async function uploadMultipartFileAndVerify(params: {
     }
   );
 
-  // Regra de Ouro Secção 2.4: Só aceita HTTP 200 com file.id válido e tamanho > 0 bytes
   if (uploadResp.status !== 200) {
     throw new Error(`Upload rejeitado pelo Google Drive (HTTP ${uploadResp.status}).`);
   }
@@ -617,10 +591,6 @@ async function uploadMultipartFileAndVerify(params: {
   return { fileId, verifiedSizeBytes };
 }
 
-/**
- * TRANSIÇÃO `READY_TO_SYNC` -> `UPLOADING` -> `VERIFIED`:
- * Sincroniza uma viagem específica com o Google Drive na pasta `MotoAtlas_Logs`.
- */
 export async function syncSingleRideToGoogleDrive(
   rideId: string,
   tokenProvider: OAuthTokenProvider
@@ -634,7 +604,6 @@ export async function syncSingleRideToGoogleDrive(
     return record;
   }
 
-  // 1. Transição para `UPLOADING`
   const uploadingRecord: StoredBlackBoxRideRecord = {
     ...record,
     state: 'UPLOADING',
@@ -644,7 +613,6 @@ export async function syncSingleRideToGoogleDrive(
   await putRideRecord(uploadingRecord);
 
   try {
-    // 2. Validação prévia do token OAuth (com renovação silenciosa se expirado)
     let accessToken = await tokenProvider.getValidAccessToken(false);
     if (!accessToken) {
       accessToken = await tokenProvider.getValidAccessToken(true);
@@ -653,7 +621,6 @@ export async function syncSingleRideToGoogleDrive(
       throw new Error('Token OAuth Google Drive ausente ou expirado.');
     }
 
-    // 3. Garante pasta `MotoAtlas_Logs` e valida contrato `MotoAtlasBlackBoxLog v3.0`
     const folderId = await ensureMotoAtlasLogsFolder(accessToken);
     const compliantJsonObj = buildCompliantBlackBoxLogV3(uploadingRecord.payload);
     const jsonString = JSON.stringify(compliantJsonObj, null, 2);
@@ -663,7 +630,6 @@ export async function syncSingleRideToGoogleDrive(
       .replace(/[:T]/g, '-');
     const baseFileName = `MotoAtlas3_${datePrefix}_${compliantJsonObj.rideId.slice(0, 8)}`;
 
-    // 4. Envio multipart do JSON v3.0 + verificação estrita HTTP 200 + id + size > 0
     const jsonUpload = await uploadMultipartFileAndVerify({
       accessToken,
       folderId,
@@ -672,7 +638,6 @@ export async function syncSingleRideToGoogleDrive(
       content: jsonString,
     });
 
-    // 5. Envio opcional do ficheiro `.gpx` complementar
     let gpxFileId: string | null = uploadingRecord.driveGpxFileId;
     if (uploadingRecord.includeGpxExport) {
       const gpxContent = buildGpxFromBlackBoxLog(compliantJsonObj);
@@ -686,7 +651,6 @@ export async function syncSingleRideToGoogleDrive(
       gpxFileId = gpxUpload.fileId;
     }
 
-    // 6. Transição definitiva para `VERIFIED` com retenção local de segurança de 7 dias
     const verifiedAtISO = new Date().toISOString();
     const eligibleForPurgeAfterISO = new Date(
       Date.now() + SEVEN_DAYS_MS
@@ -721,11 +685,6 @@ export async function syncSingleRideToGoogleDrive(
   }
 }
 
-/**
- * Limpa do IndexedDB apenas registos que estejam em `VERIFIED` (com `driveJsonFileId`
- * e `uploadedByteSize > 0` confirmados) E cujo prazo de retenção de segurança de 7 dias
- * já tenha expirado.
- */
 export async function purgeVerifiedRidesPastRetention(
   retentionDays = 7
 ): Promise<number> {
@@ -762,12 +721,6 @@ export async function purgeVerifiedRidesPastRetention(
   return purged;
 }
 
-/**
- * Executa um ciclo completo de sincronização em segundo plano:
- * 1) Recupera sessões interrompidas;
- * 2) Envia todas as viagens em `READY_TO_SYNC` para `MotoAtlas_Logs` no Google Drive;
- * 3) Purga apenas viagens `VERIFIED` com mais de 7 dias.
- */
 export async function runSoloDriveAutoSyncCycle(
   tokenProvider: OAuthTokenProvider,
   retentionDays = 7
@@ -785,7 +738,6 @@ export async function runSoloDriveAutoSyncCycle(
     details: [],
   };
 
-  // Se estiver offline no Safari, não consome tentativas de retry
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return report;
   }
