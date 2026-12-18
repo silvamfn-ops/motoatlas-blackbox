@@ -3,11 +3,11 @@ import {
   getAppSettings,
   openLocalDatabase,
   recoverInterruptedSessions,
-  type AppSettingsRecord,
 } from '../db/localDatabase';
+import type { MotoAtlasSettings } from '../types/settings';
 
 export interface SplashBootResult {
-  settings: AppSettingsRecord;
+  settings: MotoAtlasSettings;
   offlineMaps: string[];
   recoveredSessionsCount: number;
 }
@@ -325,7 +325,6 @@ async function detectAvailableOfflineMaps(
     maps.push(configuredMapName.trim());
   }
 
-  // 1. Verificar ficheiros .pmtiles guardados na Cache API (Service Worker / iOS Safari)
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {
       const cacheNames = await window.caches.keys();
@@ -346,7 +345,6 @@ async function detectAvailableOfflineMaps(
     }
   }
 
-  // 2. Verificar índice local de mapas offline registados
   if (typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem('motoatlas_offline_pmtiles');
@@ -392,22 +390,24 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
     async function runBootSequence(): Promise<SplashBootResult | undefined> {
       try {
-        // 1. Inicializar IndexedDB (motoatlas_blackbox_v3)
         await openLocalDatabase();
 
-        // 2. Ler definições guardadas (marca/modelo da mota, mapa offline, auto-upload)
         const settings = await getAppSettings();
+        const resolvedBrand =
+          settings.motorcycle.brand === 'OTHER'
+            ? settings.motorcycle.customBrandName || 'OTHER'
+            : settings.motorcycle.brand;
+
         if (!cancelled) {
-          setMarcaMota(settings.marcaMota);
-          setModeloMota(settings.modeloMota);
+          setMarcaMota(resolvedBrand);
+          setModeloMota(settings.motorcycle.model);
           setStatusLabel('A verificar sessões e mapas offline (.pmtiles)...');
           setProgressPct(60);
         }
 
-        // 3. Recuperar eventuais gravações interrompidas e verificar mapas offline
         const [recoveredSessions, offlineMaps] = await Promise.all([
-          recoverInterruptedSessions(settings.autoUploadGoogleDrive),
-          detectAvailableOfflineMaps(settings.offlinePmtilesName),
+          recoverInterruptedSessions(),
+          detectAvailableOfflineMaps(settings.cartography.activePmtilesFileName),
         ]);
 
         if (!cancelled) {
@@ -457,12 +457,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-12 text-white select-none"
       style={{ backgroundColor: '#0A0E14' }}
     >
-      {/* Cabeçalho técnico */}
       <div className="text-[11px] font-bold tracking-[0.26em] uppercase text-slate-500">
         TELEMETRIC BLACKBOX SYSTEM
       </div>
 
-      {/* Centro: Logótipo MotoAtlas Blackbox + Emblema Dinâmico da Marca da Mota */}
       <div className="flex flex-col items-center text-center gap-6">
         <div className="relative flex items-center justify-center w-28 h-28 rounded-3xl bg-[#111722] border border-emerald-500/35 shadow-[0_0_48px_rgba(16,185,129,0.22)]">
           <svg
@@ -510,7 +508,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           </p>
         </div>
 
-        {/* Emblema SVG Dinâmico da Marca da Mota Guardada em app_settings */}
         <div className="mt-2 flex items-center gap-3.5 px-5 py-3 rounded-2xl bg-[#111722] border border-slate-800/90 shadow-lg">
           <MotoBrandBadgeSVG brand={brandKey} label={marcaMota} />
           <div className="text-left">
@@ -527,7 +524,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         </div>
       </div>
 
-      {/* Barra de progresso (1.8s) */}
       <div className="w-full max-w-xs flex flex-col items-center gap-2.5">
         <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
           <div
