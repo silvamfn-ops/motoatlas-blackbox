@@ -16,7 +16,7 @@ import {
   type PerspetivaMapaTatico,
 } from './components/TacticalMapView';
 import { RADARES_SINCRO_PT, type RadarSINCRO } from './data/radaresPT';
-import { PONTOS_NEGROS_ANSR_PT } from './data/pontosNegrosPT';
+import { PONTOS_NEGROS_ANSR } from './data/pontosNegrosPT';
 import {
   adicionarRadarPessoal,
   carregarConfiguracaoBlackbox,
