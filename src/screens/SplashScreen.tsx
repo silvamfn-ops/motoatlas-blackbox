@@ -317,14 +317,24 @@ const MotoBrandBadgeSVG: React.FC<{ brand: MotoBrandKey; label: string }> = ({
 };
 
 async function detectAvailableOfflineMaps(
-  configuredMapName: string | null
+  settings: MotoAtlasSettings
 ): Promise<string[]> {
   const maps: string[] = [];
 
-  if (configuredMapName && configuredMapName.trim()) {
-    maps.push(configuredMapName.trim());
+  if (
+    settings.cartography.activePmtilesFileName &&
+    settings.cartography.activePmtilesFileName.trim()
+  ) {
+    maps.push(settings.cartography.activePmtilesFileName.trim());
   }
 
+  for (const region of settings.cartography.availableRegions) {
+    if (region.fileName && !maps.includes(region.fileName)) {
+      maps.push(region.fileName);
+    }
+  }
+
+  // Verificar ficheiros .pmtiles guardados na Cache API (Service Worker / iOS Safari)
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {
       const cacheNames = await window.caches.keys();
@@ -345,6 +355,7 @@ async function detectAvailableOfflineMaps(
     }
   }
 
+  // Verificar índice local de mapas offline registados
   if (typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem('motoatlas_offline_pmtiles');
@@ -390,8 +401,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
     async function runBootSequence(): Promise<SplashBootResult | undefined> {
       try {
+        // 1. Inicializar IndexedDB (motoatlas_blackbox_v3)
         await openLocalDatabase();
 
+        // 2. Ler definições guardadas (MotoAtlasSettings v3.0.0)
         const settings = await getAppSettings();
         const resolvedBrand =
           settings.motorcycle.brand === 'OTHER'
@@ -405,9 +418,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           setProgressPct(60);
         }
 
+        // 3. Recuperar sessões interrompidas e verificar mapas offline disponíveis
         const [recoveredSessions, offlineMaps] = await Promise.all([
           recoverInterruptedSessions(),
-          detectAvailableOfflineMaps(settings.cartography.activePmtilesFileName),
+          detectAvailableOfflineMaps(settings),
         ]);
 
         if (!cancelled) {
@@ -457,19 +471,21 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-12 text-white select-none"
       style={{ backgroundColor: '#0A0E14' }}
     >
+      {/* Cabeçalho técnico */}
       <div className="text-[11px] font-bold tracking-[0.26em] uppercase text-slate-500">
         TELEMETRIC BLACKBOX SYSTEM
       </div>
 
+      {/* Centro: Logótipo MotoAtlas 3 + Emblema Dinâmico da Marca da Mota */}
       <div className="flex flex-col items-center text-center gap-6">
         <div className="relative flex items-center justify-center w-28 h-28 rounded-3xl bg-[#111722] border border-emerald-500/35 shadow-[0_0_48px_rgba(16,185,129,0.22)]">
           <svg
             viewBox="0 0 80 80"
             className="w-20 h-20"
-            aria-label="Logótipo MotoAtlas Blackbox"
+            aria-label="Logótipo MotoAtlas 3"
           >
             <defs>
-              <linearGradient id="motoAtlasBlackboxGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <linearGradient id="motoAtlas3Grad" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#34D399" />
                 <stop offset="100%" stopColor="#059669" />
               </linearGradient>
@@ -479,7 +495,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               cy="40"
               r="34"
               fill="none"
-              stroke="url(#motoAtlasBlackboxGrad)"
+              stroke="url(#motoAtlas3Grad)"
               strokeWidth="2.2"
               strokeDasharray="160 18"
             />
@@ -495,19 +511,20 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           </svg>
 
           <span className="absolute -bottom-2.5 px-2.5 py-0.5 rounded-full bg-emerald-500 text-[#0A0E14] text-[10px] font-black tracking-widest uppercase">
-            BLACKBOX
+            V3.0
           </span>
         </div>
 
         <div>
           <h1 className="text-3xl font-black tracking-tight text-white">
-            MotoAtlas <span className="text-emerald-400">Blackbox</span>
+            MotoAtlas <span className="text-emerald-400">3</span>
           </h1>
           <p className="mt-1 text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
-            Navegação Tática &amp; Telemetria 1 Hz
+            Navegação Tática &amp; Caixa Negra
           </p>
         </div>
 
+        {/* Emblema SVG Dinâmico da Marca da Mota Guardada em app_settings */}
         <div className="mt-2 flex items-center gap-3.5 px-5 py-3 rounded-2xl bg-[#111722] border border-slate-800/90 shadow-lg">
           <MotoBrandBadgeSVG brand={brandKey} label={marcaMota} />
           <div className="text-left">
@@ -524,6 +541,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         </div>
       </div>
 
+      {/* Barra de progresso (1.8s) */}
       <div className="w-full max-w-xs flex flex-col items-center gap-2.5">
         <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
           <div
