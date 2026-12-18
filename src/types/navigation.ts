@@ -32,7 +32,6 @@ export interface NavigationStep {
   roundaboutExit?: number;
   speedLimitKmh?: number | null;
   coordinates: [number, number]; // [lon, lat]
-  /** Indica se a via exige atenção extra para filtragem urbana ou piso degradado */
   motorcycleAdvisory?: string;
 }
 
@@ -57,12 +56,11 @@ export interface CalculatedRouteOption {
   summary: string;
   totalDistanceKm: number;
   estimatedDurationSec: number;
-  /** ETA ajustado pelo histórico local de corredores (corridor_history) */
   smartEtaDurationSec: number;
   hasTolls: boolean;
   highwaySharePct: number;
-  scenicScore: number; // 0..100
-  geometry: Array<[number, number]>; // [lon, lat]
+  scenicScore: number;
+  geometry: Array<[number, number]>;
   steps: NavigationStep[];
   aiCopilotNotes?: string;
 }

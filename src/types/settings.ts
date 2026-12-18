@@ -22,9 +22,6 @@ export type OfflineMapTheme = 'TACTICAL_DARK' | 'DAYLIGHT_HIGH_CONTRAST' | 'MILI
 
 export type MapCameraPerspective = '2D_NORTH' | '3D_TACTICAL' | 'BIRD_VIEW' | 'MILITARY_CHART';
 
-/**
- * 1. Configurações do Motociclista
- */
 export interface RiderSettings {
   riderAlias: string;
   preferredRouteProfile: 'AI_SMART' | 'FAST' | 'NORMAL' | 'TOURING';
@@ -32,14 +29,10 @@ export interface RiderSettings {
   avoidUnpavedRoads: boolean;
   speedExcessToleranceKmh: number;
   voiceCopilotEnabled: boolean;
-  voiceSpeechRate: number; // 0.85 .. 1.35
-  /** Evita repetir o nome da via se o condutor permanecer na mesma estrada */
+  voiceSpeechRate: number;
   suppressRedundantRoadNames: boolean;
 }
 
-/**
- * 2. Configurações do Motociclo
- */
 export interface MotorcycleSettings {
   brand: BikeBrandId;
   customBrandName?: string;
@@ -53,29 +46,22 @@ export interface MotorcycleSettings {
   hasPassenger: boolean;
 }
 
-/**
- * 3. Configurações da Aplicação (Sensores, Bluetooth, Caixa Negra e Google Drive)
- */
 export interface ApplicationSettings {
-  /** Calibração do ponto zero (0°) de inclinação com a mota na vertical */
   sensorCalibration: {
     zeroRollOffsetDeg: number;
     zeroPitchOffsetDeg: number;
     calibratedAtISO: string | null;
   };
-  /** Pré-aquecimento de áudio Bluetooth / intercomunicador antes de falar */
   bluetoothAudioPrewarm: {
     enabled: boolean;
-    prewarmLeadTimeMs: number; // ex.: 350ms de tom silencioso antes da síntese de voz
+    prewarmLeadTimeMs: number;
   };
-  /** Caixa Negra 1 Hz */
   blackboxRecording: {
     autoStartOnIgnitionOrMotion: boolean;
     autoStartMinSpeedKmh: number;
     autoStopIdleSeconds: number;
     keepScreenAwake: boolean;
   };
-  /** Integração Google Drive para arquivo automático de logs JSON/GPX */
   googleDriveSync: {
     enabled: boolean;
     autoUploadOnRideEnd: boolean;
@@ -86,9 +72,6 @@ export interface ApplicationSettings {
   };
 }
 
-/**
- * 4. Configurações de Cartografia Offline (.pmtiles)
- */
 export interface OfflineCartographySettings {
   preferOfflinePmtiles: boolean;
   activePmtilesFileName: string | null;
@@ -102,16 +85,12 @@ export interface OfflineCartographySettings {
   }>;
   mapTheme: OfflineMapTheme;
   cameraPerspective: MapCameraPerspective;
-  /** Escala aumentada (+30%) dos indicadores de velocidade e direção para leitura com luvas */
   oversizedHudControls: boolean;
   showSincroRadars: boolean;
   showAnsrBlackSpots: boolean;
   radarAlertDistanceMeters: number;
 }
 
-/**
- * Agregador completo das definições persistidas do MotoAtlas 3
- */
 export interface MotoAtlasSettings {
   schemaVersion: '3.0.0';
   updatedAtISO: string;

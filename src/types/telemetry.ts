@@ -79,16 +79,15 @@ export interface BlackBoxAppAlert {
  * Frame telemétrico amostrado a 1 Hz na Caixa Negra.
  */
 export interface TelemetryTrackPoint1Hz {
-  /** Unix timestamp (ms) ou offset relativo conforme ciclo 1 Hz */
   t: number;
   lat: number;
   lon: number;
   alt: number | null;
   speedKmh: number;
-  heading: number; // 0..359 graus
-  leanAngleDeg: number; // Negativo = esquerda, Positivo = direita
-  accelLongG: number; // Negativo = travagem, Positivo = aceleração
-  accelLatG: number; // Força G lateral em curva
+  heading: number;
+  leanAngleDeg: number;
+  accelLongG: number;
+  accelLatG: number;
   roadName: string;
   speedLimitKmh: number | null;
   trafficLevel: TrafficLevel;
