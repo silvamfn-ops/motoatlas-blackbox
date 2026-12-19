@@ -240,7 +240,7 @@ export const OfflineMapsTab: React.FC<OfflineMapsTabProps> = ({
   };
 
   const totalUsedBytes = regioes.reduce((acc, item) => acc + (item.tamanhoBytes || 0), 0);
-  const quotaBytes = 1536 * 1024 * 1024; // 1.5 GB referência segura Safari iOS 15.8.8
+  const quotaBytes = 1536 * 1024 * 1024;
   const usagePct = Math.min(100, Math.round((totalUsedBytes / quotaBytes) * 100));
   const strictOffline = Boolean(cartography.strictOfflineMode);
 

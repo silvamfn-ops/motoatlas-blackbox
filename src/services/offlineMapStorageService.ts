@@ -13,7 +13,11 @@
  */
 
 import { FileSource, PMTiles, Protocol } from 'pmtiles';
-import type * as maplibregl from 'maplibre-gl';
+import maplibregl from 'maplibre-gl';
+
+export type MapLibreProtocolRegistrar = {
+  addProtocol: typeof maplibregl.addProtocol;
+};
 
 export interface RegiaoOfflinePMTiles {
   id: string;
@@ -242,10 +246,11 @@ function inferirNomeRegiao(nomeFicheiro: string, nomeExplicit?: string): string 
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-function garantirProtocoloRegistado(maplibreModule: typeof maplibregl): Protocol {
+function garantirProtocoloRegistado(registrar?: MapLibreProtocolRegistrar): Protocol {
   if (!pmtilesProtocolInstance) {
     pmtilesProtocolInstance = new Protocol();
-    maplibreModule.addProtocol('pmtiles', pmtilesProtocolInstance.tile);
+    const target = registrar ?? maplibregl;
+    target.addProtocol('pmtiles', pmtilesProtocolInstance.tile);
   }
   return pmtilesProtocolInstance;
 }
@@ -255,7 +260,7 @@ function garantirProtocoloRegistado(maplibreModule: typeof maplibregl): Protocol
  * guardadas anteriormente no IndexedDB do iPhone (sem duplicar leitura em memória).
  */
 export async function inicializarProtocoloPMTiles(
-  maplibreModule: typeof maplibregl
+  maplibreModule?: MapLibreProtocolRegistrar
 ): Promise<RegiaoOfflinePMTiles[]> {
   garantirProtocoloRegistado(maplibreModule);
 
@@ -277,8 +282,6 @@ export async function inicializarProtocoloPMTiles(
       if (!blob) continue;
 
       try {
-        // FileSource lê apenas os intervalos de bytes pedidos pelo MapLibre (range requests),
-        // mantendo o consumo de RAM mínimo no Safari iOS 15.8.8 mesmo com ficheiros > 300 MB.
         const fileObj = new File([blob], meta.nomeFicheiro, {
           type: 'application/octet-stream',
         });
@@ -309,7 +312,7 @@ export async function inicializarProtocoloPMTiles(
  */
 export async function registarArquivoPMTilesRegiao(
   file: File,
-  maplibreModule: typeof maplibregl,
+  maplibreModule?: MapLibreProtocolRegistrar,
   opcoes?: {
     regiaoId?: string;
     nomeRegiao?: string;
@@ -380,7 +383,7 @@ export async function registarArquivoPMTilesRegiao(
  */
 export async function descarregarRegiaoPMTilesPorUrl(
   url: string,
-  maplibreModule: typeof maplibregl,
+  maplibreModule?: MapLibreProtocolRegistrar,
   opcoes?: {
     regiaoId?: string;
     nomeRegiao?: string;
@@ -503,13 +506,11 @@ export function selecionarArquivoRegiaoParaPosicao(
     });
 
     if (candidatas.length > 0) {
-      // Se a região preferida cobre a posição atual, dá-lhe prioridade
       if (preferredFileName) {
         const matchPref = candidatas.find((c) => c.nomeFicheiro === preferredFileName);
         if (matchPref) return matchPref.nomeFicheiro;
       }
 
-      // Caso contrário, escolhe a região mais específica (menor bounding box)
       candidatas.sort((a, b) => {
         const areaA = a.bounds
           ? (a.bounds[2] - a.bounds[0]) * (a.bounds[3] - a.bounds[1])

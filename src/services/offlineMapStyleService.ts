@@ -9,7 +9,7 @@
  * - Utiliza `pmtiles://<nomeFicheiro>` diretamente registado no `Protocol` do `pmtiles`.
  */
 
-import type * as maplibregl from 'maplibre-gl';
+import type maplibregl from 'maplibre-gl';
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
 import type { MotoAtlasSettings, OfflineMapTheme } from '../types/settings';
 import {
@@ -17,6 +17,7 @@ import {
   inicializarProtocoloPMTiles,
   isPMTilesOfflineAtivo,
   selecionarArquivoRegiaoParaPosicao,
+  type MapLibreProtocolRegistrar,
 } from './offlineMapStorageService';
 
 export interface ResolvedMapStyleResult {
@@ -31,7 +32,7 @@ export const ACTIVE_ROUTE_HALO_LAYER_ID = 'motoatlas-active-route-halo';
 export const ACTIVE_ROUTE_CORE_LAYER_ID = 'motoatlas-active-route-core';
 
 export async function ensurePmtilesProtocol(
-  maplibreglMod: typeof maplibregl
+  maplibreglMod?: MapLibreProtocolRegistrar
 ): Promise<boolean> {
   const restored = await inicializarProtocoloPMTiles(maplibreglMod);
   return restored.length > 0 || true;
@@ -73,7 +74,6 @@ export function buildTacticalVectorStyle(options: {
   const textoCor = isDaylight ? '#0f172a' : '#e2e8f0';
   const textoHalo = isDaylight ? '#ffffff' : '#06090f';
 
-  // Modo 100% Offline sem nenhum pacote .pmtiles instalado ainda: grelha tática limpa sem chamadas de rede
   if (!usarPMTilesOffline && strictOfflineMode) {
     return {
       version: 8,
@@ -89,7 +89,6 @@ export function buildTacticalVectorStyle(options: {
     };
   }
 
-  // Modo Offline .pmtiles (padrão MotoAtlas Solo 2)
   if (usarPMTilesOffline) {
     const roadKind: any = ['coalesce', ['get', 'kind'], ['get', 'pmap:kind'], ['get', 'class']];
     const landuseKind: any = ['coalesce', ['get', 'kind'], ['get', 'pmap:kind'], ['get', 'class']];
@@ -387,7 +386,6 @@ export function buildTacticalVectorStyle(options: {
     };
   }
 
-  // Fallback vetorial gratuito (OpenFreeMap) quando o utilizador ainda não importou nenhum .pmtiles
   const onlineLayers: LayerSpecification[] = [
     {
       id: 'background',
