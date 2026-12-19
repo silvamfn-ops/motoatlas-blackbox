@@ -7,6 +7,7 @@ import {
   type MotoAtlasSettings,
 } from '../../types/settings';
 import {
+  ensureCyanRouteLayers,
   ensurePmtilesProtocol,
   resolveActiveMapStyle,
 } from '../../services/offlineMapStyleService';
@@ -22,6 +23,7 @@ export interface TacticalMapHUDProps {
   gpsAccuracyMeters?: number | null;
   radarsCount?: number;
   ansrCount?: number;
+  activeRouteCoordinates?: Array<[number, number]>;
   activeCriticalAlert?: {
     title: string;
     distanceMeters: number;
@@ -43,6 +45,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   gpsAccuracyMeters = null,
   radarsCount = 22,
   ansrCount = 28,
+  activeRouteCoordinates,
   activeCriticalAlert = null,
   audioMuted = false,
   onToggleAudio,
@@ -50,6 +53,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
   const riderMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const activeStyleKeyRef = useRef<string>('');
+  const latestRouteRef = useRef<Array<[number, number]> | undefined>(activeRouteCoordinates);
 
   const [localSettings, setLocalSettings] = useState<MotoAtlasSettings>(
     externalSettings ?? DEFAULT_MOTOATLAS_SETTINGS
@@ -57,7 +62,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [is3D, setIs3D] = useState<boolean>(false);
   const [currentCoords, setCurrentCoords] = useState<[number, number]>(DEFAULT_LISBON_COORDS);
   const [liveAccuracy, setLiveAccuracy] = useState<number | null>(gpsAccuracyMeters);
-  const [mapSourceBanner, setMapSourceBanner] = useState<string>('A carregar mapa offline...');
+
+  latestRouteRef.current = activeRouteCoordinates;
 
   // Sincroniza settings recebidas por props ou diretamente do IndexedDB (`localDatabase.ts`)
   useEffect(() => {
@@ -76,43 +82,56 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, [externalSettings]);
 
-  // Inicializa o mapa MapLibre GL com o `.pmtiles` ativo em `localDatabase.ts` (zero CARTO)
+  // Inicializa o mapa MapLibre GL com o protocolo `.pmtiles` do MotoAtlas Solo 2
   useEffect(() => {
     if (!mapContainerRef.current) return;
     let disposed = false;
 
-    async function initMap() {
+    async function initOrUpdateMap() {
       await ensurePmtilesProtocol(maplibregl);
       if (disposed || !mapContainerRef.current) return;
 
-      const resolved = resolveActiveMapStyle(localSettings);
-      setMapSourceBanner(resolved.statusBanner);
+      const resolved = resolveActiveMapStyle(localSettings, currentCoords, is3D);
+      const nextStyleKey = `${resolved.mode}:${resolved.activePmtilesFileName ?? 'none'}:${
+        localSettings.cartography.mapTheme
+      }:${is3D}`;
 
       if (mapInstanceRef.current) {
-        mapInstanceRef.current.setStyle(
-          resolved.style as unknown as maplibregl.StyleSpecification
-        );
+        if (activeStyleKeyRef.current !== nextStyleKey) {
+          activeStyleKeyRef.current = nextStyleKey;
+          mapInstanceRef.current.setStyle(resolved.style);
+          mapInstanceRef.current.once('style.load', () => {
+            if (mapInstanceRef.current) {
+              ensureCyanRouteLayers(mapInstanceRef.current, latestRouteRef.current);
+            }
+          });
+        }
         return;
       }
 
+      activeStyleKeyRef.current = nextStyleKey;
       const map = new maplibregl.Map({
         container: mapContainerRef.current,
-        style: resolved.style as unknown as maplibregl.StyleSpecification,
+        style: resolved.style,
         center: currentCoords,
         zoom: 14.5,
-        pitch: 0,
+        pitch: is3D ? 55 : 0,
         bearing: 0,
         attributionControl: false,
       });
 
+      map.on('load', () => {
+        ensureCyanRouteLayers(map, latestRouteRef.current);
+      });
+
       mapInstanceRef.current = map;
 
-      // Marcador tático do motociclo no centro
+      // Marcador tático do motociclo com aura ciano (#00E5FF)
       const markerEl = document.createElement('div');
       markerEl.className =
-        'w-10 h-10 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center shadow-[0_0_24px_rgba(16,185,129,0.55)]';
+        'w-11 h-11 rounded-full bg-cyan-400/20 border-2 border-cyan-300 flex items-center justify-center shadow-[0_0_26px_rgba(0,229,255,0.65)]';
       markerEl.innerHTML = `
-        <svg viewBox="0 0 24 24" class="w-5 h-5 text-emerald-300" fill="currentColor">
+        <svg viewBox="0 0 24 24" class="w-5 h-5 text-cyan-300" fill="currentColor">
           <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
         </svg>
       `;
@@ -122,12 +141,19 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         .addTo(map);
     }
 
-    initMap();
+    initOrUpdateMap();
 
     return () => {
       disposed = true;
     };
-  }, [localSettings]);
+  }, [localSettings, is3D]);
+
+  // Atualiza polilinha da rota ativa em ciano luminoso sempre que a rota muda
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    ensureCyanRouteLayers(map, activeRouteCoordinates);
+  }, [activeRouteCoordinates]);
 
   // Limpeza ao desmontar
   useEffect(() => {
@@ -196,12 +222,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       className="relative w-full h-screen overflow-hidden text-white select-none"
       style={{ backgroundColor: '#0A0E14' }}
     >
-      {/* Canvas MapLibre GL (100% Offline .pmtiles ou OSM gratuito sem API Key CARTO) */}
+      {/* Canvas MapLibre GL Vetorial Tactical Dark (.pmtiles offline) */}
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
-      {/* HUD SUPERIOR */}
+      {/* HUD SUPERIOR (Limpo, sem banner técnico de fallback) */}
       <div className="absolute top-0 left-0 right-0 z-20 p-3 sm:p-4 flex items-start justify-between gap-2 pointer-events-none">
-        {/* Esquerda: Telemetria GPS + Estado .pmtiles Offline + Contadores Radares/ANSR */}
+        {/* Esquerda: Telemetria GPS + Contadores Radares/ANSR */}
         <div className="flex flex-col gap-1.5 pointer-events-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111722]/90 border border-slate-700/90 backdrop-blur text-xs font-extrabold">
             <span
@@ -215,14 +241,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               GPS {displayedAccuracy !== null ? `±${displayedAccuracy}M` : 'A ADQUIRIR...'}
             </span>
             <span className="text-slate-600">|</span>
-            <span className="text-emerald-400">
+            <span className="text-cyan-300">
               {radarsCount} Radares · {ansrCount} ANSR
             </span>
-          </div>
-
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0A0E14]/85 border border-emerald-500/30 text-[10px] font-black tracking-wider uppercase text-emerald-300 w-fit">
-            <span>MAPA:</span>
-            <span>{mapSourceBanner}</span>
           </div>
         </div>
 
@@ -244,7 +265,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             type="button"
             onClick={togglePerspective}
             aria-label="Alternar perspetiva 2D e 3D"
-            className="min-w-[54px] min-h-[54px] px-3 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-slate-700 font-black text-sm text-sky-300 active:scale-95 transition-all shadow-lg"
+            className="min-w-[54px] min-h-[54px] px-3 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-slate-700 font-black text-sm text-cyan-300 active:scale-95 transition-all shadow-lg"
           >
             {is3D ? '3D' : '2D'}
           </button>
@@ -256,7 +277,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             className={`min-w-[54px] min-h-[54px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
               audioMuted
                 ? 'bg-[#111722]/95 border-slate-700 text-slate-400'
-                : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                : 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
             }`}
           >
             <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -277,11 +298,11 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             onClick={onOpenSettings}
             aria-label="Abrir Definições MotoAtlas 3"
             title="Definições"
-            className="min-w-[56px] min-h-[56px] px-3.5 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-emerald-400/70 text-white flex items-center justify-center gap-2 active:scale-95 transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)]"
+            className="min-w-[56px] min-h-[56px] px-3.5 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-cyan-400/70 text-white flex items-center justify-center gap-2 active:scale-95 transition-all shadow-[0_0_24px_rgba(0,229,255,0.2)]"
           >
             <svg
               viewBox="0 0 24 24"
-              className="w-6 h-6 text-emerald-400 shrink-0"
+              className="w-6 h-6 text-cyan-300 shrink-0"
               fill="none"
               stroke="currentColor"
               strokeWidth="2.2"
@@ -310,7 +331,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               KM/H
             </span>
           </div>
-          <div className="mt-1 flex items-center gap-2 text-sm font-black text-emerald-400">
+          <div className="mt-1 flex items-center gap-2 text-sm font-black text-cyan-300">
             <span>{Math.abs(Math.round(leanAngleDeg))}°</span>
             <span className="text-[10px] uppercase tracking-wider text-slate-500">
               LEAN
@@ -324,7 +345,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             type="button"
             onClick={recenterOnRider}
             aria-label="Recentrar mapa na mota"
-            className="min-w-[54px] min-h-[54px] px-3 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-slate-700 text-emerald-400 font-black text-xs active:scale-95 transition-all shadow-lg flex items-center justify-center"
+            className="min-w-[54px] min-h-[54px] px-3 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-slate-700 text-cyan-300 font-black text-xs active:scale-95 transition-all shadow-lg flex items-center justify-center"
           >
             ◎ GPS
           </button>
