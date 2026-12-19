@@ -8,6 +8,8 @@ import { RiderTab } from '../components/settings/RiderTab';
 import { BikeTab } from '../components/settings/BikeTab';
 import { AppBlackboxTab } from '../components/settings/AppBlackboxTab';
 import { OfflineMapsTab } from '../components/settings/OfflineMapsTab';
+import { BlackboxGoogleDrivePanel } from '../components/settings/BlackboxGoogleDrivePanel';
+import { consumeOAuthRedirectCallbackIfPresent } from '../services/googleDriveAuthService';
 
 export type SettingsTabId = 'RIDER' | 'BIKE' | 'BLACKBOX' | 'MAPS';
 
@@ -29,7 +31,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onSettingsSaved,
   initialTab = 'RIDER',
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
+    const callback = consumeOAuthRedirectCallbackIfPresent();
+    if (callback.handled) {
+      return 'BLACKBOX';
+    }
+    return initialTab;
+  });
   const [settings, setSettings] = useState<MotoAtlasSettings>(DEFAULT_MOTOATLAS_SETTINGS);
   const [loading, setLoading] = useState<boolean>(true);
   const [saveStatus, setSaveStatus] = useState<'IDLE' | 'SAVING' | 'SAVED'>('IDLE');
@@ -183,15 +191,54 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             )}
 
             {activeTab === 'BLACKBOX' && (
-              <AppBlackboxTab
-                app={settings.app}
-                onChange={(patch) =>
-                  persistSettingsUpdate((prev) => ({
-                    ...prev,
-                    app: { ...prev.app, ...patch },
-                  }))
-                }
-              />
+              <div className="space-y-4">
+                <AppBlackboxTab
+                  app={settings.app}
+                  onChange={(patch) =>
+                    persistSettingsUpdate((prev) => ({
+                      ...prev,
+                      app: { ...prev.app, ...patch },
+                    }))
+                  }
+                />
+
+                <BlackboxGoogleDrivePanel
+                  initialClientId={
+                    (settings.app as unknown as Record<string, unknown>)
+                      .googleDriveClientId as string | undefined
+                  }
+                  onClientIdChange={(newId) =>
+                    persistSettingsUpdate((prev) => ({
+                      ...prev,
+                      app: {
+                        ...prev.app,
+                        googleDriveClientId: newId,
+                      },
+                    }))
+                  }
+                  wifiOnlySync={
+                    Boolean(
+                      (settings.app as unknown as Record<string, unknown>).wifiOnlySync ??
+                        true
+                    )
+                  }
+                  onToggleWifiOnly={() =>
+                    persistSettingsUpdate((prev) => {
+                      const currentWifi = Boolean(
+                        (prev.app as unknown as Record<string, unknown>).wifiOnlySync ??
+                          true
+                      );
+                      return {
+                        ...prev,
+                        app: {
+                          ...prev.app,
+                          wifiOnlySync: !currentWifi,
+                        },
+                      };
+                    })
+                  }
+                />
+              </div>
             )}
 
             {activeTab === 'MAPS' && (
