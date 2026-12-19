@@ -1,15 +1,12 @@
 /**
- * MotoAtlas 3 — Serviço de Armazenamento Local de Regiões .pmtiles (Fase 3)
- * Portado e adaptado da arquitetura comprovada do MotoAtlas Solo 2 (`offlineVectorMapService.ts`).
+ * MotoAtlas 3 — Serviço de Armazenamento Local de Regiões .pmtiles (Fase 3 v2)
+ * Portado e otimizado do MotoAtlas Solo 2 (`offlineVectorMapService.ts`).
  *
- * Premissas Inegociáveis cumpridas:
- * - Compatível estritamente com Safari / WebKit iOS 15.8.8 (`indexedDB` + `FileSource` + `PMTiles`
- *   sem dependência de OPFS exclusivo de versões posteriores).
- * - Validação real do cabeçalho vetorial `.pmtiles` (`archive.getHeader()`) antes de persistir.
- * - Suporte a importação de ficheiros locais (app Ficheiros no iPhone / Mac) e descarga direta
- *   por URL HTTPS em streaming com barra de progresso em tempo real e cancelamento (`AbortSignal`).
- * - Seleção automática da região `.pmtiles` mais específica para as coordenadas GPS atuais
- *   (ex.: transição Portugal Continental -> Extremadura -> Andaluzia).
+ * Melhorias v2 (Resolução total de detalhe em Modo de Avião):
+ * - Exposição dos metadados reais `minZoom`, `maxZoom` e `vectorLayers` lidos de
+ *   `archive.getHeader()` / `archive.getMetadata()` para que o MapLibre GL faça
+ *   overzoom perfeito em `z14+` sem perda de ruas, edifícios ou polígonos.
+ * - Compatível estritamente com Safari / WebKit iOS 15.8.8 (`indexedDB` + `FileSource`).
  */
 
 import { FileSource, PMTiles, Protocol } from 'pmtiles';
@@ -28,6 +25,7 @@ export interface RegiaoOfflinePMTiles {
   bounds?: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat]
   minZoom?: number;
   maxZoom?: number;
+  schemaType?: 'protomaps' | 'openmaptiles';
   origemPersistente: 'indexeddb' | 'sessao_ficheiros';
 }
 
@@ -246,6 +244,21 @@ function inferirNomeRegiao(nomeFicheiro: string, nomeExplicit?: string): string 
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
+async function detetarSchemaPMTiles(archive: PMTiles): Promise<'protomaps' | 'openmaptiles'> {
+  try {
+    const meta = (await archive.getMetadata()) as {
+      vector_layers?: Array<{ id?: string }>;
+    } | null;
+    const layers = meta?.vector_layers?.map((l) => l.id || '') || [];
+    if (layers.includes('transportation') || layers.includes('building')) {
+      return 'openmaptiles';
+    }
+  } catch {
+    // fallback para protomaps
+  }
+  return 'protomaps';
+}
+
 function garantirProtocoloRegistado(registrar?: MapLibreProtocolRegistrar): Protocol {
   if (!pmtilesProtocolInstance) {
     pmtilesProtocolInstance = new Protocol();
@@ -257,7 +270,7 @@ function garantirProtocoloRegistado(registrar?: MapLibreProtocolRegistrar): Prot
 
 /**
  * Inicializa o protocolo `pmtiles://` no MapLibre GL e restaura todas as regiões
- * guardadas anteriormente no IndexedDB do iPhone (sem duplicar leitura em memória).
+ * guardadas anteriormente no IndexedDB do iPhone, atualizando `minZoom` e `maxZoom`.
  */
 export async function inicializarProtocoloPMTiles(
   maplibreModule?: MapLibreProtocolRegistrar
@@ -286,10 +299,17 @@ export async function inicializarProtocoloPMTiles(
           type: 'application/octet-stream',
         });
         const archive = new PMTiles(new FileSource(fileObj));
-        await archive.getHeader();
+        const header = await archive.getHeader();
+        const schemaType = meta.schemaType ?? (await detetarSchemaPMTiles(archive));
         archivesAtivos.set(meta.id, archive);
         pmtilesProtocolInstance?.add(archive);
-        restauradas.push(meta);
+        restauradas.push({
+          ...meta,
+          bounds: [header.minLon, header.minLat, header.maxLon, header.maxLat],
+          minZoom: header.minZoom,
+          maxZoom: header.maxZoom,
+          schemaType,
+        });
       } catch {
         // ignora registo corrompido
       }
@@ -324,6 +344,7 @@ export async function registarArquivoPMTilesRegiao(
   opcoes?.onProgresso?.('A validar cabeçalho vetorial PMTiles...');
   const archive = new PMTiles(new FileSource(file));
   const header = await archive.getHeader();
+  const schemaType = await detetarSchemaPMTiles(archive);
 
   if (
     !Number.isFinite(header.minLon) ||
@@ -367,6 +388,7 @@ export async function registarArquivoPMTilesRegiao(
     bounds: [header.minLon, header.minLat, header.maxLon, header.maxLat],
     minZoom: header.minZoom,
     maxZoom: header.maxZoom,
+    schemaType,
     origemPersistente,
   };
 
@@ -480,6 +502,12 @@ export async function removerRegiaoPMTiles(id: string): Promise<RegiaoOfflinePMT
 
 export function isPMTilesOfflineAtivo(): boolean {
   return archivesAtivos.size > 0 && regioesCache.length > 0;
+}
+
+export function obterMetadadosRegiaoPorFicheiro(
+  fileName: string
+): RegiaoOfflinePMTiles | undefined {
+  return regioesCache.find((r) => r.nomeFicheiro === fileName);
 }
 
 /**
