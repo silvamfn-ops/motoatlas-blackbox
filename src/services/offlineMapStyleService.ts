@@ -1,16 +1,16 @@
 /**
- * MotoAtlas 3 — Serviço de Estilos Vetoriais MapLibre GL (Fase 3 v2)
+ * MotoAtlas 3 — Serviço de Estilos Vetoriais MapLibre GL (Fase 3 v3)
  *
- * Correções críticas aplicadas para fidelidade total 100% offline (Modo de Avião):
- * 1. `minzoom` e `maxzoom` reais lidos do cabeçalho `.pmtiles` e passados ao `source`
- *    vetorial (`maxzoom: 14`), ativando o *overzoom* nativo do MapLibre GL até `z18`
- *    sem nunca desaparecerem ruas, edifícios ou bairros quando o zoom sobe.
- * 2. Protocolo local `localglyph://` que gera os pacotes de glifos Mapbox/MapLibre
- *    Protobuf SDF diretamente no browser a partir do Canvas 2D — zero pedidos de rede
- *    para fontes (`fonts/...pbf`) e 100% dos nomes de localidades, estradas e linhas
- *    ferroviárias visíveis mesmo em Modo de Avião!
- * 3. Suporte simultâneo a esquemas Protomaps v4 (`roads`, `places`, `buildings`,
- *    `landuse`, `water`) e OpenMapTiles (`transportation`, `place`, `building`).
+ * Funcionalidades completas 100% offline (.pmtiles) e online:
+ * 1. Quatro Vistas Cartográficas portadas do MotoAtlas Solo 2:
+ *    - '2D': Vista plana de navegação tática (pitch 0°).
+ *    - '3D_SIMPLES': Perspetiva inclinada intermédia (pitch 45°) com extrusão 3D de edifícios.
+ *    - 'BIRD_VIEW': Perspetiva panorâmica de condução (pitch 62°) com horizonte amplo.
+ *    - 'CARTA_MILITAR': Estilo topográfico inspirado nas cartas militares 1:25.000 (IGeoE),
+ *      com fundo creme/verde-oliva claro, estradas amarelas/alaranjadas com borda,
+ *      trilhos/caminhos rurais destacados, linhas de água a azul vivo e edifícios escuros.
+ * 2. Protocolo local `localglyph://` que gera glifos SDF diretamente no browser (zero rede).
+ * 3. `minzoom` e `maxzoom` reais do `.pmtiles` para overzoom limpo até z18.
  */
 
 import type maplibregl from 'maplibre-gl';
@@ -24,6 +24,52 @@ import {
   selecionarArquivoRegiaoParaPosicao,
   type MapLibreProtocolRegistrar,
 } from './offlineMapStorageService';
+
+export type MapViewMode = '2D' | '3D_SIMPLES' | 'BIRD_VIEW' | 'CARTA_MILITAR';
+
+export interface MapViewCameraPreset {
+  id: MapViewMode;
+  label: string;
+  shortLabel: string;
+  pitch: number;
+  zoomDelta: number;
+  extrudeBuildings: boolean;
+}
+
+export const MAP_VIEW_PRESETS: Record<MapViewMode, MapViewCameraPreset> = {
+  '2D': {
+    id: '2D',
+    label: '2D',
+    shortLabel: '2D',
+    pitch: 0,
+    zoomDelta: 0,
+    extrudeBuildings: false,
+  },
+  '3D_SIMPLES': {
+    id: '3D_SIMPLES',
+    label: '3D Simples',
+    shortLabel: '3D',
+    pitch: 45,
+    zoomDelta: 0.3,
+    extrudeBuildings: true,
+  },
+  BIRD_VIEW: {
+    id: 'BIRD_VIEW',
+    label: 'Bird View',
+    shortLabel: 'Bird',
+    pitch: 62,
+    zoomDelta: 0.6,
+    extrudeBuildings: true,
+  },
+  CARTA_MILITAR: {
+    id: 'CARTA_MILITAR',
+    label: 'Carta Militar',
+    shortLabel: 'Militar',
+    pitch: 0,
+    zoomDelta: 0,
+    extrudeBuildings: false,
+  },
+};
 
 export interface ResolvedMapStyleResult {
   style: StyleSpecification;
@@ -39,10 +85,6 @@ export const ACTIVE_ROUTE_CORE_LAYER_ID = 'motoatlas-active-route-core';
 let localGlyphProtocolRegistered = false;
 const glyphRangeCache = new Map<string, ArrayBuffer>();
 
-/**
- * Codificador Protobuf mínimo para gerar glifos SDF válidos no formato Mapbox/MapLibre
- * (`glyphs.proto`) totalmente offline, sem necessidade de servidor externo.
- */
 function encodeVarint(value: number, out: number[]): void {
   let v = value >>> 0;
   while (v >= 0x80) {
@@ -102,7 +144,6 @@ function buildOfflineGlyphRangePbf(fontstack: string, rangeStr: string): ArrayBu
     ctx.fillStyle = '#ffffff';
 
     for (let code = start; code <= end; code++) {
-      // Ignora caracteres de controlo sem representação visual
       if (code < 32 || (code >= 127 && code < 160)) continue;
 
       const ch = String.fromCharCode(code);
@@ -110,7 +151,6 @@ function buildOfflineGlyphRangePbf(fontstack: string, rangeStr: string): ArrayBu
       const advance = Math.max(1, Math.round(metrics.width));
 
       if (code === 32) {
-        // Espaço: apenas métrica de avanço
         const gBytes: number[] = [];
         encodeVarintField(1, code, gBytes);
         encodeVarintField(3, 0, gBytes);
@@ -134,7 +174,6 @@ function buildOfflineGlyphRangePbf(fontstack: string, rangeStr: string): ArrayBu
       const bitmap = new Uint8Array(totalW * totalH);
       for (let i = 0; i < totalW * totalH; i++) {
         const alpha = imgData[i * 4 + 3];
-        // Converte alpha para aproximação SDF centrada em 192 (limiar MapLibre)
         bitmap[i] = alpha > 0 ? Math.min(255, 160 + Math.round((alpha / 255) * 95)) : 0;
       }
 
@@ -175,7 +214,6 @@ function ensureLocalGlyphProtocol(registrar?: MapLibreProtocolRegistrar): void {
   if (!target?.addProtocol) return;
 
   target.addProtocol('localglyph', async (params) => {
-    // URL formato: localglyph://{fontstack}/{range}.pbf
     const stripped = params.url.replace(/^localglyph:\/\//, '');
     const slashIdx = stripped.lastIndexOf('/');
     const fontstack =
@@ -195,49 +233,48 @@ export async function ensurePmtilesProtocol(
   return restored.length > 0 || true;
 }
 
-/**
- * Constrói o estilo vetorial MapLibre GL em modo Tactical Dark (#0A0E14) com
- * riqueza total de detalhes tanto 100% offline (.pmtiles) como online.
- */
 export function buildTacticalVectorStyle(options: {
   theme: OfflineMapTheme;
+  viewMode: MapViewMode;
   usarPMTilesOffline: boolean;
   nomeArquivoPMTiles: string;
   sourceMinZoom?: number;
   sourceMaxZoom?: number;
   schemaType?: 'protomaps' | 'openmaptiles';
   strictOfflineMode?: boolean;
-  is3D?: boolean;
 }): StyleSpecification {
   const {
     theme,
+    viewMode,
     usarPMTilesOffline,
     nomeArquivoPMTiles,
     sourceMinZoom = 0,
     sourceMaxZoom = 14,
     schemaType = 'protomaps',
     strictOfflineMode = false,
-    is3D = false,
   } = options;
 
-  const isDaylight = theme === 'DAYLIGHT_HIGH_CONTRAST';
-  const isMilitary = theme === 'MILITARY_TOPO';
+  const isCartaMilitar = viewMode === 'CARTA_MILITAR' || theme === 'MILITARY_TOPO';
+  const isDaylight = !isCartaMilitar && theme === 'DAYLIGHT_HIGH_CONTRAST';
+  const is3D = MAP_VIEW_PRESETS[viewMode].extrudeBuildings;
 
-  const bgCor = isDaylight ? '#e2e8f0' : isMilitary ? '#0b120e' : '#0A0E14';
-  const urbanCor = isDaylight ? '#f1f5f9' : isMilitary ? '#101a14' : '#0f1726';
-  const parqueCor = isDaylight ? '#bbf7d0' : isMilitary ? '#13281b' : '#0c2922';
-  const aguaCor = isDaylight ? '#7dd3fc' : isMilitary ? '#0c2429' : '#0c2b52';
-  const aguaBordaCor = isDaylight ? '#0284c7' : '#1d4ed8';
-  const edificioCor = isDaylight ? '#cbd5e1' : isMilitary ? '#18261d' : '#172338';
-  const edificioBorda = isDaylight ? '#94a3b8' : '#253654';
-  const ruaLocalCasing = isDaylight ? '#94a3b8' : '#05080d';
-  const ruaLocalCor = isDaylight ? '#ffffff' : isMilitary ? '#263b2e' : '#2c3d59';
-  const ruaSecundariaCor = isDaylight ? '#fef08a' : isMilitary ? '#33523f' : '#3d5478';
-  const estradaNacionalCor = isDaylight ? '#fde047' : isMilitary ? '#4d6b47' : '#5373a1';
-  const autoestradaCor = isDaylight ? '#60a5fa' : isMilitary ? '#0d9488' : '#2563eb';
-  const ferroviaCor = isDaylight ? '#64748b' : '#475569';
-  const textoCor = isDaylight ? '#0f172a' : '#f1f5f9';
-  const textoHalo = isDaylight ? '#ffffff' : '#05080f';
+  // Paleta de cores inspirada nas 3 fotos (Noite Tática, Dia Alto Contraste, Carta Militar IGeoE 1:25k)
+  const bgCor = isCartaMilitar ? '#f4f6ee' : isDaylight ? '#e9eef5' : '#0A0E14';
+  const urbanCor = isCartaMilitar ? '#e8ebe2' : isDaylight ? '#f8fafc' : '#0f1726';
+  const parqueCor = isCartaMilitar ? '#cde69c' : isDaylight ? '#bbf7d0' : '#0c2922';
+  const aguaCor = isCartaMilitar ? '#6ec4f5' : isDaylight ? '#7dd3fc' : '#0c2b52';
+  const aguaBordaCor = isCartaMilitar ? '#0284c7' : isDaylight ? '#0284c7' : '#1d4ed8';
+  const edificioCor = isCartaMilitar ? '#4a524d' : isDaylight ? '#cbd5e1' : '#172338';
+  const edificioBorda = isCartaMilitar ? '#272c29' : isDaylight ? '#94a3b8' : '#253654';
+  const ruaLocalCasing = isCartaMilitar ? '#57534e' : isDaylight ? '#94a3b8' : '#05080d';
+  const ruaLocalCor = isCartaMilitar ? '#ffffff' : isDaylight ? '#ffffff' : '#2c3d59';
+  const ruaSecundariaCor = isCartaMilitar ? '#fde047' : isDaylight ? '#fef08a' : '#3d5478';
+  const estradaNacionalCor = isCartaMilitar ? '#facc15' : isDaylight ? '#fde047' : '#5373a1';
+  const autoestradaCor = isCartaMilitar ? '#f97316' : isDaylight ? '#60a5fa' : '#2563eb';
+  const trilhoMilitarCor = isCartaMilitar ? '#57534e' : isDaylight ? '#94a3b8' : '#24324a';
+  const ferroviaCor = isCartaMilitar ? '#1e293b' : isDaylight ? '#64748b' : '#475569';
+  const textoCor = isCartaMilitar ? '#1e293b' : isDaylight ? '#0f172a' : '#f1f5f9';
+  const textoHalo = isCartaMilitar ? '#f8fafc' : isDaylight ? '#ffffff' : '#05080f';
 
   if (!usarPMTilesOffline && strictOfflineMode) {
     return {
@@ -254,7 +291,6 @@ export function buildTacticalVectorStyle(options: {
     };
   }
 
-  // Esquema Protomaps v4 (usado pelos ficheiros portugal.pmtiles / andaluzia.pmtiles)
   if (usarPMTilesOffline && schemaType === 'protomaps') {
     const roadKind: any = ['coalesce', ['get', 'kind'], ['get', 'pmap:kind'], ['get', 'class']];
     const landuseKind: any = ['coalesce', ['get', 'kind'], ['get', 'pmap:kind'], ['get', 'class']];
@@ -286,7 +322,7 @@ export function buildTacticalVectorStyle(options: {
           true,
           false,
         ],
-        paint: { 'fill-color': urbanCor, 'fill-opacity': 0.78 },
+        paint: { 'fill-color': urbanCor, 'fill-opacity': isCartaMilitar ? 0.85 : 0.78 },
       },
       {
         id: 'landuse-parks',
@@ -311,7 +347,7 @@ export function buildTacticalVectorStyle(options: {
           true,
           false,
         ],
-        paint: { 'fill-color': parqueCor, 'fill-opacity': 0.88 },
+        paint: { 'fill-color': parqueCor, 'fill-opacity': 0.9 },
       },
       {
         id: 'water',
@@ -342,7 +378,7 @@ export function buildTacticalVectorStyle(options: {
                 ['coalesce', ['get', 'height'], ['get', 'render_height'], 11],
               ],
               'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
-              'fill-extrusion-opacity': 0.84,
+              'fill-extrusion-opacity': 0.85,
             },
           } as LayerSpecification)
         : ({
@@ -354,7 +390,7 @@ export function buildTacticalVectorStyle(options: {
             paint: {
               'fill-color': edificioCor,
               'fill-outline-color': edificioBorda,
-              'fill-opacity': 0.9,
+              'fill-opacity': isCartaMilitar ? 0.82 : 0.9,
             },
           } as LayerSpecification),
       {
@@ -366,8 +402,8 @@ export function buildTacticalVectorStyle(options: {
         minzoom: 10,
         paint: {
           'line-color': ferroviaCor,
-          'line-dasharray': [3, 2],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.0, 15, 2.6],
+          'line-dasharray': isCartaMilitar ? [4, 3] : [3, 2],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 3.2],
         },
       },
       {
@@ -382,12 +418,12 @@ export function buildTacticalVectorStyle(options: {
           true,
           false,
         ],
-        minzoom: 13,
+        minzoom: isCartaMilitar ? 11.5 : 13,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDaylight ? '#94a3b8' : '#24324a',
-          'line-dasharray': [2.5, 2],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1.0, 17, 2.8],
+          'line-color': trilhoMilitarCor,
+          'line-dasharray': [2.2, 2],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 1.1, 17, 2.8],
         },
       },
       {
@@ -427,8 +463,8 @@ export function buildTacticalVectorStyle(options: {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ruaLocalCasing,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 1.4, 15, 5.2, 18, 12.0],
-          'line-opacity': 0.85,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 1.6, 15, 5.4, 18, 12.2],
+          'line-opacity': 0.88,
         },
       },
       {
@@ -457,7 +493,7 @@ export function buildTacticalVectorStyle(options: {
         paint: {
           'line-color': ruaLocalCor,
           'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 0.9, 15, 3.6, 18, 9.5],
-          'line-opacity': 0.95,
+          'line-opacity': 0.96,
         },
       },
       {
@@ -474,9 +510,9 @@ export function buildTacticalVectorStyle(options: {
         ],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ruaLocalCasing,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.6, 13, 5.4, 17, 13.0],
-          'line-opacity': 0.9,
+          'line-color': isCartaMilitar ? '#b45309' : ruaLocalCasing,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.8, 13, 5.8, 17, 13.5],
+          'line-opacity': 0.92,
         },
       },
       {
@@ -500,7 +536,7 @@ export function buildTacticalVectorStyle(options: {
             ruaSecundariaCor,
           ],
           'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.1, 13, 3.8, 17, 10.5],
-          'line-opacity': 0.95,
+          'line-opacity': 0.98,
         },
       },
       {
@@ -511,9 +547,9 @@ export function buildTacticalVectorStyle(options: {
         filter: ['match', roadKind, ['highway', 'motorway'], true, false],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#04070d',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 2.0, 12, 6.2, 16, 14.5],
-          'line-opacity': 0.95,
+          'line-color': isCartaMilitar ? '#7c2d12' : '#04070d',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 2.2, 12, 6.5, 16, 15.0],
+          'line-opacity': 0.96,
         },
       },
       {
@@ -572,15 +608,12 @@ export function buildTacticalVectorStyle(options: {
 
     return {
       version: 8,
-      name: 'MotoAtlas 3 Tactical Offline PMTiles',
-      // Glifos gerados localmente no browser — 100% funcionais sem rede/Wi-Fi
+      name: `MotoAtlas 3 Offline (${viewMode})`,
       glyphs: 'localglyph://{fontstack}/{range}.pbf',
       sources: {
         protomaps: {
           type: 'vector',
           url: `pmtiles://${nomeArquivoPMTiles}`,
-          // CRÍTICO: minzoom e maxzoom explícitos obrigam o MapLibre GL a fazer overzoom
-          // limpo a partir do nível máximo do ficheiro (z14) até z18 sem desaparecerem detalhes!
           minzoom: sourceMinZoom,
           maxzoom: sourceMaxZoom,
           attribution: '© OpenStreetMap · MotoAtlas Offline',
@@ -590,7 +623,7 @@ export function buildTacticalVectorStyle(options: {
     };
   }
 
-  // Esquema OpenMapTiles (usado tanto em ficheiros .pmtiles OpenMapTiles como no fallback online)
+  // Esquema OpenMapTiles (PMTiles OpenMapTiles ou Fallback Online)
   const openMapTilesLayers: LayerSpecification[] = [
     {
       id: 'background',
@@ -603,7 +636,7 @@ export function buildTacticalVectorStyle(options: {
       source: 'openmaptiles',
       'source-layer': 'landuse',
       filter: ['in', 'class', 'residential', 'suburb', 'commercial', 'industrial'],
-      paint: { 'fill-color': urbanCor, 'fill-opacity': 0.72 },
+      paint: { 'fill-color': urbanCor, 'fill-opacity': 0.78 },
     },
     {
       id: 'landuse-parks',
@@ -611,7 +644,7 @@ export function buildTacticalVectorStyle(options: {
       source: 'openmaptiles',
       'source-layer': 'landuse',
       filter: ['in', 'class', 'park', 'wood', 'forest', 'grass', 'cemetery', 'stadium'],
-      paint: { 'fill-color': parqueCor, 'fill-opacity': 0.88 },
+      paint: { 'fill-color': parqueCor, 'fill-opacity': 0.9 },
     },
     {
       id: 'water',
@@ -620,18 +653,40 @@ export function buildTacticalVectorStyle(options: {
       'source-layer': 'water',
       paint: { 'fill-color': aguaCor, 'fill-outline-color': aguaBordaCor },
     },
-    {
-      id: 'buildings-2d',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'building',
-      minzoom: 12.5,
-      paint: {
-        'fill-color': edificioCor,
-        'fill-outline-color': edificioBorda,
-        'fill-opacity': 0.9,
-      },
-    },
+    is3D
+      ? ({
+          id: 'buildings-3d',
+          type: 'fill-extrusion',
+          source: 'openmaptiles',
+          'source-layer': 'building',
+          minzoom: 12.5,
+          paint: {
+            'fill-extrusion-color': edificioCor,
+            'fill-extrusion-height': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              12.5,
+              0,
+              14.5,
+              ['coalesce', ['get', 'render_height'], 11],
+            ],
+            'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+            'fill-extrusion-opacity': 0.85,
+          },
+        } as LayerSpecification)
+      : ({
+          id: 'buildings-2d',
+          type: 'fill',
+          source: 'openmaptiles',
+          'source-layer': 'building',
+          minzoom: 12.5,
+          paint: {
+            'fill-color': edificioCor,
+            'fill-outline-color': edificioBorda,
+            'fill-opacity': isCartaMilitar ? 0.82 : 0.9,
+          },
+        } as LayerSpecification),
     {
       id: 'roads-rail',
       type: 'line',
@@ -641,8 +696,8 @@ export function buildTacticalVectorStyle(options: {
       minzoom: 10,
       paint: {
         'line-color': ferroviaCor,
-        'line-dasharray': [3, 2],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.0, 15, 2.6],
+        'line-dasharray': isCartaMilitar ? [4, 3] : [3, 2],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 3.2],
       },
     },
     {
@@ -767,7 +822,7 @@ export function buildTacticalVectorStyle(options: {
   if (usarPMTilesOffline) {
     return {
       version: 8,
-      name: 'MotoAtlas 3 Tactical Offline OpenMapTiles PMTiles',
+      name: `MotoAtlas 3 Offline OpenMapTiles (${viewMode})`,
       glyphs: 'localglyph://{fontstack}/{range}.pbf',
       sources: {
         openmaptiles: {
@@ -784,7 +839,7 @@ export function buildTacticalVectorStyle(options: {
 
   return {
     version: 8,
-    name: 'MotoAtlas 3 Tactical Vector Fallback',
+    name: `MotoAtlas 3 Online Vector (${viewMode})`,
     glyphs: 'localglyph://{fontstack}/{range}.pbf',
     sources: {
       openmaptiles: {
@@ -797,10 +852,6 @@ export function buildTacticalVectorStyle(options: {
   };
 }
 
-/**
- * Adiciona ou atualiza no mapa MapLibre GL a polilinha da rota ativa em azul ciano
- * luminoso (`#00E5FF`) com halo exterior.
- */
 export function ensureCyanRouteLayers(
   map: maplibregl.Map,
   routeCoordinates?: Array<[number, number]>
@@ -874,7 +925,7 @@ export function ensureCyanRouteLayers(
 export function resolveActiveMapStyle(
   settings: MotoAtlasSettings,
   coords?: [number, number],
-  is3D = false
+  viewMode: MapViewMode = '2D'
 ): ResolvedMapStyleResult {
   const { cartography } = settings;
   const strictOffline = Boolean(cartography.strictOfflineMode);
@@ -894,13 +945,13 @@ export function resolveActiveMapStyle(
     return {
       style: buildTacticalVectorStyle({
         theme: cartography.mapTheme,
+        viewMode,
         usarPMTilesOffline: true,
         nomeArquivoPMTiles: autoSelectedFile,
         sourceMinZoom: meta?.minZoom ?? 0,
         sourceMaxZoom: meta?.maxZoom ?? 14,
         schemaType: meta?.schemaType ?? 'protomaps',
         strictOfflineMode: strictOffline,
-        is3D,
       }),
       mode: 'OFFLINE_PMTILES',
       activePmtilesFileName: autoSelectedFile,
@@ -912,10 +963,10 @@ export function resolveActiveMapStyle(
     return {
       style: buildTacticalVectorStyle({
         theme: cartography.mapTheme,
+        viewMode,
         usarPMTilesOffline: false,
         nomeArquivoPMTiles: 'portugal.pmtiles',
         strictOfflineMode: true,
-        is3D,
       }),
       mode: 'STRICT_OFFLINE_VECTOR_BASE',
       activePmtilesFileName: null,
@@ -926,10 +977,10 @@ export function resolveActiveMapStyle(
   return {
     style: buildTacticalVectorStyle({
       theme: cartography.mapTheme,
+      viewMode,
       usarPMTilesOffline: false,
       nomeArquivoPMTiles: 'portugal.pmtiles',
       strictOfflineMode: false,
-      is3D,
     }),
     mode: 'ONLINE_VECTOR_FALLBACK',
     activePmtilesFileName: null,

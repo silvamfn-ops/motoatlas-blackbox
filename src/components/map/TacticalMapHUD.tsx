@@ -1,19 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { getAppSettings } from '../../db/localDatabase';
+import { getAppSettings, saveAppSettings } from '../../db/localDatabase';
 import {
   DEFAULT_MOTOATLAS_SETTINGS,
   type MotoAtlasSettings,
+  type OfflineMapTheme,
 } from '../../types/settings';
 import {
   ensureCyanRouteLayers,
   ensurePmtilesProtocol,
+  MAP_VIEW_PRESETS,
   resolveActiveMapStyle,
+  type MapViewMode,
 } from '../../services/offlineMapStyleService';
 
 export interface TacticalMapHUDProps {
   settings?: MotoAtlasSettings;
+  onSettingsUpdated?: (next: MotoAtlasSettings) => void;
   onOpenSettings: () => void;
   onToggleRecording?: (nextRecording: boolean) => void;
   onQuickReportRadar?: (coords: { lat: number; lon: number }) => void;
@@ -33,9 +37,39 @@ export interface TacticalMapHUDProps {
 }
 
 const DEFAULT_LISBON_COORDS: [number, number] = [-9.3389, 38.7812]; // Rinchoa / Sintra
+const MAP_VIEW_MODE_STORAGE_KEY = 'motoatlas3_map_view_mode_v1';
+const MAP_ORIENTATION_STORAGE_KEY = 'motoatlas3_map_orientation_v1';
+
+function loadSavedViewMode(): MapViewMode {
+  try {
+    const raw = window.localStorage.getItem(MAP_VIEW_MODE_STORAGE_KEY);
+    if (
+      raw === '2D' ||
+      raw === '3D_SIMPLES' ||
+      raw === 'BIRD_VIEW' ||
+      raw === 'CARTA_MILITAR'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignora
+  }
+  return '2D';
+}
+
+function loadSavedOrientation(): 'MARCHA' | 'NORTE' {
+  try {
+    const raw = window.localStorage.getItem(MAP_ORIENTATION_STORAGE_KEY);
+    if (raw === 'NORTE' || raw === 'MARCHA') return raw;
+  } catch {
+    // ignora
+  }
+  return 'MARCHA';
+}
 
 export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   settings: externalSettings,
+  onSettingsUpdated,
   onOpenSettings,
   onToggleRecording,
   onQuickReportRadar,
@@ -59,13 +93,17 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [localSettings, setLocalSettings] = useState<MotoAtlasSettings>(
     externalSettings ?? DEFAULT_MOTOATLAS_SETTINGS
   );
-  const [is3D, setIs3D] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<MapViewMode>(() => loadSavedViewMode());
+  const [orientationMode, setOrientationMode] = useState<'MARCHA' | 'NORTE'>(() =>
+    loadSavedOrientation()
+  );
+  const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
   const [currentCoords, setCurrentCoords] = useState<[number, number]>(DEFAULT_LISBON_COORDS);
+  const [lastHeading, setLastHeading] = useState<number>(0);
   const [liveAccuracy, setLiveAccuracy] = useState<number | null>(gpsAccuracyMeters);
 
   latestRouteRef.current = activeRouteCoordinates;
 
-  // Sincroniza settings recebidas por props ou diretamente do IndexedDB (`localDatabase.ts`)
   useEffect(() => {
     if (externalSettings) {
       setLocalSettings(externalSettings);
@@ -82,7 +120,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, [externalSettings]);
 
-  // Inicializa o mapa MapLibre GL com o protocolo `.pmtiles` do MotoAtlas Solo 2
+  // Inicializa e atualiza o estilo vetorial MapLibre GL conforme a Vista e Tema ativos
   useEffect(() => {
     if (!mapContainerRef.current) return;
     let disposed = false;
@@ -91,10 +129,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       await ensurePmtilesProtocol(maplibregl);
       if (disposed || !mapContainerRef.current) return;
 
-      const resolved = resolveActiveMapStyle(localSettings, currentCoords, is3D);
+      const resolved = resolveActiveMapStyle(localSettings, currentCoords, viewMode);
       const nextStyleKey = `${resolved.mode}:${resolved.activePmtilesFileName ?? 'none'}:${
         localSettings.cartography.mapTheme
-      }:${is3D}`;
+      }:${viewMode}`;
+
+      const preset = MAP_VIEW_PRESETS[viewMode];
 
       if (mapInstanceRef.current) {
         if (activeStyleKeyRef.current !== nextStyleKey) {
@@ -106,6 +146,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             }
           });
         }
+        mapInstanceRef.current.easeTo({
+          pitch: preset.pitch,
+          duration: 420,
+        });
         return;
       }
 
@@ -114,8 +158,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         container: mapContainerRef.current,
         style: resolved.style,
         center: currentCoords,
-        zoom: 14.5,
-        pitch: is3D ? 55 : 0,
+        zoom: 14.8 + preset.zoomDelta,
+        pitch: preset.pitch,
         bearing: 0,
         attributionControl: false,
       });
@@ -126,7 +170,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       mapInstanceRef.current = map;
 
-      // Marcador tático do motociclo com aura ciano (#00E5FF)
       const markerEl = document.createElement('div');
       markerEl.className =
         'w-11 h-11 rounded-full bg-cyan-400/20 border-2 border-cyan-300 flex items-center justify-center shadow-[0_0_26px_rgba(0,229,255,0.65)]';
@@ -146,16 +189,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return () => {
       disposed = true;
     };
-  }, [localSettings, is3D]);
+  }, [localSettings, viewMode]);
 
-  // Atualiza polilinha da rota ativa em ciano luminoso sempre que a rota muda
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !map.isStyleLoaded()) return;
     ensureCyanRouteLayers(map, activeRouteCoordinates);
   }, [activeRouteCoordinates]);
 
-  // Limpeza ao desmontar
   useEffect(() => {
     return () => {
       riderMarkerRef.current?.remove();
@@ -164,7 +205,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, []);
 
-  // Atualização GPS leve (1 Hz) desacoplada de re-renders pesados
+  // Atualização GPS leve (1 Hz) respeitando a Orientação (Marcha vs Norte)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
 
@@ -174,13 +215,18 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         setCurrentCoords(nextLngLat);
         setLiveAccuracy(Math.round(pos.coords.accuracy));
 
+        const validHeading =
+          typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)
+            ? pos.coords.heading
+            : lastHeading;
+        if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)) {
+          setLastHeading(pos.coords.heading);
+        }
+
         riderMarkerRef.current?.setLngLat(nextLngLat);
         mapInstanceRef.current?.easeTo({
           center: nextLngLat,
-          bearing:
-            typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)
-              ? pos.coords.heading
-              : mapInstanceRef.current.getBearing(),
+          bearing: orientationMode === 'MARCHA' ? validHeading : 0,
           duration: 650,
         });
       },
@@ -195,39 +241,87 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, []);
+  }, [orientationMode, lastHeading]);
 
-  const togglePerspective = () => {
-    const next3D = !is3D;
-    setIs3D(next3D);
+  const handleSelectViewMode = (nextMode: MapViewMode) => {
+    setViewMode(nextMode);
+    try {
+      window.localStorage.setItem(MAP_VIEW_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // ignora
+    }
+
+    const preset = MAP_VIEW_PRESETS[nextMode];
     mapInstanceRef.current?.easeTo({
-      pitch: next3D ? 55 : 0,
-      duration: 400,
+      pitch: preset.pitch,
+      zoom: 14.8 + preset.zoomDelta,
+      duration: 420,
+    });
+  };
+
+  const handleToggleDayNightTheme = async () => {
+    const isCurrentlyDay = localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
+    const nextTheme: OfflineMapTheme = isCurrentlyDay
+      ? 'TACTICAL_DARK_OLED'
+      : 'DAYLIGHT_HIGH_CONTRAST';
+
+    const updated: MotoAtlasSettings = {
+      ...localSettings,
+      cartography: {
+        ...localSettings.cartography,
+        mapTheme: nextTheme,
+      },
+    };
+    setLocalSettings(updated);
+    onSettingsUpdated?.(updated);
+    try {
+      await saveAppSettings(updated);
+    } catch {
+      // ignora
+    }
+  };
+
+  const handleToggleOrientation = () => {
+    const nextOrientation = orientationMode === 'MARCHA' ? 'NORTE' : 'MARCHA';
+    setOrientationMode(nextOrientation);
+    try {
+      window.localStorage.setItem(MAP_ORIENTATION_STORAGE_KEY, nextOrientation);
+    } catch {
+      // ignora
+    }
+    mapInstanceRef.current?.easeTo({
+      bearing: nextOrientation === 'MARCHA' ? lastHeading : 0,
+      duration: 380,
     });
   };
 
   const recenterOnRider = () => {
+    const preset = MAP_VIEW_PRESETS[viewMode];
     mapInstanceRef.current?.easeTo({
       center: currentCoords,
-      zoom: 15.5,
-      pitch: is3D ? 55 : 0,
+      zoom: 15.2 + preset.zoomDelta,
+      pitch: preset.pitch,
+      bearing: orientationMode === 'MARCHA' ? lastHeading : 0,
       duration: 450,
     });
+    setIsViewMenuOpen(false);
   };
 
   const displayedAccuracy = gpsAccuracyMeters ?? liveAccuracy;
+  const activePreset = MAP_VIEW_PRESETS[viewMode];
+  const isDayMode = localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
 
   return (
     <div
       className="relative w-full h-screen overflow-hidden text-white select-none"
       style={{ backgroundColor: '#0A0E14' }}
     >
-      {/* Canvas MapLibre GL Vetorial Tactical Dark (.pmtiles offline) */}
+      {/* Canvas MapLibre GL Vetorial (.pmtiles offline) */}
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
-      {/* HUD SUPERIOR (Limpo, sem banner técnico de fallback) */}
+      {/* HUD SUPERIOR */}
       <div className="absolute top-0 left-0 right-0 z-20 p-3 sm:p-4 flex items-start justify-between gap-2 pointer-events-none">
-        {/* Esquerda: Telemetria GPS + Contadores Radares/ANSR */}
+        {/* Esquerda: Telemetria GPS + Vista Ativa + Contadores Radares/ANSR */}
         <div className="flex flex-col gap-1.5 pointer-events-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111722]/90 border border-slate-700/90 backdrop-blur text-xs font-extrabold">
             <span
@@ -240,6 +334,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             <span className="text-slate-100">
               GPS {displayedAccuracy !== null ? `±${displayedAccuracy}M` : 'A ADQUIRIR...'}
             </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-amber-300">{activePreset.label}</span>
             <span className="text-slate-600">|</span>
             <span className="text-cyan-300">
               {radarsCount} Radares · {ansrCount} ANSR
@@ -259,15 +355,21 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </div>
         )}
 
-        {/* Direita: Controlos Rápidos para Luvas (2D/3D, Áudio, DEFINIÇÕES) */}
+        {/* Direita: Botão Vista do Mapa (4 Vistas), Áudio e DEFINIÇÕES */}
         <div className="flex items-center gap-2 pointer-events-auto">
           <button
             type="button"
-            onClick={togglePerspective}
-            aria-label="Alternar perspetiva 2D e 3D"
-            className="min-w-[54px] min-h-[54px] px-3 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-slate-700 font-black text-sm text-cyan-300 active:scale-95 transition-all shadow-lg"
+            onClick={() => setIsViewMenuOpen((prev) => !prev)}
+            aria-expanded={isViewMenuOpen}
+            aria-label="Opções de Vista do Mapa"
+            className={`min-w-[68px] min-h-[54px] px-3 rounded-2xl border-2 font-black text-xs uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
+              isViewMenuOpen
+                ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
+                : 'bg-[#111722]/95 hover:bg-slate-800 border-slate-700 text-amber-300'
+            }`}
           >
-            {is3D ? '3D' : '2D'}
+            <span className="text-[9px] opacity-80">VISTA</span>
+            <span>{activePreset.shortLabel}</span>
           </button>
 
           <button
@@ -292,7 +394,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             </svg>
           </button>
 
-          {/* BOTÃO DE DEFINIÇÕES (Engrenagem 56x56px de alto contraste para luvas) */}
+          {/* BOTÃO DE DEFINIÇÕES (56x56px de alto contraste para luvas) */}
           <button
             type="button"
             onClick={onOpenSettings}
@@ -318,6 +420,87 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </button>
         </div>
       </div>
+
+      {/* PAINEL RÁPIDO DE VISTA DO MAPA (Estilo MotoAtlas Solo 2: 2D, 3D Simples, Bird View, Carta Militar) */}
+      {isViewMenuOpen && (
+        <div className="absolute top-20 right-3 sm:right-4 z-30 w-[305px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
+          {/* Fechar painel / Voltar ao Cockpit */}
+          <button
+            type="button"
+            onClick={() => setIsViewMenuOpen(false)}
+            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
+          >
+            <span>↙ Voltar ao Cockpit</span>
+          </button>
+
+          {/* Grelha 2x2: 2D, 3D Simples, Bird View, Carta Militar */}
+          <div className="p-2.5 rounded-2xl bg-[#0A0E14] border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-extrabold text-slate-200">🗺️ Vista do Mapa</span>
+              <span className="text-xs font-black text-amber-400">{activePreset.label}</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {(['2D', '3D_SIMPLES', 'BIRD_VIEW', 'CARTA_MILITAR'] as MapViewMode[]).map(
+                (modeKey) => {
+                  const item = MAP_VIEW_PRESETS[modeKey];
+                  const selected = viewMode === modeKey;
+                  return (
+                    <button
+                      key={modeKey}
+                      type="button"
+                      onClick={() => handleSelectViewMode(modeKey)}
+                      className={`min-h-[48px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
+                        selected
+                          ? 'bg-amber-400 border-amber-200 text-[#0A0E14] shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                          : 'bg-[#151d2b] border-slate-800 text-slate-200 hover:border-slate-600'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                }
+              )}
+            </div>
+          </div>
+
+          {/* Cores do Mapa: Noite / Dia */}
+          <button
+            type="button"
+            disabled={viewMode === 'CARTA_MILITAR'}
+            onClick={handleToggleDayNightTheme}
+            className="w-full min-h-[48px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-50 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
+          >
+            <span className="text-slate-200">
+              {isDayMode ? '☀️ Cores do Mapa' : '🌙 Cores do Mapa'}
+            </span>
+            <span className="font-black text-amber-400">
+              {viewMode === 'CARTA_MILITAR' ? 'Topográfico' : isDayMode ? 'Dia' : 'Noite'}
+            </span>
+          </button>
+
+          {/* Orientação: Marcha / Norte */}
+          <button
+            type="button"
+            onClick={handleToggleOrientation}
+            className="w-full min-h-[48px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
+          >
+            <span className="text-slate-200">🧭 Orientação</span>
+            <span className="font-black text-cyan-300">
+              {orientationMode === 'MARCHA' ? 'Marcha' : 'Norte'}
+            </span>
+          </button>
+
+          {/* Recentrar na Mota */}
+          <button
+            type="button"
+            onClick={recenterOnRider}
+            className="w-full min-h-[50px] px-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border-2 border-emerald-400/60 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
+          >
+            <span>◎ Recentrar na Mota</span>
+          </button>
+        </div>
+      )}
 
       {/* HUD INFERIOR */}
       <div className="absolute bottom-0 left-0 right-0 z-20 p-3 sm:p-4 flex items-end justify-between gap-3 pointer-events-none">
