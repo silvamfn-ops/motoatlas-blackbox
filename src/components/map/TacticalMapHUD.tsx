@@ -262,7 +262,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const handleToggleDayNightTheme = async () => {
     const isCurrentlyDay = localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
     const nextTheme: OfflineMapTheme = isCurrentlyDay
-      ? 'TACTICAL_DARK_OLED'
+      ? 'TACTICAL_DARK'
       : 'DAYLIGHT_HIGH_CONTRAST';
 
     const updated: MotoAtlasSettings = {
