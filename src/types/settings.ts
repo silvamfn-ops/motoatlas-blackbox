@@ -1,83 +1,40 @@
-/**
- * MotoAtlas 3 — Tipagem Estrita das Configurações do Utilizador, Motociclo, App e Mapas Offline
- */
+export type RiderProfileMode = 'URBAN_RIDER' | 'TOURING';
 
-export type BikeBrandId =
-  | 'HONDA'
-  | 'YAMAHA'
-  | 'BMW'
-  | 'SUZUKI'
-  | 'KAWASAKI'
-  | 'TRIUMPH'
-  | 'DUCATI'
-  | 'KTM'
-  | 'APRILIA'
-  | 'BENELLI'
-  | 'CFMOTO'
-  | 'OTHER';
+export type OfflineMapTheme =
+  | 'TACTICAL_DARK'
+  | 'DAYLIGHT_HIGH_CONTRAST'
+  | 'MILITARY_TOPO';
 
-export type MotorcycleUsageMode = 'URBAN' | 'TOURING';
-
-export type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'UNKNOWN';
-
-export type UrbanAgilityLevel = 'CONSERVATIVE' | 'MODERATE' | 'AGILE';
-
-export type OfflineMapTheme = 'TACTICAL_DARK' | 'DAYLIGHT_HIGH_CONTRAST' | 'MILITARY_TOPO';
-
-export type MapCameraPerspective = '2D_NORTH' | '3D_TACTICAL' | 'BIRD_VIEW' | 'MILITARY_CHART';
-
-export interface RiderSettings {
-  riderAlias: string;
-  bloodType?: BloodType;
-  emergencyContactName?: string;
-  emergencyContactPhone?: string;
-  urbanFilteringAgility?: UrbanAgilityLevel;
-  preferredRouteProfile: 'AI_SMART' | 'FAST' | 'NORMAL' | 'TOURING';
-  avoidTollsByDefault: boolean;
-  avoidUnpavedRoads: boolean;
-  speedExcessToleranceKmh: number;
-  voiceCopilotEnabled: boolean;
-  voiceSpeechRate: number;
-  suppressRedundantRoadNames: boolean;
+export interface RiderEmergencySettings {
+  fullName: string;
+  bloodType: string;
+  allergiesOrConditions: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
 }
 
 export interface MotorcycleSettings {
-  brand: BikeBrandId;
-  customBrandName?: string;
+  brand: string;
   model: string;
   year?: number;
-  tankCapacityLiters: number;
+  fuelTankLiters: number;
   avgConsumptionL100km: number;
-  reserveWarningKm: number;
-  riderProfileMode: MotorcycleUsageMode;
-  hasSidePanniers: boolean;
-  hasPassenger: boolean;
+  riderProfileMode: RiderProfileMode;
+  brandId?: string;
+  silhouetteStyle?: string;
+  accentColorHex?: string;
 }
 
-export interface ApplicationSettings {
-  sensorCalibration: {
-    zeroRollOffsetDeg: number;
-    zeroPitchOffsetDeg: number;
-    calibratedAtISO: string | null;
-  };
-  bluetoothAudioPrewarm: {
-    enabled: boolean;
-    prewarmLeadTimeMs: number;
-  };
-  blackboxRecording: {
-    autoStartOnIgnitionOrMotion: boolean;
-    autoStartMinSpeedKmh: number;
-    autoStopIdleSeconds: number;
-    keepScreenAwake: boolean;
-  };
-  googleDriveSync: {
-    enabled: boolean;
-    autoUploadOnRideEnd: boolean;
-    wifiOnlyUpload: boolean;
-    targetFolderName: string;
-    clientId: string;
-    lastSyncISO: string | null;
-  };
+export interface AppBlackboxSettings {
+  autoStartRecordingOnMotion: boolean;
+  recordingFrequencyHz: 1;
+  intercomBluetoothWarmupMs: number;
+  voiceAlertsEnabled: boolean;
+  radarAlertsEnabled: boolean;
+  blackSpotAlertsEnabled: boolean;
+  exportGpxAlongsideJson: boolean;
+  googleDriveClientId?: string;
+  wifiOnlySync?: boolean;
 }
 
 export interface OfflineRegionEntry {
@@ -90,89 +47,57 @@ export interface OfflineRegionEntry {
 }
 
 export interface OfflineCartographySettings {
+  mapTheme: OfflineMapTheme;
   preferOfflinePmtiles: boolean;
-  strictOfflineMode?: boolean;
+  strictOfflineMode: boolean;
   activePmtilesFileName: string | null;
   availableRegions: OfflineRegionEntry[];
-  mapTheme: OfflineMapTheme;
-  cameraPerspective: MapCameraPerspective;
-  oversizedHudControls: boolean;
-  showSincroRadars: boolean;
-  showAnsrBlackSpots: boolean;
-  radarAlertDistanceMeters: number;
 }
 
 export interface MotoAtlasSettings {
   schemaVersion: '3.0.0';
   updatedAtISO: string;
-  rider: RiderSettings;
+  rider: RiderEmergencySettings;
   motorcycle: MotorcycleSettings;
-  app: ApplicationSettings;
+  app: AppBlackboxSettings;
   cartography: OfflineCartographySettings;
 }
 
 export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
   schemaVersion: '3.0.0',
-  updatedAtISO: new Date().toISOString(),
+  updatedAtISO: new Date(0).toISOString(),
   rider: {
-    riderAlias: 'Rider',
-    bloodType: 'UNKNOWN',
+    fullName: '',
+    bloodType: 'O+',
+    allergiesOrConditions: '',
     emergencyContactName: '',
     emergencyContactPhone: '',
-    urbanFilteringAgility: 'MODERATE',
-    preferredRouteProfile: 'AI_SMART',
-    avoidTollsByDefault: false,
-    avoidUnpavedRoads: true,
-    speedExcessToleranceKmh: 8,
-    voiceCopilotEnabled: true,
-    voiceSpeechRate: 1.05,
-    suppressRedundantRoadNames: true,
   },
   motorcycle: {
-    brand: 'HONDA',
-    model: '',
-    tankCapacityLiters: 18.0,
-    avgConsumptionL100km: 4.8,
-    reserveWarningKm: 60,
-    riderProfileMode: 'URBAN',
-    hasSidePanniers: false,
-    hasPassenger: false,
+    brand: 'Yamaha',
+    model: 'MT-07',
+    fuelTankLiters: 14,
+    avgConsumptionL100km: 4.3,
+    riderProfileMode: 'URBAN_RIDER',
+    brandId: 'yamaha',
+    silhouetteStyle: 'NAKED_ROADSTER',
+    accentColorHex: '#00E5FF',
   },
   app: {
-    sensorCalibration: {
-      zeroRollOffsetDeg: 0,
-      zeroPitchOffsetDeg: 0,
-      calibratedAtISO: null,
-    },
-    bluetoothAudioPrewarm: {
-      enabled: true,
-      prewarmLeadTimeMs: 400,
-    },
-    blackboxRecording: {
-      autoStartOnIgnitionOrMotion: true,
-      autoStartMinSpeedKmh: 14,
-      autoStopIdleSeconds: 240,
-      keepScreenAwake: true,
-    },
-    googleDriveSync: {
-      enabled: false,
-      autoUploadOnRideEnd: false,
-      wifiOnlyUpload: true,
-      targetFolderName: 'MotoAtlas_BlackBox_v3',
-      clientId: '',
-      lastSyncISO: null,
-    },
+    autoStartRecordingOnMotion: true,
+    recordingFrequencyHz: 1,
+    intercomBluetoothWarmupMs: 400,
+    voiceAlertsEnabled: true,
+    radarAlertsEnabled: true,
+    blackSpotAlertsEnabled: true,
+    exportGpxAlongsideJson: true,
+    wifiOnlySync: true,
   },
   cartography: {
+    mapTheme: 'TACTICAL_DARK',
     preferOfflinePmtiles: true,
     strictOfflineMode: false,
     activePmtilesFileName: null,
     availableRegions: [],
-    mapTheme: 'TACTICAL_DARK',
-    cameraPerspective: '3D_TACTICAL',
-    oversizedHudControls: true,
-    showSincroRadars: true,
-    showAnsrBlackSpots: true,
-    radarAlertDistanceMeters: 500,
   },
 };
