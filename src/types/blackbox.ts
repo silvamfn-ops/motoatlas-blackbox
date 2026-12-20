@@ -1,116 +1,125 @@
-import type { PerfilCondutorMota } from '../services/routingService';
-import type { RadarSINCRO } from '../data/radaresPT';
+/**
+ * MotoAtlas 3 — Contratos de Dados da Caixa Negra Telemétrica (`MotoAtlasBlackBoxLog v3.0.0`)
+ * Etapa 5C: Homogeneização de tipos entre `routingService.ts`, `telemetryEngineService.ts`
+ * e o contrato forense do MotoAtlas Replay (Secção 3 da Especificação Técnica).
+ */
 
-export type TipoEventoTelemetria =
-  | 'normal'
-  | 'travagem_brusca'
-  | 'aceleracao_forte'
-  | 'inclinacao_elevada'
-  | 'excesso_velocidade'
-  | 'marcacao_manual'
-  | 'alerta_radar'
-  | 'alerta_ponto_negro';
+import type {
+  BlackBoxRouteMode,
+  PerfilCondutorMota,
+} from '../services/routingService';
 
-export interface PontoTelemetria {
-  id?: number;
-  viagemId: string;
-  timestampMs: number;
+export type { BlackBoxRouteMode, PerfilCondutorMota };
+
+/**
+ * Perfis normalizados no schema JSON `MotoAtlasBlackBoxLog v3.0.0`
+ */
+export type CanonicalBlackBoxRiderProfile =
+  | 'URBAN_RIDER'
+  | 'TOURING'
+  | 'STANDARD';
+
+/**
+ * Modos de rota normalizados no schema JSON `MotoAtlasBlackBoxLog v3.0.0`
+ */
+export type CanonicalBlackBoxRouteMode =
+  | 'FAST'
+  | 'NO_TOLLS'
+  | 'NATIONALS'
+  | 'TOURING';
+
+/**
+ * Estados transacionais da Máquina de Estados de Sincronização (Secção 2.4)
+ */
+export type BlackBoxSyncStatus =
+  | 'RECORDING'
+  | 'READY_TO_SYNC'
+  | 'UPLOADING'
+  | 'VERIFIED';
+
+export interface BlackBoxBikeMetadata {
+  brand: string;
+  model: string;
+}
+
+export interface BlackBoxRideSummary {
+  startTime: string;
+  endTime: string;
+  durationSeconds: number;
+  distanceMeters: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  maxLeanLeftDeg: number;
+  maxLeanRightDeg: number;
+  initialEtaSeconds: number;
+  etaAccuracyDeltaSeconds: number;
+}
+
+export interface BlackBoxEnvironmentSnapshot {
+  timestamp: string;
+  weather: {
+    tempC: number;
+    windKmh: number;
+    windGustKmh: number;
+    precipitationMm: number;
+    conditionCode: string;
+  };
+  traffic: {
+    congestionLevel: number;
+    flowSpeedKmh: number;
+    freeFlowSpeedKmh: number;
+  };
+}
+
+export interface BlackBoxAppAlert {
+  timestamp: string;
+  type: string;
+  severity: 'CRITICAL' | 'MANEUVER' | 'INFO';
   lat: number;
-  lng: number;
-  altitudeM: number | null;
-  velocidadeKmh: number;
-  rumoGraus: number;
-  precisaoM: number;
-  aceleracaoLongitudinalG?: number;
-  aceleracaoLateralG?: number;
-  inclinacaoEstimadaGraus?: number;
-  limiteViaKmh?: number;
-  evento: TipoEventoTelemetria;
-  nota?: string;
+  lon: number;
+  speedAtAlertKmh: number;
+  speedLimitKmh: number | null;
+  spokenText: string;
 }
 
-export interface ResumoViagemBlackbox {
-  id: string;
-  titulo: string;
-  origemNome: string;
-  destinoNome: string;
-  dataInicioISO: string;
-  dataFimISO?: string;
-  estado: 'em_curso' | 'concluida';
-  perfilCondutor: PerfilCondutorMota;
-  distanciaTotalKm: number;
-  duracaoSegundos: number;
-  velocidadeMaximaKmh: number;
-  velocidadeMediaKmh: number;
-  altitudeMinM: number | null;
-  altitudeMaxM: number | null;
-  ganhoElevacaoM: number;
-  totalPontos: number;
-  eventosCriticosCount: number;
-  viasPrincipais: string[];
-  arquivadoDrive: boolean;
-  nomeFicheiroGpx?: string;
-}
-
-export interface LocalGuardado {
-  id: string;
-  nome: string;
-  subtitulo?: string;
+export interface BlackBoxTelemetryPoint {
+  /** Tempo relativo em segundos inteiros desde `summary.startTime` (1 Hz) */
+  t: number;
   lat: number;
-  lng: number;
-  categoria: 'casa' | 'trabalho' | 'favorito' | 'recente' | 'combustivel' | 'oficina';
-  dataAtualizacaoISO: string;
-  contagemUso: number;
+  lon: number;
+  alt: number | null;
+  speedKmh: number;
+  heading: number | null;
+  leanAngleDeg: number;
+  accelLongG: number;
+  accelLatG: number;
+  roadName: string;
+  speedLimitKmh: number | null;
+  trafficLevel: number;
 }
 
-export interface HabitoVia {
-  viaNormalizada: string;
-  contagemPassagens: number;
-  ultimaPassagemISO: string;
-  velocidadeMediaKmh: number;
+/**
+ * Contrato JSON oficial `MotoAtlasBlackBoxLog v3.0.0` (Secção 3)
+ */
+export interface MotoAtlasBlackBoxLog {
+  schemaVersion: '3.0.0';
+  appVersion: string;
+  rideId: string;
+  riderProfile: CanonicalBlackBoxRiderProfile | PerfilCondutorMota;
+  routeMode: CanonicalBlackBoxRouteMode | BlackBoxRouteMode;
+  bike: BlackBoxBikeMetadata;
+  summary: BlackBoxRideSummary;
+  environmentSnapshots: BlackBoxEnvironmentSnapshot[];
+  appAlerts: BlackBoxAppAlert[];
+  telemetryTrack: BlackBoxTelemetryPoint[];
 }
 
-export interface ConfiguracaoBlackbox {
-  perfilCondutor: PerfilCondutorMota;
-  geminiApiKey: string;
-  tomtomApiKey: string;
-  googlePlacesApiKey: string;
-  googleDriveClientId: string;
-  pastaDriveGpx: string;
-  vozAtiva: boolean;
-  vozVelocidadeFala: number;
-  alertarRadares: boolean;
-  alertarPontosNegros: boolean;
-  alertarExcessoVelocidade: boolean;
-  margemExcessoKmh: number;
-  gravacaoAutomaticaIgnicao: boolean;
-  intervaloGravacaoSegundos: number;
-  manterEcraAtivo: boolean;
-  estiloMapa: 'noite' | 'dia' | 'carta_militar';
-  perspetivaMapa: '2d' | '3d_simples' | 'bird_view' | 'carta_militar';
+export interface StoredBlackBoxSessionRecord {
+  rideId: string;
+  syncStatus: BlackBoxSyncStatus;
+  createdAtISO: string;
+  updatedAtISO: string;
+  driveFileId?: string;
+  driveVerifiedAtISO?: string;
+  log: MotoAtlasBlackBoxLog;
 }
-
-export const CONFIGURACAO_BLACKBOX_PADRAO: ConfiguracaoBlackbox = {
-  perfilCondutor: 'urban',
-  geminiApiKey: '',
-  tomtomApiKey: '',
-  googlePlacesApiKey: '',
-  googleDriveClientId: '',
-  pastaDriveGpx: 'MotoAtlas_Logs',
-  vozAtiva: true,
-  vozVelocidadeFala: 1.05,
-  alertarRadares: true,
-  alertarPontosNegros: true,
-  alertarExcessoVelocidade: true,
-  margemExcessoKmh: 10,
-  gravacaoAutomaticaIgnicao: true,
-  intervaloGravacaoSegundos: 1,
-  manterEcraAtivo: true,
-  estiloMapa: 'noite',
-  perspetivaMapa: '3d_simples',
-};
-
-export type RadarPessoalDB = RadarSINCRO & {
-  dataCriacaoISO: string;
-  direcaoGraus?: number;
-};

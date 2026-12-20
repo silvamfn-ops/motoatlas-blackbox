@@ -20,21 +20,71 @@ import {
   type RouteCoordinate,
 } from './navigationEngine';
 
+/**
+ * Perfil do motociclista alinhado com `MotoAtlasBlackBoxLog v3.0.0`
+ * (`URBAN_RIDER` | `TOURING` | `STANDARD`), mantendo compatibilidade retroativa
+ * com literais legados (`URBAN`, `urban`, `touring`, `standard`, `urban_rider`).
+ */
 export type PerfilCondutorMota =
-  | 'STANDARD'
-  | 'URBAN'
   | 'URBAN_RIDER'
   | 'TOURING'
-  | 'standard'
-  | 'urban'
+  | 'STANDARD'
+  | 'URBAN'
   | 'urban_rider'
-  | 'touring';
+  | 'touring'
+  | 'standard'
+  | 'urban';
+
+/**
+ * Modo de cálculo de rota alinhado com `routeMode` do `MotoAtlasBlackBoxLog v3.0.0`
+ * (`FAST` | `NO_TOLLS` | `NATIONALS` | `TOURING`) com compatibilidade retroativa.
+ */
+export type BlackBoxRouteMode =
+  | 'FAST'
+  | 'NO_TOLLS'
+  | 'NATIONALS'
+  | 'TOURING'
+  | 'NORMAL'
+  | 'AI_SMART'
+  | 'fast'
+  | 'no_tolls'
+  | 'nationals'
+  | 'touring'
+  | 'normal'
+  | 'ai_smart';
 
 export type MotorcycleRoutingProfileId =
   | 'FAST'
   | 'NO_TOLLS'
   | 'NATIONALS'
   | 'TOURING';
+
+/**
+ * Normaliza qualquer variante de perfil de motociclista para o literal canónico
+ * exigido pelo `MotoAtlasBlackBoxLog v3.0.0`.
+ */
+export function normalizeRiderProfileForBlackBox(
+  raw?: string | null
+): 'URBAN_RIDER' | 'TOURING' | 'STANDARD' {
+  const norm = (raw || '').trim().toUpperCase();
+  if (norm === 'TOURING') return 'TOURING';
+  if (norm === 'STANDARD') return 'STANDARD';
+  return 'URBAN_RIDER';
+}
+
+/**
+ * Normaliza qualquer variante de modo de rota para o literal canónico
+ * exigido pelo `MotoAtlasBlackBoxLog v3.0.0`.
+ */
+export function normalizeRouteModeForBlackBox(
+  raw?: string | null
+): 'FAST' | 'NO_TOLLS' | 'NATIONALS' | 'TOURING' {
+  const norm = (raw || '').trim().toUpperCase();
+  if (norm === 'NO_TOLLS' || norm === 'NORMAL') return 'NO_TOLLS';
+  if (norm === 'NATIONALS') return 'NATIONALS';
+  if (norm === 'TOURING') return 'TOURING';
+  return 'FAST';
+}
 
 export interface RoutingProfileMeta {
   id: MotorcycleRoutingProfileId;
