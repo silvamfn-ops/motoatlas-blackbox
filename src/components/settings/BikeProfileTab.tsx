@@ -90,8 +90,11 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
 
       onChange?.({
         brand: saved.brand,
+        customBrandName: saved.brandId === 'custom' ? saved.brand : '',
         model: saved.model,
         riderProfileMode: saved.riderProfile,
+        brandId: saved.brandId,
+        silhouetteStyle: saved.silhouetteStyle,
         accentColorHex: saved.bikeColorHex,
       });
 
