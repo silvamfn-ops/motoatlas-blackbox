@@ -4,6 +4,8 @@
  * importados por `localDbService.ts` e `telemetryEngineService.ts`.
  */
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 import type {
   BlackBoxRouteMode,
   PerfilCondutorMota,
@@ -156,7 +158,7 @@ export interface ConfiguracaoBlackbox {
   sincronizacaoDriveAtiva: boolean;
   apenasWifiDrive: boolean;
   retencaoDias: number;
-  [key: string]: unknown;
+  [key: string]: any;
 }
 
 export const CONFIGURACAO_BLACKBOX_PADRAO: ConfiguracaoBlackbox = {
@@ -177,9 +179,9 @@ export const CONFIGURACAO_BLACKBOX_PADRAO: ConfiguracaoBlackbox = {
 };
 
 export interface PontoTelemetria {
-  id?: string;
+  id?: any;
   viagemId: string;
-  timestamp: number;
+  timestamp?: number;
   timestampISO?: string;
   t?: number;
   lat: number;
@@ -194,42 +196,61 @@ export interface PontoTelemetria {
   nomeVia?: string;
   limiteVelocidadeKmh?: number | null;
   evento?: TipoEventoTelemetria;
-  [key: string]: unknown;
+  [key: string]: any;
 }
 
 export interface ResumoViagemBlackbox {
   id: string;
   viagemId?: string;
-  dataInicio: string;
+  titulo?: string;
+  origemNome?: string;
+  destinoNome?: string;
+  dataInicio?: string;
+  dataInicioISO?: string;
   dataFim?: string;
-  duracaoSegundos: number;
-  distanciaMetros: number;
-  velocidadeMediaKmh: number;
-  velocidadeMaximaKmh: number;
+  dataFimISO?: string;
+  estado?: string;
+  perfilCondutor?: PerfilCondutorMota;
+  distanciaTotalKm?: number;
+  distanciaMetros?: number;
+  duracaoSegundos?: number;
+  duracaoTotalSegundos?: number;
+  velocidadeMediaKmh?: number;
+  velocidadeMaximaKmh?: number;
+  ganhoElevacaoMetros?: number;
   inclinacaoMaxEsquerdaGraus?: number;
   inclinacaoMaxDireitaGraus?: number;
   totalPontos?: number;
+  numeroAlertasEmitidos?: number;
   totalAlertas?: number;
   estadoSync?: BlackBoxSyncStatus | 'PENDENTE' | 'SINCRONIZADO' | 'ERRO';
   driveFileId?: string;
-  perfilCondutor?: PerfilCondutorMota;
-  [key: string]: unknown;
+  arquivadoDrive?: boolean;
+  [key: string]: any;
 }
 
 export interface LocalGuardado {
   id: string;
   nome: string;
+  subtitulo?: string;
   descricao?: string;
-  lat: number;
-  lon: number;
+  lat?: number;
+  lon?: number;
+  coord?: {
+    lat: number;
+    lon: number;
+  };
   categoria?: 'CASA' | 'TRABALHO' | 'FAVORITO' | 'RECENTE' | (string & {});
   criadoEm?: string;
   usadoEm?: string;
-  [key: string]: unknown;
+  ultimaUtilizacaoISO?: string;
+  contagemUso?: number;
+  [key: string]: any;
 }
 
 export interface HabitoVia {
-  id: string;
+  id?: string;
+  viaNormalizada?: string;
   corredorKey?: string;
   origemLat?: number;
   origemLon?: number;
@@ -237,13 +258,16 @@ export interface HabitoVia {
   destinoLon?: number;
   diaSemana?: number;
   faixaHoraria?: string;
-  duracaoMedianaSegundos: number;
-  amostras: number;
+  contagemPassagens?: number;
+  ultimaPassagemISO?: string;
+  velocidadeMediaKmh?: number;
+  duracaoMedianaSegundos?: number;
+  amostras?: number;
   atualizadoEm?: string;
-  [key: string]: unknown;
+  [key: string]: any;
 }
 
-export interface RadarPessoalDb {
+export interface RadarPessoalDB {
   id: string;
   tipo: 'FIXO' | 'MOVEL' | 'VELOCIDADE_MEDIA' | 'PONTO_NEGRO' | (string & {});
   lat: number;
@@ -252,5 +276,7 @@ export interface RadarPessoalDb {
   descricao?: string;
   criadoEm: string;
   confirmacoes?: number;
-  [key: string]: unknown;
+  [key: string]: any;
 }
+
+export type RadarPessoalDb = RadarPessoalDB;
