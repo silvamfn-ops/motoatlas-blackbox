@@ -116,6 +116,7 @@ export interface WazeDestinationBottomSheetProps {
   pinnedMapCoords?: RouteCoordinate | null;
   defaultProfile?: MotorcycleRoutingProfileId;
   riderMode?: 'URBAN' | 'TOURING';
+  landscapeSide?: 'LEFT' | 'RIGHT';
   onStartRoute: (option: CalculatedRouteOption) => void;
 }
 
@@ -128,6 +129,7 @@ export const WazeDestinationBottomSheet: React.FC<
   currentOrigin,
   defaultProfile = 'FAST',
   riderMode = 'URBAN',
+  landscapeSide = 'RIGHT',
   onStartRoute,
 }) => {
   const originRef = useRef<RouteCoordinate>(currentOrigin);
@@ -311,7 +313,7 @@ export const WazeDestinationBottomSheet: React.FC<
       <div
         onClick={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
-        className="w-full max-w-xl mx-auto landscape:max-w-lg rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto"
+        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-between landscape:py-3.5`}
       >
         {/* Pega visual */}
         <button

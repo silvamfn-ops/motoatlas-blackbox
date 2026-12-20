@@ -62,6 +62,19 @@ export interface TacticalMapHUDProps {
 const DEFAULT_LISBON_COORDS: [number, number] = [-9.3389, 38.7812]; // Rinchoa / Sintra
 const MAP_VIEW_MODE_STORAGE_KEY = 'motoatlas3_map_view_mode_v1';
 const MAP_ORIENTATION_STORAGE_KEY = 'motoatlas3_map_orientation_v1';
+const HUD_LANDSCAPE_SIDE_STORAGE_KEY = 'motoatlas3_hud_landscape_side_v1';
+
+export type HudLandscapeSide = 'LEFT' | 'RIGHT';
+
+function loadSavedLandscapeSide(): HudLandscapeSide {
+  try {
+    const raw = window.localStorage.getItem(HUD_LANDSCAPE_SIDE_STORAGE_KEY);
+    if (raw === 'LEFT' || raw === 'RIGHT') return raw;
+  } catch {
+    // ignora
+  }
+  return 'RIGHT';
+}
 
 // Constantes de filtragem de ruído GPS e tolerância de rota
 const GPS_DRIFT_MIN_DISTANCE_METERS = 5;
@@ -103,7 +116,7 @@ function minDistanceToPolylineMeters(
   return minDist;
 }
 
-function getViewportMapPadding(): {
+function getViewportMapPadding(side: HudLandscapeSide = 'RIGHT'): {
   top: number;
   bottom: number;
   left: number;
@@ -114,7 +127,9 @@ function getViewportMapPadding(): {
   }
   const isLandscape = window.innerWidth > window.innerHeight;
   if (isLandscape) {
-    return { top: 40, bottom: 90, left: 0, right: 0 };
+    return side === 'LEFT'
+      ? { top: 32, bottom: 24, left: 315, right: 16 }
+      : { top: 32, bottom: 24, left: 16, right: 315 };
   }
   return { top: 56, bottom: 165, left: 0, right: 0 };
 }
@@ -209,6 +224,27 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     loadSavedOrientation()
   );
   const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
+  const [hudLandscapeSide, setHudLandscapeSide] = useState<HudLandscapeSide>(() =>
+    loadSavedLandscapeSide()
+  );
+  const hudLandscapeSideRef = useRef<HudLandscapeSide>(hudLandscapeSide);
+  hudLandscapeSideRef.current = hudLandscapeSide;
+
+  const handleToggleLandscapeSide = () => {
+    const nextSide: HudLandscapeSide =
+      hudLandscapeSide === 'RIGHT' ? 'LEFT' : 'RIGHT';
+    setHudLandscapeSide(nextSide);
+    hudLandscapeSideRef.current = nextSide;
+    try {
+      window.localStorage.setItem(HUD_LANDSCAPE_SIDE_STORAGE_KEY, nextSide);
+    } catch {
+      // ignora
+    }
+    mapInstanceRef.current?.easeTo({
+      padding: getViewportMapPadding(nextSide),
+      duration: 320,
+    });
+  };
   const [isDestinationSheetExpanded, setIsDestinationSheetExpanded] = useState<boolean>(false);
   const [pinnedMapCoords, setPinnedMapCoords] =
     useState<RouteCoordinate | null>(null);
@@ -704,7 +740,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           mapInstanceRef.current?.easeTo({
             center: markerLngLat,
             bearing: orientationModeRef.current === 'MARCHA' ? validHeading : 0,
-            padding: getViewportMapPadding(),
+            padding: getViewportMapPadding(hudLandscapeSideRef.current),
             duration: 650,
           });
         }
@@ -886,7 +922,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       zoom: 15.2 + preset.zoomDelta,
       pitch: preset.pitch,
       bearing: orientationModeRef.current === 'MARCHA' ? lastHeadingRef.current : 0,
-      padding: getViewportMapPadding(),
+      padding: getViewportMapPadding(hudLandscapeSideRef.current),
       duration: 450,
     });
     setIsViewMenuOpen(false);
@@ -953,9 +989,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return resolved;
   }, [localSettings.rider.preferredRouteProfile]);
 
+  const isNavigating = navSnapshot.status !== 'IDLE';
+  const isLeftSide = hudLandscapeSide === 'LEFT';
+
   return (
     <div
-      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between landscape:flex-row landscape:items-stretch"
+      className={`relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between ${
+        isLeftSide ? 'landscape:flex-row-reverse' : 'landscape:flex-row'
+      } landscape:items-stretch`}
       style={{
         backgroundColor: '#0A0E14',
       }}
@@ -963,9 +1004,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       {/* Canvas MapLibre GL Vetorial (.pmtiles offline) */}
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
-      {/* COLUNA DO MAPA (Ocupa todo o ecrã em Portrait e a área esquerda livre em Landscape) */}
+      {/* COLUNA DO MAPA (Ocupa toda a largura livre oposta ao painel lateral em Landscape) */}
       <div className="relative z-20 flex-1 flex flex-col justify-between pointer-events-none min-w-0">
-        {/* HUD SUPERIOR (Banner Turn-by-Turn + Controlos Táticos Compactos) */}
+        {/* HUD SUPERIOR DO MAPA */}
         <header className="p-2.5 sm:p-4 space-y-2 pointer-events-none">
           <div className="flex items-start justify-between gap-2">
             {/* Esquerda: Telemetria compacta + Radares/ANSR */}
@@ -986,8 +1027,19 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               </div>
             </div>
 
-            {/* Direita: Vista do Mapa, Áudio e DEFINIÇÕES */}
+            {/* Direita: Botão Lado Horizontal (ESQ/DIR) + Vista + Áudio + Definições */}
             <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={handleToggleLandscapeSide}
+                aria-label="Alternar lado do painel na horizontal"
+                title="Alternar painel lateral Esquerda / Direita"
+                className="hidden landscape:flex min-w-[56px] min-h-[48px] px-2.5 rounded-2xl bg-[#0D131D]/95 hover:bg-slate-800 border-2 border-slate-700 text-cyan-300 font-black text-[10px] uppercase tracking-wider flex-col items-center justify-center leading-tight active:scale-95 transition-all shadow-lg"
+              >
+                <span className="text-[8px] text-slate-400">PAINEL</span>
+                <span>{isLeftSide ? '◀ ESQ' : 'DIR ▶'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setIsViewMenuOpen((prev) => !prev)}
@@ -1061,12 +1113,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             </div>
           </div>
 
-          {/* Banner Turn-by-Turn Ativo */}
-          <TurnByTurnHudBanner
-            snapshot={navSnapshot}
-            onRepeatVoice={handleRepeatCurrentManeuverVoice}
-            onStopNavigation={handleStopNavigation}
-          />
+          {/* Em PORTRAIT: Banner Turn-by-Turn no topo do ecrã (em Landscape vai para a coluna lateral!) */}
+          <div className="landscape:hidden">
+            <TurnByTurnHudBanner
+              snapshot={navSnapshot}
+              onRepeatVoice={handleRepeatCurrentManeuverVoice}
+              onStopNavigation={handleStopNavigation}
+            />
+          </div>
 
           {/* Notificação explícita de sincronização Google Drive */}
           {syncToast && (
@@ -1091,10 +1145,13 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           )}
         </header>
 
-        {/* ÁREA INFERIOR DO MAPA: Botões Flutuantes + Aba Colapsada Estilo Waze */}
-        <div className="flex flex-col justify-end gap-2 pointer-events-none">
-          <div className="px-3 sm:px-4 flex justify-end landscape:justify-start pointer-events-none">
-            <div className="flex flex-col landscape:flex-row gap-2 pointer-events-auto">
+        {/* BOTÕES FLUTUANTES DO MAPA (Orientação + Recentrar GPS) */}
+        <div
+          className={`px-3 sm:px-4 pb-2.5 landscape:pb-3 flex pointer-events-none ${
+            isLeftSide ? 'justify-end' : 'justify-end landscape:justify-start'
+          }`}
+        >
+          <div className="flex flex-col landscape:flex-row gap-2 pointer-events-auto">
             <button
               type="button"
               onClick={handleToggleOrientation}
@@ -1140,16 +1197,35 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               </svg>
             </button>
           </div>
-          </div>
+        </div>
+      </div>
 
-          {/* Aba Colapsada Estilo Waze ("Para onde vamos?" + Favoritos + Recentes) */}
-          <div className="px-2 sm:px-3 pb-0 pointer-events-none">
+      {/* PAINEL UNIFICADO: Inferior em Portrait | Coluna Lateral (Esquerda ou Direita) em Landscape */}
+      <aside
+        className={`relative z-20 shrink-0 pointer-events-none flex flex-col justify-end landscape:w-[310px] landscape:h-full landscape:justify-between landscape:py-1.5 ${
+          isLeftSide ? 'landscape:pl-1.5 landscape:pr-0' : 'landscape:pr-1.5 landscape:pl-0'
+        }`}
+      >
+        {/* Em LANDSCAPE: Cartão de Direções (Turn-by-Turn) alojado no topo da lateral por cima do velocímetro */}
+        {isNavigating && (
+          <div className="hidden landscape:block pointer-events-auto mb-1.5">
+            <TurnByTurnHudBanner
+              snapshot={navSnapshot}
+              onRepeatVoice={handleRepeatCurrentManeuverVoice}
+              onStopNavigation={handleStopNavigation}
+            />
+          </div>
+        )}
+
+        {/* Estado Parado / Livre: Aba estilo Waze (no fundo em Portrait, na lateral em Landscape) */}
+        {!isNavigating && (
+          <div className="px-2 sm:px-3 landscape:px-0 landscape:h-full pointer-events-none">
             <WazeDestinationBottomSheet
               forceExpanded={isDestinationSheetExpanded}
               onExpandedChange={(expanded) =>
                 setIsDestinationSheetExpanded(expanded)
               }
-              isNavigationActive={navSnapshot.status !== 'IDLE'}
+              isNavigationActive={false}
               currentOrigin={{
                 lat: currentCoordsRef.current[1],
                 lon: currentCoordsRef.current[0],
@@ -1161,15 +1237,47 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                   ? 'TOURING'
                   : 'URBAN'
               }
+              landscapeSide={hudLandscapeSide}
               onStartRoute={handleStartSelectedRoute}
             />
           </div>
-        </div>
-      </div>
+        )}
+
+        {/* Estado em Navegação: Cockpit Motorsport (no fundo em Portrait, abaixo das direções em Landscape) */}
+        {isNavigating && (
+          <div className="pointer-events-auto">
+            <MotorsportCockpitDock
+              speedKmh={displayedSpeed}
+              speedLimitKmh={speedLimitKmh}
+              currentRoadName={navSnapshot.currentStep?.roadName ?? null}
+              leanAngleDeg={effectiveLeanAngle}
+              maxLeanLeftDeg={peakLeanLeftDeg}
+              maxLeanRightDeg={peakLeanRightDeg}
+              onResetLeanPeaks={handleResetLeanPeaks}
+              activeCriticalAlert={activeCriticalAlert}
+              gpsAccuracyMeters={displayedAccuracy}
+              isTelemetryLive={isTelemetryLive}
+              isRecording={effectiveRecording}
+              onToggleRecording={handleToggleBlackBoxRecording}
+              landscapeSide={hudLandscapeSide}
+              onQuickReportRadar={() =>
+                onQuickReportRadar?.({
+                  lat: currentCoordsRef.current[1],
+                  lon: currentCoordsRef.current[0],
+                })
+              }
+            />
+          </div>
+        )}
+      </aside>
 
       {/* PAINEL RÁPIDO DE VISTA DO MAPA */}
       {isViewMenuOpen && (
-        <div className="absolute top-16 right-3 sm:right-4 z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
+        <div
+          className={`absolute top-16 right-3 sm:right-4 ${
+            isLeftSide ? 'landscape:right-4' : 'landscape:right-[322px]'
+          } z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5`}
+        >
           <button
             type="button"
             onClick={() => setIsViewMenuOpen(false)}
@@ -1219,6 +1327,17 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
           <button
             type="button"
+            onClick={handleToggleLandscapeSide}
+            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
+          >
+            <span className="text-slate-200">◫ Lado na Horizontal</span>
+            <span className="font-black text-[#00E5FF]">
+              {isLeftSide ? 'Esquerda' : 'Direita'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             disabled={viewMode === 'CARTA_MILITAR'}
             onClick={handleToggleDayNightTheme}
             className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-50 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
@@ -1254,32 +1373,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             <span>◎ Recentrar na Mota</span>
           </button>
         </div>
-      )}
-
-      {/* PAINEL DE INSTRUMENTAÇÃO MOTORSPORT: Ativo durante a navegação */}
-      {navSnapshot.status !== 'IDLE' && (
-        <aside className="relative z-20 pointer-events-auto shrink-0">
-          <MotorsportCockpitDock
-            speedKmh={displayedSpeed}
-            speedLimitKmh={speedLimitKmh}
-            currentRoadName={navSnapshot.currentStep?.roadName ?? null}
-            leanAngleDeg={effectiveLeanAngle}
-            maxLeanLeftDeg={peakLeanLeftDeg}
-            maxLeanRightDeg={peakLeanRightDeg}
-            onResetLeanPeaks={handleResetLeanPeaks}
-            activeCriticalAlert={activeCriticalAlert}
-            gpsAccuracyMeters={displayedAccuracy}
-            isTelemetryLive={isTelemetryLive}
-            isRecording={effectiveRecording}
-            onToggleRecording={handleToggleBlackBoxRecording}
-            onQuickReportRadar={() =>
-              onQuickReportRadar?.({
-                lat: currentCoordsRef.current[1],
-                lon: currentCoordsRef.current[0],
-              })
-            }
-          />
-        </aside>
       )}
     </div>
   );
