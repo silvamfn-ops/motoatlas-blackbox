@@ -1,7 +1,7 @@
 /**
  * MotoAtlas 3 — Contratos de Dados da Caixa Negra Telemétrica (`MotoAtlasBlackBoxLog v3.0.0`)
- * Etapa 5C: Homogeneização de tipos entre `routingService.ts`, `telemetryEngineService.ts`
- * e o contrato forense do MotoAtlas Replay (Secção 3 da Especificação Técnica).
+ * Etapa 5C: Homogeneização total entre os contratos v3.0.0 e os tipos legados
+ * importados por `localDbService.ts` e `telemetryEngineService.ts`.
  */
 
 import type {
@@ -122,4 +122,135 @@ export interface StoredBlackBoxSessionRecord {
   driveFileId?: string;
   driveVerifiedAtISO?: string;
   log: MotoAtlasBlackBoxLog;
+}
+
+/* ============================================================================
+ * Compatibilidade Retroativa com `localDbService.ts` e `telemetryEngineService.ts`
+ * ========================================================================== */
+
+export type TipoEventoTelemetria =
+  | 'NORMAL'
+  | 'ACELERACAO_FORTE'
+  | 'TRAVAGEM_BRUSCA'
+  | 'INCLINACAO_ELEVADA'
+  | 'EXCESSO_VELOCIDADE'
+  | 'ALERTA_RADAR'
+  | 'PONTO_NEGRO'
+  | 'PARAGEM'
+  | 'INICIO_VIAGEM'
+  | 'FIM_VIAGEM'
+  | (string & {});
+
+export interface ConfiguracaoBlackbox {
+  id?: string;
+  gravacaoAutomatica: boolean;
+  frequenciaHz: number;
+  perfilCondutor: PerfilCondutorMota;
+  marcaMota: string;
+  modeloMota: string;
+  offsetInclinacaoGraus: number;
+  preAquecimentoBluetoothMs: number;
+  alertasVozAtivos: boolean;
+  alertasRadarAtivos: boolean;
+  alertasPontosNegrosAtivos: boolean;
+  sincronizacaoDriveAtiva: boolean;
+  apenasWifiDrive: boolean;
+  retencaoDias: number;
+  [key: string]: unknown;
+}
+
+export const CONFIGURACAO_BLACKBOX_PADRAO: ConfiguracaoBlackbox = {
+  id: 'default',
+  gravacaoAutomatica: true,
+  frequenciaHz: 1,
+  perfilCondutor: 'URBAN_RIDER',
+  marcaMota: 'Yamaha',
+  modeloMota: 'MT-07',
+  offsetInclinacaoGraus: 0,
+  preAquecimentoBluetoothMs: 400,
+  alertasVozAtivos: true,
+  alertasRadarAtivos: true,
+  alertasPontosNegrosAtivos: true,
+  sincronizacaoDriveAtiva: true,
+  apenasWifiDrive: true,
+  retencaoDias: 7,
+};
+
+export interface PontoTelemetria {
+  id?: string;
+  viagemId: string;
+  timestamp: number;
+  timestampISO?: string;
+  t?: number;
+  lat: number;
+  lon: number;
+  altitude?: number | null;
+  velocidadeKmh: number;
+  rumo?: number | null;
+  precisaoMetros?: number | null;
+  inclinacaoGraus?: number;
+  aceleracaoLongG?: number;
+  aceleracaoLatG?: number;
+  nomeVia?: string;
+  limiteVelocidadeKmh?: number | null;
+  evento?: TipoEventoTelemetria;
+  [key: string]: unknown;
+}
+
+export interface ResumoViagemBlackbox {
+  id: string;
+  viagemId?: string;
+  dataInicio: string;
+  dataFim?: string;
+  duracaoSegundos: number;
+  distanciaMetros: number;
+  velocidadeMediaKmh: number;
+  velocidadeMaximaKmh: number;
+  inclinacaoMaxEsquerdaGraus?: number;
+  inclinacaoMaxDireitaGraus?: number;
+  totalPontos?: number;
+  totalAlertas?: number;
+  estadoSync?: BlackBoxSyncStatus | 'PENDENTE' | 'SINCRONIZADO' | 'ERRO';
+  driveFileId?: string;
+  perfilCondutor?: PerfilCondutorMota;
+  [key: string]: unknown;
+}
+
+export interface LocalGuardado {
+  id: string;
+  nome: string;
+  descricao?: string;
+  lat: number;
+  lon: number;
+  categoria?: 'CASA' | 'TRABALHO' | 'FAVORITO' | 'RECENTE' | (string & {});
+  criadoEm?: string;
+  usadoEm?: string;
+  [key: string]: unknown;
+}
+
+export interface HabitoVia {
+  id: string;
+  corredorKey?: string;
+  origemLat?: number;
+  origemLon?: number;
+  destinoLat?: number;
+  destinoLon?: number;
+  diaSemana?: number;
+  faixaHoraria?: string;
+  duracaoMedianaSegundos: number;
+  amostras: number;
+  atualizadoEm?: string;
+  [key: string]: unknown;
+}
+
+export interface RadarPessoalDb {
+  id: string;
+  tipo: 'FIXO' | 'MOVEL' | 'VELOCIDADE_MEDIA' | 'PONTO_NEGRO' | (string & {});
+  lat: number;
+  lon: number;
+  limiteVelocidadeKmh?: number | null;
+  descricao?: string;
+  criadoEm: string;
+  confirmacoes?: number;
+  [key: string]: unknown;
 }
