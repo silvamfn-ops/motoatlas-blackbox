@@ -12,7 +12,13 @@ export type BloodType =
 export type RiderProfileMode = 'URBAN' | 'TOURING';
 export type MotorcycleUsageMode = 'URBAN' | 'TOURING';
 export type UrbanAgilityLevel = 'CONSERVATIVE' | 'MODERATE' | 'AGILE';
-export type PreferredRouteProfile = 'FAST' | 'NO_TOLLS' | 'NATIONALS' | 'SCENIC' | 'NORMAL';
+export type PreferredRouteProfile =
+  | 'FAST'
+  | 'NORMAL'
+  | 'NATIONALS'
+  | 'SCENIC'
+  | 'TOURING'
+  | 'AI_SMART';
 
 export type OfflineMapTheme =
   | 'TACTICAL_DARK'
@@ -21,6 +27,7 @@ export type OfflineMapTheme =
 
 export interface RiderEmergencySettings {
   fullName: string;
+  riderAlias: string;
   bloodType: BloodType;
   allergiesOrConditions: string;
   emergencyContactName: string;
@@ -51,13 +58,16 @@ export interface MotorcycleSettings {
 
 export interface SensorCalibrationSettings {
   leanAngleOffsetDeg: number;
+  zeroRollOffsetDeg: number;
   yawAxisOffsetDeg: number;
   autoCalibrateOnStart: boolean;
   smoothingFactor: number;
+  calibratedAtISO: string | null;
 }
 
 export interface BluetoothAudioPrewarmSettings {
   enabled: boolean;
+  prewarmLeadTimeMs: number;
   warmupDelayMs: number;
   cooldownMs: number;
   speechRate: number;
@@ -73,7 +83,9 @@ export interface BlackboxRecordingSettings {
 
 export interface GoogleDriveSyncSettings {
   enabled: boolean;
+  autoUploadOnRideEnd: boolean;
   wifiOnly: boolean;
+  wifiOnlyUpload: boolean;
   clientId: string;
   folderName: string;
   lastSyncAt: string | null;
@@ -128,6 +140,7 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
   updatedAtISO: new Date(0).toISOString(),
   rider: {
     fullName: '',
+    riderAlias: '',
     bloodType: 'O+',
     allergiesOrConditions: '',
     emergencyContactName: '',
@@ -162,12 +175,15 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
     wifiOnlySync: true,
     sensorCalibration: {
       leanAngleOffsetDeg: 0,
+      zeroRollOffsetDeg: 0,
       yawAxisOffsetDeg: 0,
       autoCalibrateOnStart: true,
       smoothingFactor: 0.25,
+      calibratedAtISO: null,
     },
     bluetoothAudioPrewarm: {
       enabled: true,
+      prewarmLeadTimeMs: 400,
       warmupDelayMs: 400,
       cooldownMs: 1500,
       speechRate: 1.05,
@@ -181,7 +197,9 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
     },
     googleDriveSync: {
       enabled: true,
+      autoUploadOnRideEnd: true,
       wifiOnly: true,
+      wifiOnlyUpload: true,
       clientId: '',
       folderName: 'MotoAtlas_Logs',
       lastSyncAt: null,
