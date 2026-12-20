@@ -4,24 +4,40 @@
  *   (`icon-512.png` -> `icon-512.jpg` -> `logos/motoatlas.png` -> fallback vetorial);
  * - Cartão "PERFIL DE MOTA" sincronizado em tempo real com `BikeProfileTab`
  *   (`localStorage` + `settings.motorcycle` + `public/logos/<marca>.png` / logótipo personalizado);
+ * - Exporta `SplashBootResult` compatível com `App.tsx`;
  * - Compatível estritamente com Safari / WebKit iOS 15.8.8.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrandEmblemSvg,
   loadCustomBrandLogosMap,
   MOTORCYCLE_BRANDS_CATALOG,
   type MotorcycleBrandId,
 } from '../components/brands/MotorcycleBrandIcons';
+import { getAppSettings } from '../db/localDatabase';
 import { loadBikeProfileFromLocalStorage } from '../services/bikeProfileStorageService';
-import { obterRegioesOfflineGuardadas } from '../services/offlineMapStorageService';
-import type { MotoAtlasSettings } from '../types/settings';
+import {
+  inicializarProtocoloPMTiles,
+  obterRegioesOfflineGuardadas,
+} from '../services/offlineMapStorageService';
+import {
+  DEFAULT_MOTOATLAS_SETTINGS,
+  type MotoAtlasSettings,
+} from '../types/settings';
+
+export interface SplashBootResult {
+  settings: MotoAtlasSettings;
+  offlineMapsCount: number;
+  activePmtilesFileName: string | null;
+  bootDurationMs: number;
+  completedAtISO: string;
+}
 
 export interface SplashScreenProps {
   settings?: MotoAtlasSettings;
-  onComplete?: () => void;
-  onFinish?: () => void;
+  onComplete?: (result: SplashBootResult) => void;
+  onFinish?: (result: SplashBootResult) => void;
   offlineMapsCount?: number;
   statusMessage?: string;
   durationMs?: number;
@@ -52,14 +68,24 @@ function resolveBrandId(brandId?: string, brandName?: string): MotorcycleBrandId
 }
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
-  settings,
+  settings: externalSettings,
   onComplete,
   onFinish,
-  offlineMapsCount,
+  offlineMapsCount: externalMapsCount,
   statusMessage,
-  durationMs = 2400,
+  durationMs = 2200,
 }) => {
   const baseUrl = useMemo(() => getBaseUrl(), []);
+  const startedAtRef = useRef<number>(Date.now());
+  const finishedRef = useRef<boolean>(false);
+
+  const [loadedSettings, setLoadedSettings] = useState<MotoAtlasSettings>(
+    externalSettings ?? DEFAULT_MOTOATLAS_SETTINGS
+  );
+  const [detectedMapsCount, setDetectedMapsCount] = useState<number>(() => {
+    if (typeof externalMapsCount === 'number') return externalMapsCount;
+    return obterRegioesOfflineGuardadas().length;
+  });
 
   // Candidatos na pasta `public/` para o logótipo principal da aplicação
   const appLogoCandidates = useMemo(
@@ -73,32 +99,62 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   );
 
   const [logoCandidateIdx, setLogoCandidateIdx] = useState<number>(0);
-  const [progressPct, setProgressPct] = useState<number>(18);
+  const [progressPct, setProgressPct] = useState<number>(20);
 
-  // Lê o perfil visual guardado nas Definições da Mota (`localStorage`) com fallback para `settings.motorcycle`
+  useEffect(() => {
+    if (externalSettings) {
+      setLoadedSettings(externalSettings);
+    }
+  }, [externalSettings]);
+
+  // Inicializa protocolo PMTiles e carrega definições locais durante o boot
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      getAppSettings().catch(() => externalSettings ?? DEFAULT_MOTOATLAS_SETTINGS),
+      inicializarProtocoloPMTiles().catch(() => obterRegioesOfflineGuardadas()),
+    ]).then(([dbSettings, regions]) => {
+      if (!active) return;
+      setLoadedSettings(externalSettings ?? dbSettings);
+      const count =
+        typeof externalMapsCount === 'number'
+          ? externalMapsCount
+          : regions.length > 0
+            ? regions.length
+            : (externalSettings ?? dbSettings).cartography?.availableRegions?.length ?? 0;
+      setDetectedMapsCount(count);
+    });
+    return () => {
+      active = false;
+    };
+  }, [externalSettings, externalMapsCount]);
+
+  // Lê o perfil visual guardado nas Definições da Mota (`localStorage`) com fallback para `loadedSettings.motorcycle`
   const bikeDisplay = useMemo(() => {
-    const stored = loadBikeProfileFromLocalStorage(settings?.motorcycle);
+    const stored = loadBikeProfileFromLocalStorage(loadedSettings?.motorcycle);
     const customLogos = loadCustomBrandLogosMap();
 
     const effectiveBrand =
-      (settings?.motorcycle?.brandId === 'custom' && settings?.motorcycle?.customBrandName
-        ? settings?.motorcycle?.customBrandName
-        : settings?.motorcycle?.brand) ||
+      (loadedSettings?.motorcycle?.brandId === 'custom' &&
+      loadedSettings?.motorcycle?.customBrandName
+        ? loadedSettings.motorcycle.customBrandName
+        : loadedSettings?.motorcycle?.brand) ||
       stored.brand ||
       'Yamaha';
 
     const effectiveModel =
-      settings?.motorcycle?.model !== undefined && settings?.motorcycle?.model !== ''
-        ? settings?.motorcycle?.model
+      loadedSettings?.motorcycle?.model !== undefined &&
+      loadedSettings?.motorcycle?.model !== ''
+        ? loadedSettings.motorcycle.model
         : stored.model || 'MT-07';
 
     const effectiveBrandId = resolveBrandId(
-      settings?.motorcycle?.brandId || stored.brandId,
+      loadedSettings?.motorcycle?.brandId || stored.brandId,
       effectiveBrand
     );
 
     const effectiveColor =
-      settings?.motorcycle?.accentColorHex || stored.bikeColorHex || '#00E5FF';
+      loadedSettings?.motorcycle?.accentColorHex || stored.bikeColorHex || '#00E5FF';
 
     const effectiveCustomLogo =
       customLogos[effectiveBrandId] || customLogos[stored.brandId] || null;
@@ -110,22 +166,30 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       colorHex: effectiveColor,
       customLogoUrl: effectiveCustomLogo,
     };
-  }, [settings?.motorcycle]);
+  }, [loadedSettings?.motorcycle]);
 
-  const mapsReadyCount = useMemo(() => {
-    if (typeof offlineMapsCount === 'number') return offlineMapsCount;
-    const savedRegions = obterRegioesOfflineGuardadas();
-    if (savedRegions.length > 0) return savedRegions.length;
-    return settings?.cartography?.availableRegions?.length ?? 0;
-  }, [offlineMapsCount, settings?.cartography?.availableRegions]);
+  const emitComplete = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+
+    const result: SplashBootResult = {
+      settings: loadedSettings,
+      offlineMapsCount: detectedMapsCount,
+      activePmtilesFileName:
+        loadedSettings?.cartography?.activePmtilesFileName ?? null,
+      bootDurationMs: Math.max(1, Date.now() - startedAtRef.current),
+      completedAtISO: new Date().toISOString(),
+    };
+
+    onComplete?.(result);
+    onFinish?.(result);
+  };
 
   useEffect(() => {
-    const step1 = window.setTimeout(() => setProgressPct(62), 260);
-    const step2 = window.setTimeout(() => setProgressPct(100), 780);
-
+    const step1 = window.setTimeout(() => setProgressPct(65), 240);
+    const step2 = window.setTimeout(() => setProgressPct(100), 750);
     const finishTimer = window.setTimeout(() => {
-      onComplete?.();
-      onFinish?.();
+      emitComplete();
     }, durationMs);
 
     return () => {
@@ -133,12 +197,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       window.clearTimeout(step2);
       window.clearTimeout(finishTimer);
     };
-  }, [durationMs, onComplete, onFinish]);
-
-  const handleSkipSplash = () => {
-    onComplete?.();
-    onFinish?.();
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [durationMs]);
 
   const activeAppLogoSrc =
     logoCandidateIdx < appLogoCandidates.length
@@ -147,17 +207,17 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
   const computedStatusText =
     statusMessage ||
-    (mapsReadyCount > 0
-      ? `${mapsReadyCount} mapa(s) offline pronto(s)`
+    (detectedMapsCount > 0
+      ? `${detectedMapsCount} mapa(s) offline pronto(s)`
       : 'Sistemas de telemetria prontos');
 
   return (
     <div
-      onClick={handleSkipSplash}
+      onClick={emitComplete}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') handleSkipSplash();
+        if (e.key === 'Enter' || e.key === ' ') emitComplete();
       }}
       className="min-h-screen w-full flex flex-col items-center justify-between px-6 py-10 text-white select-none cursor-pointer"
       style={{
