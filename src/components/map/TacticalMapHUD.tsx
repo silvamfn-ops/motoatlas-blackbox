@@ -30,7 +30,7 @@ import type {
   CalculatedRouteOption,
   MotorcycleRoutingProfileId,
 } from '../../services/routingService';
-import { RouteSelectorModal } from '../navigation/RouteSelectorModal';
+import { WazeDestinationBottomSheet } from '../navigation/WazeDestinationBottomSheet';
 import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
 import {
   MotorsportCockpitDock,
@@ -212,7 +212,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     loadSavedOrientation()
   );
   const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
-  const [isRouteModalOpen, setIsRouteModalOpen] = useState<boolean>(false);
+  const [isDestinationSheetExpanded, setIsDestinationSheetExpanded] = useState<boolean>(false);
   const [pinnedMapCoords, setPinnedMapCoords] =
     useState<RouteCoordinate | null>(null);
   const [liveAccuracy, setLiveAccuracy] = useState<number | null>(
@@ -1100,9 +1100,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           )}
         </header>
 
-        {/* BOTÕES FLUTUANTES DO MAPA (Orientação + Recentrar GPS) */}
-        <div className="px-3 sm:px-4 pb-2.5 landscape:pb-3 flex justify-end landscape:justify-start pointer-events-none">
-          <div className="flex flex-col landscape:flex-row gap-2 pointer-events-auto">
+        {/* ÁREA INFERIOR DO MAPA: Botões Flutuantes + Aba Colapsada Estilo Waze */}
+        <div className="flex flex-col justify-end gap-2 pointer-events-none">
+          <div className="px-3 sm:px-4 flex justify-end landscape:justify-start pointer-events-none">
+            <div className="flex flex-col landscape:flex-row gap-2 pointer-events-auto">
             <button
               type="button"
               onClick={handleToggleOrientation}
@@ -1147,6 +1148,30 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                 <line x1="20" y1="12" x2="22" y2="12" />
               </svg>
             </button>
+          </div>
+          </div>
+
+          {/* Aba Colapsada Estilo Waze ("Para onde vamos?" + Favoritos + Recentes) */}
+          <div className="px-2 sm:px-3 landscape:pl-3 landscape:pr-2 pointer-events-none">
+            <WazeDestinationBottomSheet
+              forceExpanded={isDestinationSheetExpanded}
+              onExpandedChange={(expanded) =>
+                setIsDestinationSheetExpanded(expanded)
+              }
+              isNavigationActive={navSnapshot.status !== 'IDLE'}
+              currentOrigin={{
+                lat: currentCoordsRef.current[1],
+                lon: currentCoordsRef.current[0],
+              }}
+              pinnedMapCoords={pinnedMapCoords}
+              defaultProfile={defaultRoutingProfile}
+              riderMode={
+                localSettings.motorcycle.riderProfileMode === 'TOURING'
+                  ? 'TOURING'
+                  : 'URBAN'
+              }
+              onStartRoute={handleStartSelectedRoute}
+            />
           </div>
         </div>
       </div>
@@ -1258,7 +1283,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           onOpenRouteSelector={() => {
             intercomAudioService.unlockAudio();
             void inertial.requestSensorPermission();
-            setIsRouteModalOpen(true);
+            setIsDestinationSheetExpanded(true);
           }}
           onQuickReportRadar={() =>
             onQuickReportRadar?.({
@@ -1269,24 +1294,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         />
       </aside>
 
-      {/* Modal Tátil de Seleção de Destino e Escolha de Rota */}
-      <RouteSelectorModal
-        key={routeSessionKeyRef.current}
-        isOpen={isRouteModalOpen}
-        onClose={() => setIsRouteModalOpen(false)}
-        currentOrigin={{
-          lat: currentCoordsRef.current[1],
-          lon: currentCoordsRef.current[0],
-        }}
-        pinnedMapCoords={pinnedMapCoords}
-        defaultProfile={defaultRoutingProfile}
-        riderMode={
-          localSettings.motorcycle.riderProfileMode === 'TOURING'
-            ? 'TOURING'
-            : 'URBAN'
-        }
-        onStartRoute={handleStartSelectedRoute}
-      />
     </div>
   );
 };
