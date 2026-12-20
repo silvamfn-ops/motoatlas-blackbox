@@ -32,7 +32,7 @@ import type {
 } from '../../services/routingService';
 import { WazeDestinationBottomSheet } from '../navigation/WazeDestinationBottomSheet';
 import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
-import type { CriticalRadarBannerData } from '../cockpit';
+import { MotorsportCockpitDock, type CriticalRadarBannerData } from '../cockpit';
 import {
   blackboxRecorderService,
   type RecorderStatusSnapshot,
@@ -955,7 +955,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   return (
     <div
-      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between"
+      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between landscape:flex-row landscape:items-stretch"
       style={{
         backgroundColor: '#0A0E14',
       }}
@@ -1256,6 +1256,31 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         </div>
       )}
 
+      {/* PAINEL DE INSTRUMENTAÇÃO MOTORSPORT: Ativo durante a navegação */}
+      {navSnapshot.status !== 'IDLE' && (
+        <aside className="relative z-20 pointer-events-auto shrink-0">
+          <MotorsportCockpitDock
+            speedKmh={displayedSpeed}
+            speedLimitKmh={speedLimitKmh}
+            currentRoadName={navSnapshot.currentStep?.roadName ?? null}
+            leanAngleDeg={effectiveLeanAngle}
+            maxLeanLeftDeg={peakLeanLeftDeg}
+            maxLeanRightDeg={peakLeanRightDeg}
+            onResetLeanPeaks={handleResetLeanPeaks}
+            activeCriticalAlert={activeCriticalAlert}
+            gpsAccuracyMeters={displayedAccuracy}
+            isTelemetryLive={isTelemetryLive}
+            isRecording={effectiveRecording}
+            onToggleRecording={handleToggleBlackBoxRecording}
+            onQuickReportRadar={() =>
+              onQuickReportRadar?.({
+                lat: currentCoordsRef.current[1],
+                lon: currentCoordsRef.current[0],
+              })
+            }
+          />
+        </aside>
+      )}
     </div>
   );
 };
