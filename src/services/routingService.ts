@@ -20,6 +20,12 @@ import {
   type RouteCoordinate,
 } from './navigationEngine';
 
+export type PerfilCondutorMota =
+  | 'STANDARD'
+  | 'URBAN'
+  | 'URBAN_RIDER'
+  | 'TOURING';
+
 export type MotorcycleRoutingProfileId =
   | 'FAST'
   | 'NO_TOLLS'
@@ -139,7 +145,7 @@ export function saveFavoriteDestination(place: DestinationPlace): DestinationPla
   const current = loadSavedDestinations();
   const filtered = current.filter((item) => item.id !== place.id);
   const next: DestinationPlace[] = [
-    { ...place, isFavorite: true, category: 'FAVORITE' },
+    { ...place, isFavorite: true, category: 'FAVORITE' as const },
     ...filtered,
   ].slice(0, 20);
   try {
