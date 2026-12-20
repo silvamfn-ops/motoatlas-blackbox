@@ -5,12 +5,8 @@
  * - Zero acoplamento com React / `App.tsx`: motor puro em TypeScript com Pub/Sub desacoplado
  *   do ciclo GPS a 1 Hz para evitar re-renders pesados da interface.
  * - Compatibilidade estrita com Safari / WebKit iOS 15.8.8 (matemática pura ES2020, sem dependências externas).
- * - Elimina o congelamento das setas indicadoras através de:
- *   1) Projeção ortogonal contínua da posição GPS sobre os segmentos da polilinha ativa;
- *   2) Raio de captura dinâmico ajustado à velocidade: R = max(25m, v * 1.8s);
- *   3) Validação de rumo (±45°) face ao azimute do segmento da via;
- *   4) Supressão inteligente de repetição do nome da via quando o motociclista permanece
- *      na mesma autoestrada/via rápida (ex.: IC19).
+ * - Elimina falsos Off-Route parado (< 5 km/h), suporta substituição atómica de rota recalculada
+ *   e avança setas com projeção ortogonal contínua + raio dinâmico R = max(25m, v * 1.8s).
  */
 
 export type ManeuverType =
@@ -37,101 +33,63 @@ export interface RouteCoordinate {
 export interface NavigationStep {
   index: number;
   maneuverType: ManeuverType;
-  /** Direção/saída da rotunda (1..6), quando aplicável */
   roundaboutExit?: number;
-  /** Nome da via de destino (ex.: "IC19", "A5", "N120") */
   roadName: string;
-  /** Destino ou placa de direção (ex.: "Sintra", "Lisboa", "Sevilha") */
   destinationLabel?: string;
-  /** Texto bruto opcional vindo do motor de routing */
   rawInstruction?: string;
-  /** Distância total do passo em metros */
   distanceMeters: number;
-  /** Duração estimada do passo em segundos */
   durationSeconds: number;
-  /** Índice do vértice inicial na polilinha da rota */
   geometryStartIndex: number;
-  /** Índice do vértice final (ponto de execução da manobra) na polilinha da rota */
   geometryEndIndex: number;
-  /** Coordenada exata do ponto de manobra */
   maneuverLocation: RouteCoordinate;
 }
 
 export interface ActiveNavigationRoute {
   routeId: string;
   profileLabel?: string;
-  /** Polilinha completa da rota ativa */
   geometry: RouteCoordinate[];
-  /** Passos sequenciais turn-by-turn */
   steps: NavigationStep[];
-  /** Distância total da rota em metros */
   totalDistanceMeters: number;
-  /** Duração total estimada em segundos */
   totalDurationSeconds: number;
 }
 
 export interface GpsNavigationSample {
   lat: number;
   lon: number;
-  /** Velocidade instantânea em km/h */
   speedKmh: number;
-  /** Rumo em graus [0, 360) ou null quando parado/indisponível */
   headingDeg: number | null;
-  /** Precisão horizontal GPS em metros */
   accuracyMeters?: number | null;
-  /** Timestamp em ms */
   timestampMs?: number;
 }
 
 export interface OrthogonalProjectionResult {
   segmentIndex: number;
-  /** Fator de interpolação t em [0, 1] dentro do segmento [segmentIndex, segmentIndex + 1] */
   t: number;
-  /** Ponto projetado ortogonalmente sobre a polilinha */
   projectedPoint: RouteCoordinate;
-  /** Distância lateral (cross-track error) em metros */
   crossTrackDistanceMeters: number;
-  /** Distância acumulada desde o início da polilinha até à projeção (metros) */
   distanceAlongRouteMeters: number;
-  /** Azimute (bearing) do segmento da rota em graus [0, 360) */
   segmentBearingDeg: number;
 }
 
 export interface NavigationHudSnapshot {
   status: 'IDLE' | 'NAVIGATING' | 'OFF_ROUTE' | 'ARRIVED';
   routeId: string | null;
-  /** Passo atual em curso */
   currentStepIndex: number;
   currentStep: NavigationStep | null;
-  /** Próximo passo seguinte (ex.: "Next: IC19 / Sintra") */
   nextStep: NavigationStep | null;
-  /** Tipo de seta dinâmica a desenhar no HUD */
   activeArrowType: ManeuverType;
-  /** Distância real restante até à manobra atual (metros) */
   distanceToManeuverMeters: number;
-  /** Distância total restante até ao destino final (metros) */
   remainingRouteDistanceMeters: number;
-  /** Tempo restante estimado até ao destino (segundos) */
   remainingRouteDurationSeconds: number;
-  /** Raio de captura dinâmico calculado no ciclo atual: R = max(25m, v * 1.8s) */
   dynamicCaptureRadiusMeters: number;
-  /** Desvio lateral da posição GPS em relação à via projetada (metros) */
   crossTrackErrorMeters: number;
-  /** Indica se o rumo atual está alinhado (±45°) com a via projetada */
   isHeadingAligned: boolean;
-  /** Diferença angular absoluta em graus [0, 180] */
   headingDeltaDeg: number | null;
-  /** Nome da via atual para exibição compacta no HUD */
   displayRoadName: string;
-  /** Subtítulo da próxima etapa (ex.: "Next: IC19 / Sintra") */
   nextStepBannerText: string;
-  /** True quando o motociclista permanece na mesma via e o nome repetido deve ser omitido na voz */
   suppressRepeatedRoadNameInVoice: boolean;
-  /** Coordenada projetada (snapped) na polilinha para centrar o marcador no mapa */
   snappedPosition: RouteCoordinate | null;
-  /** Rumo suavizado da via projetada */
   snappedBearingDeg: number | null;
-  /** Timestamp da última atualização */
   updatedAtMs: number;
 }
 
@@ -147,13 +105,11 @@ export const HEADING_TOLERANCE_DEG = 45;
 export const MIN_CAPTURE_RADIUS_METERS = 25;
 /** Fator temporal de antecipação do raio de captura (1.8 segundos) */
 export const CAPTURE_LOOKAHEAD_SECONDS = 1.8;
-/** Limiar padrão de desvio lateral para considerar fora de rota (metros) */
-export const DEFAULT_OFF_ROUTE_THRESHOLD_METERS = 55;
+/** Limiar de desvio lateral para considerar fora de rota (45 metros) */
+export const DEFAULT_OFF_ROUTE_THRESHOLD_METERS = 45;
+/** Velocidade mínima para avaliar desvio de rota (evita falsos Off-Route parado) */
+export const MIN_OFF_ROUTE_SPEED_KMH = 5;
 
-/**
- * Calcula o raio de captura dinâmico ajustado à velocidade atual:
- * R = max(25m, v * 1.8s), onde v é a velocidade em m/s.
- */
 export function computeDynamicCaptureRadius(speedKmh: number): number {
   const safeSpeedKmh = Number.isFinite(speedKmh) && speedKmh > 0 ? speedKmh : 0;
   const speedMetersPerSecond = safeSpeedKmh / 3.6;
@@ -163,9 +119,6 @@ export function computeDynamicCaptureRadius(speedKmh: number): number {
   );
 }
 
-/**
- * Calcula a diferença angular mínima entre dois azimutes em graus [0, 180].
- */
 export function computeAngularDifferenceDeg(
   angleADeg: number,
   angleBDeg: number
@@ -174,11 +127,6 @@ export function computeAngularDifferenceDeg(
   return diff;
 }
 
-/**
- * Valida se o rumo do motociclista está dentro da tolerância de ±45° do segmento.
- * Quando a velocidade é muito baixa (< 5 km/h) ou `headingDeg` é nulo, o GPS não tem
- * vetor de curso fiável e a validação retorna `true` com `deltaDeg: null`.
- */
 export function validateHeadingAlignment(
   headingDeg: number | null,
   segmentBearingDeg: number,
@@ -188,7 +136,7 @@ export function validateHeadingAlignment(
   if (
     headingDeg === null ||
     !Number.isFinite(headingDeg) ||
-    (Number.isFinite(speedKmh) && speedKmh < 5)
+    (Number.isFinite(speedKmh) && speedKmh < MIN_OFF_ROUTE_SPEED_KMH)
   ) {
     return { isAligned: true, deltaDeg: null };
   }
@@ -200,9 +148,6 @@ export function validateHeadingAlignment(
   };
 }
 
-/**
- * Calcula a distância Haversine em metros entre duas coordenadas WGS84.
- */
 export function haversineDistanceMeters(
   a: RouteCoordinate,
   b: RouteCoordinate
@@ -219,9 +164,6 @@ export function haversineDistanceMeters(
   return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/**
- * Calcula o azimute (bearing) inicial de `a` para `b` em graus [0, 360).
- */
 export function computeSegmentBearingDeg(
   a: RouteCoordinate,
   b: RouteCoordinate
@@ -238,10 +180,6 @@ export function computeSegmentBearingDeg(
   return (bearing + 360) % 360;
 }
 
-/**
- * Projeta ortogonalmente um ponto P sobre um segmento [A, B] num plano métrico local
- * centrado na latitude de P (precisão sub-métrica e execução O(1) sem trigonometria pesada).
- */
 export function projectPointOntoSegment(
   point: RouteCoordinate,
   segStart: RouteCoordinate,
@@ -275,7 +213,6 @@ export function projectPointOntoSegment(
     };
   }
 
-  // Projeção escalar de (-A) sobre (B - A): t = clamp((-ax*dx - ay*dy) / |B-A|^2, 0, 1)
   const rawT = (-ax * dx - ay * dy) / segLenSq;
   const t = Math.max(0, Math.min(1, rawT));
 
@@ -293,9 +230,6 @@ export function projectPointOntoSegment(
   };
 }
 
-/**
- * Normaliza o nome de uma via para comparação (ex.: "IC 19" -> "IC19", "A-5" -> "A5").
- */
 function normalizeRoadIdentifier(roadName?: string): string {
   return (roadName || '')
     .trim()
@@ -303,10 +237,6 @@ function normalizeRoadIdentifier(roadName?: string): string {
     .replace(/[\s\-_/]+/g, '');
 }
 
-/**
- * Determina se dois passos consecutivos permanecem na mesma via/autoestrada
- * para suprimir a repetição desnecessária do nome da via nos comandos de voz.
- */
 export function shouldSuppressRepeatedRoadName(
   previousStep: NavigationStep | null,
   currentStep: NavigationStep | null
@@ -318,10 +248,6 @@ export function shouldSuppressRepeatedRoadName(
   return prevNorm === currNorm;
 }
 
-/**
- * Motor matemático de navegação turn-by-turn com map-matching ortogonal contínuo.
- * Projetado para funcionar de forma autónoma fora da árvore de renderização React.
- */
 export class NavigationEngine {
   private route: ActiveNavigationRoute | null = null;
   private cumulativeVertexDistances: number[] = [];
@@ -363,10 +289,6 @@ export class NavigationEngine {
     };
   }
 
-  /**
-   * Subscreve atualizações do estado de navegação.
-   * Devolve função de cancelamento (`unsubscribe`).
-   */
   public subscribe(listener: NavigationStateListener): () => void {
     this.listeners.add(listener);
     listener(this.snapshot);
@@ -383,17 +305,12 @@ export class NavigationEngine {
     return this.route;
   }
 
-  /**
-   * Carrega uma nova rota ativa e pré-calcula as distâncias acumuladas dos vértices
-   * e dos pontos de manobra para projeção ortogonal O(N) ultra-rápida.
-   */
   public startRoute(route: ActiveNavigationRoute): NavigationHudSnapshot {
     this.route = route;
     this.currentStepIndex = 0;
     this.lastMatchedSegmentIndex = 0;
     this.offRouteStreak = 0;
 
-    // 1. Pré-calcula distâncias acumuladas ao longo da polilinha
     const cum: number[] = new Array(route.geometry.length).fill(0);
     for (let i = 1; i < route.geometry.length; i++) {
       cum[i] =
@@ -405,7 +322,6 @@ export class NavigationEngine {
     const totalGeomDist =
       cum.length > 0 ? cum[cum.length - 1] : route.totalDistanceMeters;
 
-    // 2. Pré-calcula a distância acumulada de execução de cada passo
     let runningStepMeters = 0;
     this.stepEndCumulativeDistances = route.steps.map((step) => {
       if (
@@ -456,6 +372,15 @@ export class NavigationEngine {
     return this.snapshot;
   }
 
+  /**
+   * Substitui a rota ativa após um recálculo de percurso, limpando o estado OFF_ROUTE.
+   */
+  public replaceActiveRoute(
+    recalculatedRoute: ActiveNavigationRoute
+  ): NavigationHudSnapshot {
+    return this.startRoute(recalculatedRoute);
+  }
+
   public stopRoute(): NavigationHudSnapshot {
     this.route = null;
     this.cumulativeVertexDistances = [];
@@ -468,11 +393,6 @@ export class NavigationEngine {
     return this.snapshot;
   }
 
-  /**
-   * Projeta a posição GPS atual sobre a polilinha ativa, dando preferência a uma janela
-   * local à volta do último segmento correspondente (evita saltos em viadutos/cruzamentos)
-   * e recorrendo a pesquisa global se o desvio exceder o limiar.
-   */
   public projectOntoActivePolyline(
     point: RouteCoordinate,
     headingDeg: number | null,
@@ -501,9 +421,7 @@ export class NavigationEngine {
           speedKmh
         );
 
-        // Penaliza segmentos em sentido contrário (> 45°) para evitar snap na faixa oposta
         const headingPenalty = headingCheck.isAligned ? 0 : 45;
-        // Ligeira penalização para saltos bruscos para trás na rota
         const backwardPenalty = i < this.lastMatchedSegmentIndex ? 8 : 0;
         const score =
           proj.crossTrackDistanceMeters + headingPenalty + backwardPenalty;
@@ -527,7 +445,6 @@ export class NavigationEngine {
       return best;
     };
 
-    // 1. Janela local à volta do progresso atual (evita falsos snaps em loops/viadutos)
     const localStart = Math.max(0, this.lastMatchedSegmentIndex - 3);
     const localEnd = Math.min(
       totalSegments - 1,
@@ -542,26 +459,25 @@ export class NavigationEngine {
       return localCandidate;
     }
 
-    // 2. Pesquisa global na polilinha inteira (caso o condutor tenha saltado ou retomado a rota)
     const globalCandidate = evaluateRange(0, totalSegments - 1);
     return globalCandidate ?? localCandidate;
   }
 
-  /**
-   * Processa uma amostra GPS a 1 Hz, recalcula projeção ortogonal, raio dinâmico R,
-   * validação de rumo (±45°) e avança automaticamente o índice do passo.
-   */
   public ingestGpsSample(sample: GpsNavigationSample): NavigationHudSnapshot {
     if (!this.route || this.route.steps.length === 0) {
       return this.snapshot;
     }
 
     const nowMs = sample.timestampMs ?? Date.now();
-    const captureRadiusMeters = computeDynamicCaptureRadius(sample.speedKmh);
+    const safeSpeedKmh =
+      Number.isFinite(sample.speedKmh) && sample.speedKmh > 0
+        ? sample.speedKmh
+        : 0;
+    const captureRadiusMeters = computeDynamicCaptureRadius(safeSpeedKmh);
     const projection = this.projectOntoActivePolyline(
       { lat: sample.lat, lon: sample.lon },
       sample.headingDeg,
-      sample.speedKmh
+      safeSpeedKmh
     );
 
     if (!projection) {
@@ -571,21 +487,24 @@ export class NavigationEngine {
     const headingValidation = validateHeadingAlignment(
       sample.headingDeg,
       projection.segmentBearingDeg,
-      sample.speedKmh
+      safeSpeedKmh
     );
 
+    // Nunca dispara Off-Route parado ou abaixo de 5 km/h
+    const isMovingFastEnough = safeSpeedKmh >= MIN_OFF_ROUTE_SPEED_KMH;
     const isOffRouteNow =
+      isMovingFastEnough &&
       projection.crossTrackDistanceMeters > this.offRouteThresholdMeters;
 
     if (isOffRouteNow) {
       this.offRouteStreak += 1;
     } else {
       this.offRouteStreak = 0;
-      this.lastMatchedSegmentIndex = projection.segmentIndex;
+      if (projection.crossTrackDistanceMeters <= this.offRouteThresholdMeters) {
+        this.lastMatchedSegmentIndex = projection.segmentIndex;
+      }
     }
 
-    // Avanço automático do índice do passo com raio de captura dinâmico R = max(25m, v * 1.8s)
-    // e validação de rumo (±45°), impedindo o congelamento das setas!
     while (this.currentStepIndex < this.route.steps.length - 1) {
       const currentStep = this.route.steps[this.currentStepIndex];
       const stepEndDist =
@@ -644,7 +563,6 @@ export class NavigationEngine {
       Math.round(totalRouteMeters - projection.distanceAlongRouteMeters)
     );
 
-    // Verifica chegada ao destino final dentro do raio dinâmico R
     const isLastStep = this.currentStepIndex >= this.route.steps.length - 1;
     const hasArrived =
       isLastStep &&
@@ -719,10 +637,6 @@ export class NavigationEngine {
     return parts.length > 0 ? `Next: ${parts.join(' / ')}` : '';
   }
 
-  /**
-   * Filtra micro-variações irrelevantes para desacoplar o ciclo GPS a 1 Hz
-   * dos re-renders da interface principal.
-   */
   private didHudSnapshotChange(
     prev: NavigationHudSnapshot,
     next: NavigationHudSnapshot
@@ -733,7 +647,6 @@ export class NavigationEngine {
     if (prev.activeArrowType !== next.activeArrowType) return true;
     if (prev.displayRoadName !== next.displayRoadName) return true;
     if (prev.isHeadingAligned !== next.isHeadingAligned) return true;
-    // Atualiza distância exibida em degraus >= 5m (ou < 50m metro a metro)
     const distDiff = Math.abs(
       prev.distanceToManeuverMeters - next.distanceToManeuverMeters
     );
@@ -754,5 +667,4 @@ export class NavigationEngine {
   }
 }
 
-/** Instância singleton partilhada entre o ciclo GPS e o HUD tático */
 export const navigationEngine = new NavigationEngine();

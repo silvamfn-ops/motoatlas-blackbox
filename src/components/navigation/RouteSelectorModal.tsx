@@ -2,12 +2,11 @@
  * MotoAtlas 3 — Modal Tátil de Seleção de Destino e Escolha de Rota (Fase 5B)
  *
  * - Alvos táteis >= 52px operáveis com luvas;
- * - Pesquisa de moradas/locais + favoritos guardados + ponto tocado no mapa;
- * - Perfis explícitos selecionáveis: Rápido, Sem Portagens, Nacionais e Touring;
- * - Pré-visualização de distância/tempo e arranque imediato no `navigationEngine`.
+ * - Reset determinístico ao fechar/reabrir para evitar botão "Arrancar" bloqueado;
+ * - Desacoplado de re-renders do GPS durante o cálculo de alternativas de rota.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   calculateMotorcycleRoutes,
   loadSavedDestinations,
@@ -41,6 +40,9 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
   riderMode = 'URBAN',
   onStartRoute,
 }) => {
+  const originRef = useRef<RouteCoordinate>(currentOrigin);
+  originRef.current = currentOrigin;
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [places, setPlaces] = useState<DestinationPlace[]>(() =>
     loadSavedDestinations()
@@ -56,8 +58,17 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
     useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Reset limpo sempre que o modal fecha (evita estado preso após Sair da navegação)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setSelectedDestination(null);
+      setRouteOptions([]);
+      setSelectedOptionId(null);
+      setIsCalculatingRoutes(false);
+      setErrorMsg(null);
+      return;
+    }
+
     setErrorMsg(null);
     if (pinnedMapCoords && !selectedDestination) {
       const pinPlace: DestinationPlace = {
@@ -70,9 +81,9 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
       };
       setSelectedDestination(pinPlace);
     }
-  }, [isOpen, pinnedMapCoords, selectedDestination]);
+  }, [isOpen, pinnedMapCoords]);
 
-  // Recalcula sempre que o destino ou o perfil explícito de rota muda
+  // Calcula alternativas apenas quando o destino ou perfil muda (não a cada tick GPS)
   useEffect(() => {
     if (!isOpen || !selectedDestination) return;
     let cancelled = false;
@@ -81,7 +92,7 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
     setErrorMsg(null);
 
     calculateMotorcycleRoutes({
-      origin: currentOrigin,
+      origin: originRef.current,
       destination: selectedDestination,
       selectedProfile,
       riderMode,
@@ -103,7 +114,7 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, selectedDestination, selectedProfile, currentOrigin, riderMode]);
+  }, [isOpen, selectedDestination, selectedProfile, riderMode]);
 
   if (!isOpen) return null;
 
@@ -111,7 +122,7 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
     e.preventDefault();
     setIsSearching(true);
     try {
-      const results = await searchDestinations(searchQuery, currentOrigin);
+      const results = await searchDestinations(searchQuery, originRef.current);
       setPlaces(results);
     } finally {
       setIsSearching(false);
@@ -364,6 +375,9 @@ export const RouteSelectorModal: React.FC<RouteSelectorModalProps> = ({
             onClick={() => {
               if (activeOption) {
                 onStartRoute(activeOption);
+                setSelectedDestination(null);
+                setRouteOptions([]);
+                setSelectedOptionId(null);
                 onClose();
               }
             }}

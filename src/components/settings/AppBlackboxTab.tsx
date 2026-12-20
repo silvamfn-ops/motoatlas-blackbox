@@ -169,10 +169,11 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
     try {
       const count = await blackboxRecorderService.syncAllPendingSessions();
       await refreshSessions();
+      const errDetail = blackboxRecorderService.getStatusSnapshot().lastError;
       setFeedbackBanner(
         count > 0
-          ? `${count} sessão(ões) verificada(s) na pasta MotoAtlas_Logs.`
-          : 'Sem sessões pendentes ou verifica a ligação OAuth2 ao Google Drive.'
+          ? `${count} sessão(ões) (JSON + GPX) verificada(s) na pasta MotoAtlas_Logs.`
+          : errDetail || 'Sem sessões pendentes por sincronizar.'
       );
     } finally {
       setIsSyncing(false);

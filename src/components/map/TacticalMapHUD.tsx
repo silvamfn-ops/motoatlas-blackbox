@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { getAppSettings, saveAppSettings } from '../../db/localDatabase';
@@ -25,6 +25,7 @@ import {
   intercomAudioService,
   type BluetoothPrewarmDurationMs,
 } from '../../services/intercomAudioService';
+import * as routingModule from '../../services/routingService';
 import type {
   CalculatedRouteOption,
   MotorcycleRoutingProfileId,
@@ -62,6 +63,46 @@ export interface TacticalMapHUDProps {
 const DEFAULT_LISBON_COORDS: [number, number] = [-9.3389, 38.7812]; // Rinchoa / Sintra
 const MAP_VIEW_MODE_STORAGE_KEY = 'motoatlas3_map_view_mode_v1';
 const MAP_ORIENTATION_STORAGE_KEY = 'motoatlas3_map_orientation_v1';
+
+// Constantes de filtragem de ruído GPS e tolerância de rota
+const GPS_DRIFT_MIN_DISTANCE_METERS = 5;
+const GPS_DRIFT_MIN_SPEED_KMH = 3;
+const OFF_ROUTE_MIN_SPEED_KMH = 5;
+const OFF_ROUTE_INITIAL_TOLERANCE_METERS = 45;
+
+function haversineMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function minDistanceToPolylineMeters(
+  lat: number,
+  lon: number,
+  polyline: Array<[number, number]>
+): number {
+  if (!polyline || polyline.length === 0) return Infinity;
+  let minDist = Infinity;
+  for (let i = 0; i < polyline.length; i += 1) {
+    const [pLon, pLat] = polyline[i];
+    const d = haversineMeters(lat, lon, pLat, pLon);
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
 
 function loadSavedViewMode(): MapViewMode {
   try {
@@ -122,6 +163,28 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   );
   const spokenThresholdsRef = useRef<Set<string>>(new Set());
 
+  // Refs mutáveis para desacoplar o loop GPS 1Hz dos re-renders da UI
+  const currentCoordsRef = useRef<[number, number]>(DEFAULT_LISBON_COORDS);
+  const lastAcceptedGpsRef = useRef<{ lat: number; lon: number } | null>(null);
+  const lastHeadingRef = useRef<number>(0);
+  const orientationModeRef = useRef<'MARCHA' | 'NORTE'>(loadSavedOrientation());
+  const speedPropRef = useRef<number>(speedKmh);
+  const leanPropRef = useRef<number>(leanAngleDeg);
+  const inertialRef = useRef({
+    isReceivingData: false,
+    leanAngleDeg: 0,
+    accelLongG: 0,
+    accelLatG: 0,
+  });
+
+  // Controlo de destino ativo, recálculo e cancelamento de fetches
+  const activeDestinationRef = useRef<RouteCoordinate | null>(null);
+  const activeProfileRef = useRef<MotorcycleRoutingProfileId>('FAST');
+  const isRecalculatingRef = useRef<boolean>(false);
+  const lastRecalculationTimeRef = useRef<number>(0);
+  const routeAbortControllerRef = useRef<AbortController | null>(null);
+  const routeSessionKeyRef = useRef<number>(0);
+
   const [localSettings, setLocalSettings] = useState<MotoAtlasSettings>(
     externalSettings ?? DEFAULT_MOTOATLAS_SETTINGS
   );
@@ -133,10 +196,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [isRouteModalOpen, setIsRouteModalOpen] = useState<boolean>(false);
   const [pinnedMapCoords, setPinnedMapCoords] =
     useState<RouteCoordinate | null>(null);
-  const [currentCoords, setCurrentCoords] = useState<[number, number]>(
-    DEFAULT_LISBON_COORDS
-  );
-  const [lastHeading, setLastHeading] = useState<number>(0);
   const [liveAccuracy, setLiveAccuracy] = useState<number | null>(
     gpsAccuracyMeters
   );
@@ -151,6 +210,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [recorderStatus, setRecorderStatus] = useState<RecorderStatusSnapshot>(() =>
     blackboxRecorderService.getStatusSnapshot()
   );
+  const [syncToast, setSyncToast] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const inertial = useInertialSensors({
     enabled: true,
@@ -159,6 +222,17 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       localSettings.app.sensorCalibration.leanAngleOffsetDeg ??
       0,
   });
+
+  // Mantém refs sincronizadas sem reiniciar efeitos
+  orientationModeRef.current = orientationMode;
+  speedPropRef.current = speedKmh;
+  leanPropRef.current = leanAngleDeg;
+  inertialRef.current = {
+    isReceivingData: inertial.isReceivingData,
+    leanAngleDeg: inertial.leanAngleDeg,
+    accelLongG: inertial.accelLongG,
+    accelLatG: inertial.accelLatG,
+  };
 
   const effectiveRecording = isRecording || recorderStatus.isRecording;
   const effectiveLeanAngle = inertial.isReceivingData
@@ -197,7 +271,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, [externalSettings]);
 
-  // Sincroniza configurações de pré-aquecimento Bluetooth e voz com o copiloto
+  // Sincroniza configurações de pré-aquecimento Bluetooth
   useEffect(() => {
     const prewarm = normalizePrewarmMs(
       localSettings.app.bluetoothAudioPrewarm?.prewarmLeadTimeMs ??
@@ -206,9 +280,84 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     intercomAudioService.setPrewarmDurationMs(prewarm);
   }, [localSettings.app]);
 
-  // Subscreve atualizações desacopladas do motor matemático de navegação
+  // Executa recálculo real da rota e substitui a polilinha ativa
+  const triggerRealRouteRecalculation = useCallback(
+    async (originLat: number, originLon: number) => {
+      const destination = activeDestinationRef.current;
+      if (!destination || isRecalculatingRef.current) return;
+
+      const now = Date.now();
+      if (now - lastRecalculationTimeRef.current < 8000) return;
+
+      isRecalculatingRef.current = true;
+      lastRecalculationTimeRef.current = now;
+
+      routeAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      routeAbortControllerRef.current = controller;
+
+      try {
+        const mod = routingModule as Record<string, unknown>;
+        const calcFn =
+          mod.calculateMotorcycleRoutes ??
+          mod.calcularRotasMota ??
+          mod.calculateRouteOptions;
+
+        if (typeof calcFn === 'function') {
+          const options = (await (
+            calcFn as (params: unknown) => Promise<CalculatedRouteOption[]>
+          )({
+            origin: { lat: originLat, lon: originLon },
+            destination,
+            selectedProfile: activeProfileRef.current,
+            signal: controller.signal,
+          })) as CalculatedRouteOption[];
+
+          if (controller.signal.aborted) return;
+
+          const bestOption = Array.isArray(options) ? options[0] : null;
+          if (bestOption?.route) {
+            spokenThresholdsRef.current.clear();
+            const restartedSnap = navigationEngine.replaceActiveRoute(
+              bestOption.route
+            );
+            setNavSnapshot(restartedSnap);
+
+            const newCoords: Array<[number, number]> =
+              bestOption.route.geometry.map((pt) => [pt.lon, pt.lat]);
+            setInternalRouteCoords(newCoords);
+
+            if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
+              ensureCyanRouteLayers(mapInstanceRef.current, newCoords);
+            }
+          }
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          console.warn('[MotoAtlas] Falha no recálculo de rota:', err);
+        }
+      } finally {
+        isRecalculatingRef.current = false;
+      }
+    },
+    []
+  );
+
+  // Subscreve atualizações do motor matemático de navegação
   useEffect(() => {
     const unsubscribe = navigationEngine.subscribe((nextSnap) => {
+      if (nextSnap.status === 'OFF_ROUTE') {
+        const [curLon, curLat] = currentCoordsRef.current;
+        const routePoly = latestRouteRef.current;
+        const distToRoute = routePoly
+          ? minDistanceToPolylineMeters(curLat, curLon, routePoly)
+          : Infinity;
+
+        if (distToRoute <= OFF_ROUTE_INITIAL_TOLERANCE_METERS) {
+          return;
+        }
+      }
+
       setNavSnapshot(nextSnap);
       maybeTriggerManeuverVoicePrompt(nextSnap);
     });
@@ -251,6 +400,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           ttlMs: 6000,
         });
       }
+      const [curLon, curLat] = currentCoordsRef.current;
+      void triggerRealRouteRecalculation(curLat, curLon);
       return;
     }
 
@@ -301,7 +452,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     });
   };
 
-  // Inicializa e atualiza o estilo vetorial MapLibre GL conforme a Vista e Tema ativos
+  // Inicializa e atualiza o estilo vetorial MapLibre GL apenas quando tema ou vista mudam
   useEffect(() => {
     if (!mapContainerRef.current) return;
     let disposed = false;
@@ -312,7 +463,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       const resolved = resolveActiveMapStyle(
         localSettings,
-        currentCoords,
+        currentCoordsRef.current,
         viewMode
       );
       const nextStyleKey = `${resolved.mode}:${
@@ -345,7 +496,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       const map = new maplibregl.Map({
         container: mapContainerRef.current,
         style: resolved.style,
-        center: currentCoords,
+        center: currentCoordsRef.current,
         zoom: 14.8 + preset.zoomDelta,
         pitch: preset.pitch,
         bearing: 0,
@@ -356,7 +507,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         ensureCyanRouteLayers(map, latestRouteRef.current);
       });
 
-      // Toque no mapa marca um ponto rápido como possível destino
       map.on('click', (e) => {
         setPinnedMapCoords({
           lat: e.lngLat.lat,
@@ -376,7 +526,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       `;
 
       riderMarkerRef.current = new maplibregl.Marker({ element: markerEl })
-        .setLngLat(currentCoords)
+        .setLngLat(currentCoordsRef.current)
         .addTo(map);
     }
 
@@ -395,6 +545,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   useEffect(() => {
     return () => {
+      routeAbortControllerRef.current?.abort();
       destinationMarkerRef.current?.remove();
       riderMarkerRef.current?.remove();
       mapInstanceRef.current?.remove();
@@ -402,79 +553,115 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, []);
 
-  // Atualização GPS leve (1 Hz) ligada diretamente ao `navigationEngine` e ao `intercomAudioService`
+  // Ciclo GPS 1 Hz estável (array de dependências vazio `[]` para evitar piscar da interface)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const nextLngLat: [number, number] = [
-          pos.coords.longitude,
-          pos.coords.latitude,
-        ];
-        setCurrentCoords(nextLngLat);
-        setLiveAccuracy(Math.round(pos.coords.accuracy));
-
-        const computedSpeedKmh =
+        const rawLat = pos.coords.latitude;
+        const rawLon = pos.coords.longitude;
+        const rawSpeedKmh =
           typeof pos.coords.speed === 'number' &&
           !Number.isNaN(pos.coords.speed) &&
           pos.coords.speed >= 0
             ? pos.coords.speed * 3.6
-            : speedKmh;
-        setLiveGpsSpeedKmh(computedSpeedKmh);
+            : speedPropRef.current;
+
+        const nextAccuracy = Math.round(pos.coords.accuracy);
+        setLiveAccuracy((prev) => (prev === nextAccuracy ? prev : nextAccuracy));
+
+        // Filtro Deadband de ruído GPS parado/indoor (< 5m e < 3 km/h)
+        const prevAccepted = lastAcceptedGpsRef.current;
+        let effectiveLat = rawLat;
+        let effectiveLon = rawLon;
+        let effectiveSpeedKmh = rawSpeedKmh;
+
+        if (prevAccepted) {
+          const movedMeters = haversineMeters(
+            prevAccepted.lat,
+            prevAccepted.lon,
+            rawLat,
+            rawLon
+          );
+          if (
+            movedMeters < GPS_DRIFT_MIN_DISTANCE_METERS &&
+            rawSpeedKmh < GPS_DRIFT_MIN_SPEED_KMH
+          ) {
+            effectiveLat = prevAccepted.lat;
+            effectiveLon = prevAccepted.lon;
+            effectiveSpeedKmh = 0;
+          } else {
+            lastAcceptedGpsRef.current = { lat: rawLat, lon: rawLon };
+          }
+        } else {
+          lastAcceptedGpsRef.current = { lat: rawLat, lon: rawLon };
+        }
+
+        const roundedSpeed = Math.round(effectiveSpeedKmh);
+        setLiveGpsSpeedKmh((prev) =>
+          Math.round(prev) === roundedSpeed ? prev : effectiveSpeedKmh
+        );
+
+        const nextLngLat: [number, number] = [effectiveLon, effectiveLat];
+        currentCoordsRef.current = nextLngLat;
 
         const validHeading =
           typeof pos.coords.heading === 'number' &&
-          !Number.isNaN(pos.coords.heading)
+          !Number.isNaN(pos.coords.heading) &&
+          effectiveSpeedKmh >= GPS_DRIFT_MIN_SPEED_KMH
             ? pos.coords.heading
-            : lastHeading;
-        if (
-          typeof pos.coords.heading === 'number' &&
-          !Number.isNaN(pos.coords.heading)
-        ) {
-          setLastHeading(pos.coords.heading);
-        }
+            : lastHeadingRef.current;
+        lastHeadingRef.current = validHeading;
 
-        // Alimenta o motor matemático de navegação (projeção ortogonal + raio dinâmico R)
-        const updatedNav = navigationEngine.ingestGpsSample({
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
-          speedKmh: computedSpeedKmh,
-          headingDeg:
-            typeof pos.coords.heading === 'number' &&
-            !Number.isNaN(pos.coords.heading)
-              ? pos.coords.heading
-              : null,
-          accuracyMeters: pos.coords.accuracy,
-          timestampMs: pos.timestamp || Date.now(),
-        });
+        // Só permite avaliação de desvio de rota quando velocidade >= 5 km/h
+        const currentHudStatus = navigationEngine.getSnapshot().status;
+        let updatedNav = navigationEngine.getSnapshot();
+
+        if (
+          currentHudStatus === 'IDLE' ||
+          effectiveSpeedKmh >= OFF_ROUTE_MIN_SPEED_KMH
+        ) {
+          updatedNav = navigationEngine.ingestGpsSample({
+            lat: effectiveLat,
+            lon: effectiveLon,
+            speedKmh: effectiveSpeedKmh,
+            headingDeg:
+              typeof pos.coords.heading === 'number' &&
+              !Number.isNaN(pos.coords.heading)
+                ? pos.coords.heading
+                : null,
+            accuracyMeters: pos.coords.accuracy,
+            timestampMs: pos.timestamp || Date.now(),
+          });
+        }
 
         intercomAudioService.updateTelemetryAndProgress({
           routeProgressMeters: 0,
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
-          speedAtAlertKmh: computedSpeedKmh,
+          lat: effectiveLat,
+          lon: effectiveLon,
+          speedAtAlertKmh: effectiveSpeedKmh,
         });
 
         blackboxRecorderService.pushLiveTelemetrySample({
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
+          lat: effectiveLat,
+          lon: effectiveLon,
           alt:
             typeof pos.coords.altitude === 'number' &&
             !Number.isNaN(pos.coords.altitude)
               ? pos.coords.altitude
               : null,
-          speedKmh: computedSpeedKmh,
+          speedKmh: effectiveSpeedKmh,
           heading:
             typeof pos.coords.heading === 'number' &&
             !Number.isNaN(pos.coords.heading)
               ? pos.coords.heading
               : null,
-          leanAngleDeg: inertial.isReceivingData
-            ? inertial.leanAngleDeg
-            : leanAngleDeg,
-          accelLongG: inertial.accelLongG,
-          accelLatG: inertial.accelLatG,
+          leanAngleDeg: inertialRef.current.isReceivingData
+            ? inertialRef.current.leanAngleDeg
+            : leanPropRef.current,
+          accelLongG: inertialRef.current.accelLongG,
+          accelLatG: inertialRef.current.accelLatG,
           roadName: updatedNav.currentStep?.roadName || 'Via sem nome',
           speedLimitKmh: null,
           trafficLevel: 1,
@@ -485,11 +672,13 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           : nextLngLat;
 
         riderMarkerRef.current?.setLngLat(markerLngLat);
-        mapInstanceRef.current?.easeTo({
-          center: markerLngLat,
-          bearing: orientationMode === 'MARCHA' ? validHeading : 0,
-          duration: 650,
-        });
+        if (effectiveSpeedKmh >= GPS_DRIFT_MIN_SPEED_KMH || !prevAccepted) {
+          mapInstanceRef.current?.easeTo({
+            center: markerLngLat,
+            bearing: orientationModeRef.current === 'MARCHA' ? validHeading : 0,
+            duration: 650,
+          });
+        }
       },
       () => {},
       {
@@ -502,11 +691,17 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [orientationMode, lastHeading, speedKmh]);
+  }, []);
 
   const handleStartSelectedRoute = (option: CalculatedRouteOption) => {
     spokenThresholdsRef.current.clear();
+    isRecalculatingRef.current = false;
     intercomAudioService.unlockAudio();
+
+    const destPt = option.route.geometry[option.route.geometry.length - 1];
+    if (destPt) {
+      activeDestinationRef.current = { lat: destPt.lat, lon: destPt.lon };
+    }
 
     const startedSnap = navigationEngine.startRoute(option.route);
     setNavSnapshot(startedSnap);
@@ -518,7 +713,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
     if (mapInstanceRef.current) {
       ensureCyanRouteLayers(mapInstanceRef.current, routeCoords);
-      const destPt = option.route.geometry[option.route.geometry.length - 1];
       if (destPt) {
         destinationMarkerRef.current?.remove();
         const destEl = document.createElement('div');
@@ -532,7 +726,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       }
     }
 
-    // Primeiro comando de voz imediato ao arrancar a navegação
     if (startedSnap.currentStep) {
       const initialPhrase = buildWazeStyleManeuverPhrasePt({
         maneuverType: startedSnap.currentStep.maneuverType,
@@ -541,7 +734,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         roundaboutExit: startedSnap.currentStep.roundaboutExit,
       });
       intercomAudioService.enqueue({
-        id: `start_${option.optionId}`,
+        id: `start_${option.optionId}_${Date.now()}`,
         priority: 'MANEUVER',
         alertType: 'NAVIGATION_MANEUVER',
         spokenText: initialPhrase,
@@ -550,12 +743,23 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     }
   };
 
+  // Reset completo de todos os estados e abort de fetches pendentes ao Sair
   const handleStopNavigation = () => {
+    routeAbortControllerRef.current?.abort();
+    routeAbortControllerRef.current = null;
+    isRecalculatingRef.current = false;
+    activeDestinationRef.current = null;
     spokenThresholdsRef.current.clear();
+
     navigationEngine.stopRoute();
+    setNavSnapshot(navigationEngine.getSnapshot());
     setInternalRouteCoords(undefined);
+    setPinnedMapCoords(null);
+    routeSessionKeyRef.current += 1;
+
     destinationMarkerRef.current?.remove();
     destinationMarkerRef.current = null;
+
     if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
       ensureCyanRouteLayers(mapInstanceRef.current, undefined);
     }
@@ -631,6 +835,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const handleToggleOrientation = () => {
     const nextOrientation = orientationMode === 'MARCHA' ? 'NORTE' : 'MARCHA';
     setOrientationMode(nextOrientation);
+    orientationModeRef.current = nextOrientation;
     try {
       window.localStorage.setItem(
         MAP_ORIENTATION_STORAGE_KEY,
@@ -640,7 +845,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       // ignora
     }
     mapInstanceRef.current?.easeTo({
-      bearing: nextOrientation === 'MARCHA' ? lastHeading : 0,
+      bearing: nextOrientation === 'MARCHA' ? lastHeadingRef.current : 0,
       duration: 380,
     });
   };
@@ -648,13 +853,49 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const recenterOnRider = () => {
     const preset = MAP_VIEW_PRESETS[viewMode];
     mapInstanceRef.current?.easeTo({
-      center: currentCoords,
+      center: currentCoordsRef.current,
       zoom: 15.2 + preset.zoomDelta,
       pitch: preset.pitch,
-      bearing: orientationMode === 'MARCHA' ? lastHeading : 0,
+      bearing: orientationModeRef.current === 'MARCHA' ? lastHeadingRef.current : 0,
       duration: 450,
     });
     setIsViewMenuOpen(false);
+  };
+
+  const handleToggleBlackBoxRecording = async () => {
+    const nextState = !effectiveRecording;
+    intercomAudioService.unlockAudio();
+    void inertial.requestSensorPermission();
+    setSyncToast(null);
+
+    if (nextState) {
+      await blackboxRecorderService.startRecording({
+        riderProfile: localSettings.motorcycle.riderProfileMode,
+        routeMode: localSettings.rider.preferredRouteProfile,
+        initialEtaSeconds: navSnapshot.remainingRouteDurationSeconds,
+        plannedDistanceMeters: navSnapshot.remainingRouteDistanceMeters,
+      });
+      onToggleRecording?.(true);
+      return;
+    }
+
+    onToggleRecording?.(false);
+    const result = await blackboxRecorderService.stopRecordingAndSync();
+    const latestSnap = blackboxRecorderService.getStatusSnapshot();
+
+    if (result?.syncStatus === 'VERIFIED') {
+      setSyncToast({
+        type: 'success',
+        message: 'Caixa Negra (JSON + GPX) enviada para MotoAtlas_Logs!',
+      });
+    } else {
+      setSyncToast({
+        type: 'error',
+        message:
+          latestSnap.lastError ||
+          'Erro ao enviar para o Google Drive. Ficheiro guardado localmente.',
+      });
+    }
   };
 
   const displayedAccuracy = gpsAccuracyMeters ?? liveAccuracy;
@@ -665,8 +906,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   const defaultRoutingProfile: MotorcycleRoutingProfileId = useMemo(() => {
     const pref = localSettings.rider.preferredRouteProfile;
-    if (pref === 'TOURING') return 'TOURING';
-    return 'FAST';
+    const resolved: MotorcycleRoutingProfileId =
+      pref === 'TOURING' ? 'TOURING' : 'FAST';
+    activeProfileRef.current = resolved;
+    return resolved;
   }, [localSettings.rider.preferredRouteProfile]);
 
   return (
@@ -787,6 +1030,28 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           onRepeatVoice={handleRepeatCurrentManeuverVoice}
           onStopNavigation={handleStopNavigation}
         />
+
+        {/* Notificação explícita de sincronização Google Drive */}
+        {syncToast && (
+          <div
+            className={`mx-auto max-w-md pointer-events-auto px-4 py-3 rounded-2xl border-2 shadow-2xl flex items-center justify-between gap-3 ${
+              syncToast.type === 'success'
+                ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100'
+                : 'bg-red-950/95 border-red-400 text-red-100'
+            }`}
+          >
+            <span className="text-xs sm:text-sm font-bold leading-snug">
+              {syncToast.message}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSyncToast(null)}
+              className="px-2.5 py-1 rounded-lg bg-white/10 text-xs font-black uppercase"
+            >
+              OK
+            </button>
+          </div>
+        )}
 
         {/* Alerta Crítico Estilo Waze (Radar / Ponto Negro) */}
         {activeCriticalAlert && (
@@ -944,8 +1209,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               type="button"
               onClick={() =>
                 onQuickReportRadar?.({
-                  lat: currentCoords[1],
-                  lon: currentCoords[0],
+                  lat: currentCoordsRef.current[1],
+                  lon: currentCoordsRef.current[0],
                 })
               }
               className="min-h-[56px] px-3.5 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-rose-500/70 text-rose-300 font-black text-sm tracking-wide active:scale-95 transition-all shadow-lg"
@@ -955,22 +1220,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                const nextState = !effectiveRecording;
-                intercomAudioService.unlockAudio();
-                void inertial.requestSensorPermission();
-                if (nextState) {
-                  void blackboxRecorderService.startRecording({
-                    riderProfile: localSettings.motorcycle.riderProfileMode,
-                    routeMode: localSettings.rider.preferredRouteProfile,
-                    initialEtaSeconds: navSnapshot.remainingRouteDurationSeconds,
-                    plannedDistanceMeters: navSnapshot.remainingRouteDistanceMeters,
-                  });
-                } else {
-                  void blackboxRecorderService.stopRecordingAndSync();
-                }
-                onToggleRecording?.(nextState);
-              }}
+              onClick={() => void handleToggleBlackBoxRecording()}
               className={`min-h-[56px] px-4 rounded-2xl border-2 font-black text-sm tracking-wider uppercase active:scale-95 transition-all shadow-lg flex items-center gap-2 ${
                 effectiveRecording
                   ? 'bg-red-600 border-red-300 text-white animate-pulse'
@@ -988,11 +1238,15 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         </div>
       </div>
 
-      {/* Modal Tátil de Seleção de Destino e Escolha de Rota */}
+      {/* Modal Tátil de Seleção de Destino e Escolha de Rota (key força reset limpo após Sair) */}
       <RouteSelectorModal
+        key={routeSessionKeyRef.current}
         isOpen={isRouteModalOpen}
         onClose={() => setIsRouteModalOpen(false)}
-        currentOrigin={{ lat: currentCoords[1], lon: currentCoords[0] }}
+        currentOrigin={{
+          lat: currentCoordsRef.current[1],
+          lon: currentCoordsRef.current[0],
+        }}
         pinnedMapCoords={pinnedMapCoords}
         defaultProfile={defaultRoutingProfile}
         riderMode={

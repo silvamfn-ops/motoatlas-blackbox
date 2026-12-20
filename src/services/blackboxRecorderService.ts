@@ -359,6 +359,95 @@ function readStoredGoogleDriveToken(): string | null {
  * exigindo HTTP 200 + `file.id` válido + `size > 0` antes de marcar `VERIFIED`
  * (Secção 2.4 da Especificação Técnica).
  */
+async function validateGoogleDriveAccessToken(token: string): Promise<void> {
+  const res = await fetch(
+    `https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(token)}`
+  );
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const errJson = (await res.json()) as { error_description?: string };
+      detail = errJson.error_description ? ` (${errJson.error_description})` : '';
+    } catch {
+      // ignora
+    }
+    throw new Error(
+      `Token Google Drive expirado ou inválido (HTTP ${res.status})${detail}. Vai a Definições → Blackbox e clica em "Ligar Google Drive".`
+    );
+  }
+}
+
+async function uploadSingleFileMultipart(params: {
+  token: string;
+  folderId: string;
+  fileName: string;
+  mimeType: string;
+  content: string;
+}): Promise<{ fileId: string; sizeBytes: number }> {
+  const boundary = `-------MotoAtlas3Boundary${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const metadataPart = JSON.stringify({
+    name: params.fileName,
+    mimeType: params.mimeType,
+    parents: [params.folderId],
+  });
+
+  const multipartBody =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${metadataPart}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${params.mimeType}; charset=UTF-8\r\n\r\n` +
+    `${params.content}\r\n` +
+    `--${boundary}--`;
+
+  const uploadRes = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,size,name',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body: multipartBody,
+    }
+  );
+
+  if (uploadRes.status !== 200) {
+    let apiErrorMsg = '';
+    try {
+      const errBody = (await uploadRes.json()) as {
+        error?: { message?: string };
+      };
+      apiErrorMsg = errBody.error?.message ? ` — ${errBody.error.message}` : '';
+    } catch {
+      // ignora
+    }
+    throw new Error(
+      `Falha no upload de ${params.fileName}: HTTP ${uploadRes.status}${apiErrorMsg}`
+    );
+  }
+
+  const uploaded = (await uploadRes.json()) as {
+    id?: string;
+    size?: string | number;
+  };
+  const fileId = typeof uploaded.id === 'string' ? uploaded.id.trim() : '';
+  const sizeBytes = Number(uploaded.size ?? 0);
+
+  if (!fileId || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    throw new Error(
+      `Resposta Google Drive inválida para ${params.fileName}: ID vazio ou 0 bytes.`
+    );
+  }
+
+  return { fileId, sizeBytes };
+}
+
+/**
+ * Garante a existência da pasta `MotoAtlas_Logs`, valida o token OAuth
+ * e efetua upload multipart do `.json` e do `.gpx` exigindo HTTP 200 + `file.id` + `size > 0`
+ * (Secção 2.4 da Especificação Técnica).
+ */
 async function uploadMultipartToGoogleDriveVerified(
   log: MotoAtlasBlackBoxLog,
   folderName = 'MotoAtlas_Logs'
@@ -366,11 +455,14 @@ async function uploadMultipartToGoogleDriveVerified(
   const token = readStoredGoogleDriveToken();
   if (!token) {
     throw new Error(
-      'Token OAuth2 do Google Drive ausente ou expirado. Liga a conta nas Definições → Blackbox.'
+      'Token OAuth2 do Google Drive ausente. Liga a conta nas Definições → Blackbox.'
     );
   }
 
-  // 1. Localiza ou cria pasta `MotoAtlas_Logs`
+  // 1. Valida o token antes de iniciar qualquer operação
+  await validateGoogleDriveAccessToken(token);
+
+  // 2. Localiza ou cria pasta `MotoAtlas_Logs`
   const query = encodeURIComponent(
     `name='${folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
   );
@@ -423,59 +515,29 @@ async function uploadMultipartToGoogleDriveVerified(
     throw new Error(`ID inválido para a pasta ${folderName} no Google Drive.`);
   }
 
-  // 2. Upload multipart com pedido explícito de `id,size`
   const safeDate = log.summary.startTime.replace(/[:.]/g, '-');
-  const fileName = `MotoAtlas_BlackBox_${safeDate}_${log.rideId.slice(0, 8)}.json`;
-  const jsonContent = JSON.stringify(log, null, 2);
+  const baseName = `MotoAtlas_BlackBox_${safeDate}_${log.rideId.slice(0, 8)}`;
 
-  const boundary = `-------MotoAtlas3Boundary${Date.now()}`;
-  const metadataPart = JSON.stringify({
-    name: fileName,
+  // 3. Upload do ficheiro JSON (MotoAtlas Replay v3.0.0)
+  const jsonUpload = await uploadSingleFileMultipart({
+    token,
+    folderId,
+    fileName: `${baseName}.json`,
     mimeType: 'application/json',
-    parents: [folderId],
+    content: JSON.stringify(log, null, 2),
   });
 
-  const multipartBody =
-    `--${boundary}\r\n` +
-    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-    `${metadataPart}\r\n` +
-    `--${boundary}\r\n` +
-    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-    `${jsonContent}\r\n` +
-    `--${boundary}--`;
+  // 4. Upload do ficheiro GPX 1.1 correspondente
+  const gpxContent = serializeBlackBoxLogToGpx(log);
+  await uploadSingleFileMultipart({
+    token,
+    folderId,
+    fileName: `${baseName}.gpx`,
+    mimeType: 'application/gpx+xml',
+    content: gpxContent,
+  });
 
-  const uploadRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,size,name',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: multipartBody,
-    }
-  );
-
-  if (uploadRes.status !== 200) {
-    throw new Error(
-      `Upload Google Drive devolveu HTTP ${uploadRes.status} (exigido HTTP 200).`
-    );
-  }
-
-  const uploaded = (await uploadRes.json()) as {
-    id?: string;
-    size?: string | number;
-  };
-  const fileId = typeof uploaded.id === 'string' ? uploaded.id.trim() : '';
-  const sizeBytes = Number(uploaded.size ?? 0);
-
-  if (!fileId || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-    throw new Error(
-      'Resposta Google Drive inválida: file.id vazio ou ficheiro com 0 bytes.'
-    );
-  }
-
-  return { fileId, sizeBytes };
+  return jsonUpload;
 }
 
 /**
