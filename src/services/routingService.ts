@@ -24,7 +24,11 @@ export type PerfilCondutorMota =
   | 'STANDARD'
   | 'URBAN'
   | 'URBAN_RIDER'
-  | 'TOURING';
+  | 'TOURING'
+  | 'standard'
+  | 'urban'
+  | 'urban_rider'
+  | 'touring';
 
 export type MotorcycleRoutingProfileId =
   | 'FAST'
