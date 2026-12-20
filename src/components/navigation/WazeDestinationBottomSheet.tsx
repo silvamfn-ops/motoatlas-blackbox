@@ -1,11 +1,13 @@
 /**
- * MotoAtlas 3 — Bottom Sheet Expansível de Destino Inspirado no Waze (Fase 8)
+ * MotoAtlas 3 — Bottom Sheet Expansível de Destino Inspirado no Waze (Fase 8.1)
  *
- * - Estado Colapsado ("Ao abrir"): aba inferior com pega de arrasto, barra de pesquisa
- *   com lupa ("Para onde vamos?"), linha horizontal de Favoritos rápidos e prévia de Recentes;
- * - Estado Expandido ("Ao clicar"): desliza suavemente até ao topo do ecrã, foca o input
- *   de endereço e exibe Favoritos + lista completa dos Últimos Movimentos (Recentes);
- * - Compatibilidade estrita com Safari iOS 15.8.8, sem alteração do App.tsx e alvos táteis >= 52px.
+ * Correções iOS 15.8.8:
+ * - Foco síncrono garantido no campo de texto ao tocar na barra de pesquisa,
+ *   abrindo sempre o teclado virtual no Safari iOS 15.8.8;
+ * - Pesquisa instantânea enquanto escreve (debounce 350ms) + botão Procurar;
+ * - Isolamento total de eventos de toque (stopPropagation) para nunca ativar
+ *   o mapa por trás nem saltar para o menu de seleção de rota por engano;
+ * - Lista limpa de Favoritos e Últimos Movimentos (Recentes).
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -107,10 +109,8 @@ function formatRelativeTimePt(isoString: string): string {
 }
 
 export interface WazeDestinationBottomSheetProps {
-  /** Controlo externo opcional para abrir/expandir a aba (ex.: botão Destino / Free-Ride) */
   forceExpanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
-  /** Esconde a aba colapsada quando já existe uma navegação ativa em curso (reabre via botão ROTA) */
   isNavigationActive?: boolean;
   currentOrigin: RouteCoordinate;
   pinnedMapCoords?: RouteCoordinate | null;
@@ -126,7 +126,6 @@ export const WazeDestinationBottomSheet: React.FC<
   onExpandedChange,
   isNavigationActive = false,
   currentOrigin,
-  pinnedMapCoords = null,
   defaultProfile = 'FAST',
   riderMode = 'URBAN',
   onStartRoute,
@@ -135,7 +134,6 @@ export const WazeDestinationBottomSheet: React.FC<
   originRef.current = currentOrigin;
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const touchStartYRef = useRef<number | null>(null);
 
   const [isExpanded, setIsExpanded] = useState<boolean>(forceExpanded);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -174,23 +172,36 @@ export const WazeDestinationBottomSheet: React.FC<
     }
   }, [forceExpanded]);
 
-  // Quando o utilizador toca num ponto no mapa, abre a aba com esse ponto pronto
+  // Pesquisa automática fluida enquanto o utilizador escreve (debounce 350ms)
   useEffect(() => {
-    if (!pinnedMapCoords) return;
-    const pinPlace: DestinationPlace = {
-      id: `pin_${pinnedMapCoords.lat.toFixed(5)}_${pinnedMapCoords.lon.toFixed(5)}`,
-      name: `Ponto no Mapa (${pinnedMapCoords.lat.toFixed(4)}, ${pinnedMapCoords.lon.toFixed(4)})`,
-      subtitle: 'Localização selecionada no ecrã',
-      lat: pinnedMapCoords.lat,
-      lon: pinnedMapCoords.lon,
-      category: 'MAP_PIN',
-    };
-    setSelectedDestination(pinPlace);
-    setExpandedState(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pinnedMapCoords]);
+    if (!isExpanded) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setPlaces(loadSavedDestinations());
+      setIsSearching(false);
+      return;
+    }
 
-  // Calcula alternativas sempre que um destino é selecionado ou o perfil muda
+    let cancelled = false;
+    setIsSearching(true);
+    const timer = window.setTimeout(() => {
+      searchDestinations(trimmed, originRef.current)
+        .then((results) => {
+          if (!cancelled) setPlaces(results);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsSearching(false);
+        });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, isExpanded]);
+
+  // Calcula alternativas sempre que um destino é escolhido ou o perfil muda
   useEffect(() => {
     if (!selectedDestination) return;
     let cancelled = false;
@@ -223,20 +234,28 @@ export const WazeDestinationBottomSheet: React.FC<
     };
   }, [selectedDestination, selectedProfile, riderMode]);
 
-  const handleOpenAndFocusInput = () => {
-    setExpandedState(true);
-    window.setTimeout(() => {
+  // Abre a aba expandida mantendo a cadeia de gesto do utilizador para o teclado iOS
+  const handleExpandFromCollapsed = () => {
+    setSelectedDestination(null);
+    setRouteOptions([]);
+    setIsExpanded(true);
+    onExpandedChange?.(true);
+    // Tenta foco imediato e também no próximo frame após montagem do input
+    searchInputRef.current?.focus();
+    window.requestAnimationFrame(() => {
       searchInputRef.current?.focus();
-    }, 120);
+    });
   };
 
   const handleQuickSelectPlace = (place: DestinationPlace) => {
     setSelectedDestination(place);
-    setExpandedState(true);
+    setIsExpanded(true);
+    onExpandedChange?.(true);
   };
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    searchInputRef.current?.blur();
     setIsSearching(true);
     try {
       const results = await searchDestinations(searchQuery, originRef.current);
@@ -262,24 +281,6 @@ export const WazeDestinationBottomSheet: React.FC<
     }
   };
 
-  // Gestos táteis na pega superior (arrastar para cima expande; para baixo recolhe)
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartYRef.current = e.touches[0]?.clientY ?? null;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartYRef.current === null) return;
-    const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
-    const deltaY = endY - touchStartYRef.current;
-    touchStartYRef.current = null;
-
-    if (deltaY < -35 && !isExpanded) {
-      handleOpenAndFocusInput();
-    } else if (deltaY > 45 && isExpanded) {
-      setExpandedState(false);
-    }
-  };
-
   const favoritePlaces = places.filter((p) => p.isFavorite);
   const quickFavorites =
     favoritePlaces.length > 0 ? favoritePlaces : places.slice(0, 4);
@@ -289,7 +290,6 @@ export const WazeDestinationBottomSheet: React.FC<
     routeOptions[0] ||
     null;
 
-  // Se já existe navegação ativa e o utilizador não pediu para abrir a aba, oculta para não tapar o mapa
   if (isNavigationActive && !isExpanded) {
     return null;
   }
@@ -302,14 +302,14 @@ export const WazeDestinationBottomSheet: React.FC<
 
     return (
       <div
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        className="w-full max-w-xl mx-auto landscape:max-w-lg landscape:mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto transition-all duration-300"
+        onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="w-full max-w-xl mx-auto landscape:max-w-lg rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto"
       >
-        {/* Pega de arrasto (Handle) */}
+        {/* Pega visual */}
         <button
           type="button"
-          onClick={handleOpenAndFocusInput}
+          onClick={handleExpandFromCollapsed}
           aria-label="Expandir pesquisa de destino"
           className="w-full flex flex-col items-center justify-center py-0.5 active:opacity-80"
         >
@@ -319,7 +319,7 @@ export const WazeDestinationBottomSheet: React.FC<
         {/* Barra de Pesquisa Estilo Waze ("Para onde vamos?") */}
         <button
           type="button"
-          onClick={handleOpenAndFocusInput}
+          onClick={handleExpandFromCollapsed}
           className="w-full min-h-[52px] px-4 rounded-2xl bg-[#161F30] hover:bg-[#1C273C] border-2 border-[#00E5FF]/60 flex items-center gap-3 text-left shadow-inner active:scale-[0.99] transition-all"
         >
           <svg
@@ -344,7 +344,7 @@ export const WazeDestinationBottomSheet: React.FC<
 
         {/* Linha Horizontal de Atalhos Rápidos de Favoritos */}
         {quickFavorites.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
             {quickFavorites.map((fav) => (
               <button
                 key={fav.id}
@@ -353,7 +353,7 @@ export const WazeDestinationBottomSheet: React.FC<
                 className="min-h-[48px] px-3.5 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-slate-700/90 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
               >
                 <span className="text-amber-400 text-sm">★</span>
-                <span className="text-xs font-black text-white whitespace-nowrap max-w-[130px] truncate">
+                <span className="text-xs font-black text-white whitespace-nowrap max-w-[140px] truncate">
                   {fav.name}
                 </span>
               </button>
@@ -386,24 +386,22 @@ export const WazeDestinationBottomSheet: React.FC<
   }
 
   // ============================================================================
-  // ESTADO 2: ABA EXPANDIDA ("AO CLICAR") — Sobe até ao topo do ecrã
+  // ESTADO 2: ABA EXPANDIDA ("AO CLICAR") — Sobe até ao topo com teclado nativo
   // ============================================================================
   return (
     <div
-      style={{ touchAction: 'pan-y' }}
-      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden transition-transform duration-300"
+      onClick={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden select-auto"
     >
-      {/* Topo Fixo: Pega de recolha + Barra de Pesquisa ativa + Botão Fechar */}
-      <div
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        className="px-3.5 sm:px-5 pt-2.5 pb-3 bg-[#111722] border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg"
-      >
+      {/* Topo Fixo: Botão Voltar ao Mapa + Campo de Escrita Direto */}
+      <div className="px-3.5 sm:px-5 pt-2.5 pb-3 bg-[#111722] border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setExpandedState(false)}
-            className="min-h-[48px] px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-xs font-black uppercase tracking-wider text-slate-200 flex items-center gap-1.5 active:scale-95 transition-all"
+            className="min-h-[48px] px-3.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-xs font-black uppercase tracking-wider text-slate-200 flex items-center gap-1.5 active:scale-95 transition-all"
           >
             <span>↓ Mapa</span>
           </button>
@@ -418,6 +416,7 @@ export const WazeDestinationBottomSheet: React.FC<
               onClick={() => {
                 setSelectedDestination(null);
                 setRouteOptions([]);
+                window.setTimeout(() => searchInputRef.current?.focus(), 60);
               }}
               className="min-h-[48px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-black uppercase tracking-wider text-amber-300 active:scale-95 transition-all"
             >
@@ -428,7 +427,7 @@ export const WazeDestinationBottomSheet: React.FC<
           )}
         </div>
 
-        {/* Input de Endereço / Localidade */}
+        {/* Input Nativo iOS 15.8.8 (text-[16px] evita zoom automático do Safari!) */}
         <form onSubmit={handleSearchSubmit} className="flex gap-2">
           <div className="relative flex-1 flex items-center">
             <svg
@@ -443,11 +442,31 @@ export const WazeDestinationBottomSheet: React.FC<
             </svg>
             <input
               ref={searchInputRef}
-              type="text"
+              type="search"
+              inputMode="search"
+              enterKeyHint="search"
+              autoFocus
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Escreve morada, localidade ou lat, lon..."
-              className="w-full min-h-[54px] pl-11 pr-9 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF]/80 focus:border-[#00E5FF] text-base font-bold text-white outline-none"
+              onFocus={() => {
+                // Se estava na prévia de rota e o utilizador tocou na caixa para escrever nova morada,
+                // volta automaticamente para a lista de pesquisa/resultados!
+                if (selectedDestination) {
+                  setSelectedDestination(null);
+                  setRouteOptions([]);
+                }
+              }}
+              onChange={(e) => {
+                if (selectedDestination) {
+                  setSelectedDestination(null);
+                  setRouteOptions([]);
+                }
+                setSearchQuery(e.target.value);
+              }}
+              placeholder="Escreve morada, rua ou local..."
+              className="w-full min-h-[54px] pl-11 pr-10 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF] text-[16px] font-bold text-white placeholder-slate-400 outline-none"
             />
             {searchQuery && (
               <button
@@ -455,9 +474,10 @@ export const WazeDestinationBottomSheet: React.FC<
                 onClick={() => {
                   setSearchQuery('');
                   setPlaces(loadSavedDestinations());
+                  searchInputRef.current?.focus();
                 }}
                 aria-label="Limpar pesquisa"
-                className="absolute right-2.5 w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-black text-xs flex items-center justify-center"
+                className="absolute right-2.5 w-8 h-8 rounded-full bg-slate-800 text-slate-200 font-black text-xs flex items-center justify-center"
               >
                 ✕
               </button>
@@ -474,32 +494,8 @@ export const WazeDestinationBottomSheet: React.FC<
         </form>
       </div>
 
-      {/* Corpo com Scroll Vertical: Favoritos + Últimos Movimentos (Recentes) + Perfis de Rota */}
+      {/* Corpo com Scroll Vertical: Resultados / Favoritos + Últimos Movimentos */}
       <div className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-3.5 space-y-4">
-        {/* Atalho Ponto no Mapa se existir */}
-        {pinnedMapCoords && (
-          <button
-            type="button"
-            onClick={() =>
-              setSelectedDestination({
-                id: `pin_${pinnedMapCoords.lat.toFixed(5)}_${pinnedMapCoords.lon.toFixed(5)}`,
-                name: 'Ponto Selecionado no Mapa',
-                subtitle: `${pinnedMapCoords.lat.toFixed(5)}, ${pinnedMapCoords.lon.toFixed(5)}`,
-                lat: pinnedMapCoords.lat,
-                lon: pinnedMapCoords.lon,
-                category: 'MAP_PIN',
-              })
-            }
-            className="w-full min-h-[52px] px-4 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/60 text-amber-300 font-black text-xs uppercase tracking-wider flex items-center justify-between active:scale-[0.99] transition-all"
-          >
-            <span>📍 Usar Último Ponto Tocado no Mapa</span>
-            <span className="font-mono text-[11px]">
-              {pinnedMapCoords.lat.toFixed(4)}, {pinnedMapCoords.lon.toFixed(4)}
-            </span>
-          </button>
-        )}
-
-        {/* Se já existe destino escolhido: mostrar Perfis e Alternativas de Rota */}
         {selectedDestination ? (
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-[#00E5FF]/60 flex items-center justify-between gap-3">
@@ -615,87 +611,103 @@ export const WazeDestinationBottomSheet: React.FC<
           </div>
         ) : (
           <>
-            {/* Secção 1: Favoritos */}
+            {/* Secção 1: Resultados da Pesquisa ou Favoritos */}
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                  ★ Favoritos
+                  {searchQuery.trim()
+                    ? `🔍 Resultados para "${searchQuery.trim()}"`
+                    : '★ Favoritos'}
                 </span>
+                {isSearching && (
+                  <span className="text-[11px] font-bold text-[#00E5FF]">
+                    A procurar...
+                  </span>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {places.map((place) => (
-                  <div
-                    key={place.id}
-                    className="rounded-2xl bg-[#111722] border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2 overflow-hidden"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDestination(place)}
-                      className="flex-1 min-h-[54px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/60"
-                    >
-                      <p className="text-sm font-black text-white truncate">
-                        {place.name}
-                      </p>
-                      <p className="text-xs font-semibold text-slate-400 truncate">
-                        {place.subtitle}
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFavorite(place)}
-                      aria-label="Guardar favorito"
-                      className="min-w-[50px] min-h-[54px] flex items-center justify-center text-lg text-amber-400 active:scale-90 transition-transform"
-                    >
-                      {place.isFavorite ? '★' : '☆'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Secção 2: Recentes / Últimos Movimentos */}
-            <section className="space-y-2 pt-2 border-t border-slate-800/90">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black uppercase tracking-wider text-slate-300">
-                  🕒 Recentes · Últimos Movimentos
-                </span>
-                <span className="text-[11px] font-bold text-slate-500">
-                  {recentMovements.length} registos
-                </span>
-              </div>
-
-              {recentMovements.length === 0 ? (
-                <div className="p-4 rounded-2xl bg-[#111722]/70 border border-slate-800/80 text-xs font-semibold text-slate-400">
-                  Os teus últimos destinos e viagens aparecerão aqui
-                  automaticamente assim que iniciares uma rota.
+              {places.length === 0 && !isSearching ? (
+                <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800 text-xs font-semibold text-slate-300">
+                  Nenhum resultado encontrado para "{searchQuery}". Tenta outra
+                  morada ou localidade.
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {recentMovements.map((recent) => (
-                    <button
-                      key={`${recent.id}_${recent.lastVisitedIso}`}
-                      type="button"
-                      onClick={() => setSelectedDestination(recent)}
-                      className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#111722] hover:bg-slate-800/80 border border-slate-800 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {places.map((place) => (
+                    <div
+                      key={place.id}
+                      className="rounded-2xl bg-[#111722] border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2 overflow-hidden"
                     >
-                      <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDestination(place)}
+                        className="flex-1 min-h-[54px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/60"
+                      >
                         <p className="text-sm font-black text-white truncate">
-                          {recent.name}
+                          {place.name}
                         </p>
                         <p className="text-xs font-semibold text-slate-400 truncate">
-                          {recent.subtitle}
+                          {place.subtitle}
                         </p>
-                      </div>
-                      <span className="text-[11px] font-extrabold text-cyan-300 shrink-0">
-                        {formatRelativeTimePt(recent.lastVisitedIso)}
-                      </span>
-                    </button>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavorite(place)}
+                        aria-label="Guardar favorito"
+                        className="min-w-[50px] min-h-[54px] flex items-center justify-center text-lg text-amber-400 active:scale-90 transition-transform"
+                      >
+                        {place.isFavorite ? '★' : '☆'}
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
             </section>
+
+            {/* Secção 2: Recentes / Últimos Movimentos */}
+            {!searchQuery.trim() && (
+              <section className="space-y-2 pt-2 border-t border-slate-800/90">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase tracking-wider text-slate-300">
+                    🕒 Recentes · Últimos Movimentos
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {recentMovements.length} registos
+                  </span>
+                </div>
+
+                {recentMovements.length === 0 ? (
+                  <div className="p-4 rounded-2xl bg-[#111722]/70 border border-slate-800/80 text-xs font-semibold text-slate-400">
+                    Os teus últimos destinos e viagens aparecerão aqui
+                    automaticamente assim que iniciares uma rota.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {recentMovements.map((recent) => (
+                      <button
+                        key={`${recent.id}_${recent.lastVisitedIso}`}
+                        type="button"
+                        onClick={() => setSelectedDestination(recent)}
+                        className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#111722] hover:bg-slate-800/80 border border-slate-800 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-black text-white truncate">
+                            {recent.name}
+                          </p>
+                          <p className="text-xs font-semibold text-slate-400 truncate">
+                            {recent.subtitle}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-extrabold text-cyan-300 shrink-0">
+                          {formatRelativeTimePt(recent.lastVisitedIso)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
           </>
         )}
       </div>

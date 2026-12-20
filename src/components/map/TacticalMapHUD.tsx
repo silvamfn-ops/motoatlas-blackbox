@@ -542,12 +542,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         ensureCyanRouteLayers(map, latestRouteRef.current);
       });
 
-      map.on('click', (e) => {
-        setPinnedMapCoords({
-          lat: e.lngLat.lat,
-          lon: e.lngLat.lng,
-        });
-      });
+      // Toque simples no mapa serve apenas para explorar o mapa (não abre menu de destino)
 
       mapInstanceRef.current = map;
 
@@ -963,7 +958,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between"
       style={{
         backgroundColor: '#0A0E14',
-        touchAction: 'none',
       }}
     >
       {/* Canvas MapLibre GL Vetorial (.pmtiles offline) */}
