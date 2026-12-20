@@ -15,7 +15,6 @@ export type UrbanAgilityLevel = 'CONSERVATIVE' | 'MODERATE' | 'AGILE';
 export type PreferredRouteProfile =
   | 'FAST'
   | 'NORMAL'
-  | 'NATIONALS'
   | 'SCENIC'
   | 'TOURING'
   | 'AI_SMART';
@@ -57,20 +56,21 @@ export interface MotorcycleSettings {
 }
 
 export interface SensorCalibrationSettings {
-  leanAngleOffsetDeg: number;
+  leanAngleOffsetDeg?: number;
   zeroRollOffsetDeg: number;
-  yawAxisOffsetDeg: number;
-  autoCalibrateOnStart: boolean;
-  smoothingFactor: number;
+  zeroPitchOffsetDeg: number;
+  yawAxisOffsetDeg?: number;
+  autoCalibrateOnStart?: boolean;
+  smoothingFactor?: number;
   calibratedAtISO: string | null;
 }
 
 export interface BluetoothAudioPrewarmSettings {
   enabled: boolean;
   prewarmLeadTimeMs: number;
-  warmupDelayMs: number;
-  cooldownMs: number;
-  speechRate: number;
+  warmupDelayMs?: number;
+  cooldownMs?: number;
+  speechRate?: number;
 }
 
 export interface BlackboxRecordingSettings {
@@ -84,11 +84,12 @@ export interface BlackboxRecordingSettings {
 export interface GoogleDriveSyncSettings {
   enabled: boolean;
   autoUploadOnRideEnd: boolean;
-  wifiOnly: boolean;
+  wifiOnly?: boolean;
   wifiOnlyUpload: boolean;
   clientId: string;
-  folderName: string;
-  lastSyncAt: string | null;
+  folderName?: string;
+  lastSyncAt?: string | null;
+  lastSyncISO?: string | null;
 }
 
 export interface AppBlackboxSettings {
@@ -176,6 +177,7 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
     sensorCalibration: {
       leanAngleOffsetDeg: 0,
       zeroRollOffsetDeg: 0,
+      zeroPitchOffsetDeg: 0,
       yawAxisOffsetDeg: 0,
       autoCalibrateOnStart: true,
       smoothingFactor: 0.25,
@@ -203,6 +205,7 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
       clientId: '',
       folderName: 'MotoAtlas_Logs',
       lastSyncAt: null,
+      lastSyncISO: null,
     },
   },
   cartography: {
