@@ -1,6 +1,6 @@
 /**
  * MotoAtlas 3 — Contratos de Dados da Caixa Negra Telemétrica (`MotoAtlasBlackBoxLog v3.0.0`)
- * Etapa 5C: Homogeneização total entre os contratos v3.0.0 e os tipos legados
+ * Etapa 5C: Homogeneização exata entre os contratos v3.0.0 e os tipos legados
  * importados por `localDbService.ts` e `telemetryEngineService.ts`.
  */
 
@@ -180,14 +180,15 @@ export const CONFIGURACAO_BLACKBOX_PADRAO: ConfiguracaoBlackbox = {
 
 export interface PontoTelemetria {
   id?: any;
-  viagemId: string;
+  viagemId?: string;
   timestamp?: number;
   timestampISO?: string;
   t?: number;
-  lat: number;
-  lon: number;
+  lat?: number;
+  lon?: number;
+  lng?: number;
   altitude?: number | null;
-  velocidadeKmh: number;
+  velocidadeKmh?: number;
   rumo?: number | null;
   precisaoMetros?: number | null;
   inclinacaoGraus?: number;
@@ -202,30 +203,30 @@ export interface PontoTelemetria {
 export interface ResumoViagemBlackbox {
   id: string;
   viagemId?: string;
-  titulo?: string;
-  origemNome?: string;
-  destinoNome?: string;
+  titulo: string;
+  origemNome: string;
+  destinoNome: string;
   dataInicio?: string;
-  dataInicioISO?: string;
+  dataInicioISO: string;
   dataFim?: string;
   dataFimISO?: string;
-  estado?: string;
-  perfilCondutor?: PerfilCondutorMota;
-  distanciaTotalKm?: number;
+  estado: string;
+  perfilCondutor: PerfilCondutorMota;
+  distanciaTotalKm: number;
   distanciaMetros?: number;
   duracaoSegundos?: number;
-  duracaoTotalSegundos?: number;
-  velocidadeMediaKmh?: number;
-  velocidadeMaximaKmh?: number;
-  ganhoElevacaoMetros?: number;
+  duracaoTotalSegundos: number;
+  velocidadeMediaKmh: number;
+  velocidadeMaximaKmh: number;
+  ganhoElevacaoMetros: number;
   inclinacaoMaxEsquerdaGraus?: number;
   inclinacaoMaxDireitaGraus?: number;
-  totalPontos?: number;
-  numeroAlertasEmitidos?: number;
+  totalPontos: number;
+  numeroAlertasEmitidos: number;
   totalAlertas?: number;
   estadoSync?: BlackBoxSyncStatus | 'PENDENTE' | 'SINCRONIZADO' | 'ERRO';
   driveFileId?: string;
-  arquivadoDrive?: boolean;
+  arquivadoDrive: boolean;
   [key: string]: any;
 }
 
@@ -236,6 +237,7 @@ export interface LocalGuardado {
   descricao?: string;
   lat?: number;
   lon?: number;
+  lng?: number;
   coord?: {
     lat: number;
     lon: number;
@@ -250,7 +252,7 @@ export interface LocalGuardado {
 
 export interface HabitoVia {
   id?: string;
-  viaNormalizada?: string;
+  viaNormalizada: string;
   corredorKey?: string;
   origemLat?: number;
   origemLon?: number;
@@ -258,9 +260,9 @@ export interface HabitoVia {
   destinoLon?: number;
   diaSemana?: number;
   faixaHoraria?: string;
-  contagemPassagens?: number;
-  ultimaPassagemISO?: string;
-  velocidadeMediaKmh?: number;
+  contagemPassagens: number;
+  ultimaPassagemISO: string;
+  velocidadeMediaKmh: number;
   duracaoMedianaSegundos?: number;
   amostras?: number;
   atualizadoEm?: string;
@@ -269,12 +271,19 @@ export interface HabitoVia {
 
 export interface RadarPessoalDB {
   id: string;
-  tipo: 'FIXO' | 'MOVEL' | 'VELOCIDADE_MEDIA' | 'PONTO_NEGRO' | (string & {});
-  lat: number;
-  lon: number;
+  via?: string;
+  local?: string;
+  tipo: 'pessoal' | 'FIXO' | 'MOVEL' | 'VELOCIDADE_MEDIA' | 'PONTO_NEGRO' | (string & {});
+  limiteKmH?: number;
   limiteVelocidadeKmh?: number | null;
+  lat: number;
+  lng?: number;
+  lon?: number;
+  raioAlertaMetros?: number;
+  direcaoGraus?: number;
   descricao?: string;
-  criadoEm: string;
+  dataCriacaoISO?: string;
+  criadoEm?: string;
   confirmacoes?: number;
   [key: string]: any;
 }
