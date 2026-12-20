@@ -1,6 +1,8 @@
 /**
  * MotoAtlas 3 — Separador de Definições: Aplicação, Caixa Negra & Exportação Replay (Fase 6)
  *
+ * - Compatível com `<AppBlackboxTab app={settings.app} onChange={...} />` do `SettingsScreen.tsx`
+ *   e com modo autónomo (`settings` / `getAppSettings()`);
  * - Calibração do zero (0°) do sensor de inclinação (Lean Angle);
  * - Pré-aquecimento Bluetooth (250 ms / 400 ms / 600 ms) para intercomunicador;
  * - Ligação OAuth2 ao Google Drive (redirect_uri determinístico para Safari iOS 15.8.8)
@@ -26,6 +28,7 @@ import {
 import { getAppSettings, saveAppSettings } from '../../db/localDatabase';
 import {
   DEFAULT_MOTOATLAS_SETTINGS,
+  type AppBlackboxSettings,
   type MotoAtlasSettings,
 } from '../../types/settings';
 import {
@@ -35,6 +38,8 @@ import {
 import type { StoredBlackBoxSessionRecord } from '../../types/blackbox';
 
 export interface AppBlackboxTabProps {
+  app?: AppBlackboxSettings;
+  onChange?: (patch: Partial<AppBlackboxSettings>) => void;
   settings?: MotoAtlasSettings;
   onUpdateSettings?: (next: MotoAtlasSettings) => void;
   onSettingsUpdated?: (next: MotoAtlasSettings) => void;
@@ -56,6 +61,8 @@ function resolveDeterministicRedirectUri(): string {
 }
 
 export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
+  app: externalApp,
+  onChange,
   settings: externalSettings,
   onUpdateSettings,
   onSettingsUpdated,
@@ -67,6 +74,7 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
   const [isSyncing, setIsSyncing] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
+  const activeApp: AppBlackboxSettings = externalApp ?? settings.app;
   const redirectUri = resolveDeterministicRedirectUri();
 
   const refreshSessions = useCallback(async () => {
@@ -85,59 +93,58 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
     void refreshSessions();
   }, [externalSettings, refreshSessions]);
 
-  const persistSettings = useCallback(
-    async (next: MotoAtlasSettings) => {
-      setSettings(next);
-      onUpdateSettings?.(next);
-      onSettingsUpdated?.(next);
+  const applyAppPatch = useCallback(
+    async (patch: Partial<AppBlackboxSettings>) => {
+      onChange?.(patch);
+
+      const nextApp: AppBlackboxSettings = {
+        ...activeApp,
+        ...patch,
+      };
+      const nextSettings: MotoAtlasSettings = {
+        ...settings,
+        updatedAtISO: new Date().toISOString(),
+        app: nextApp,
+      };
+      setSettings(nextSettings);
+      onUpdateSettings?.(nextSettings);
+      onSettingsUpdated?.(nextSettings);
       try {
-        await saveAppSettings(next);
+        await saveAppSettings(nextSettings);
       } catch {
         // ignora
       }
     },
-    [onSettingsUpdated, onUpdateSettings]
+    [activeApp, onChange, onSettingsUpdated, onUpdateSettings, settings]
   );
 
   const handleCalibrateZero = async () => {
-    const next: MotoAtlasSettings = {
-      ...settings,
-      updatedAtISO: new Date().toISOString(),
-      app: {
-        ...settings.app,
-        sensorCalibration: {
-          ...settings.app.sensorCalibration,
-          zeroRollOffsetDeg: 0,
-          leanAngleOffsetDeg: 0,
-          calibratedAtISO: new Date().toISOString(),
-        },
+    await applyAppPatch({
+      sensorCalibration: {
+        ...activeApp.sensorCalibration,
+        zeroRollOffsetDeg: 0,
+        leanAngleOffsetDeg: 0,
+        calibratedAtISO: new Date().toISOString(),
       },
-    };
-    await persistSettings(next);
+    });
     setFeedbackBanner('Calibração 0° do sensor de inclinação guardada.');
   };
 
   const handlePrewarmChange = async (ms: 250 | 400 | 600) => {
-    const next: MotoAtlasSettings = {
-      ...settings,
-      updatedAtISO: new Date().toISOString(),
-      app: {
-        ...settings.app,
-        intercomBluetoothWarmupMs: ms,
-        bluetoothAudioPrewarm: {
-          ...settings.app.bluetoothAudioPrewarm,
-          enabled: true,
-          prewarmLeadTimeMs: ms,
-          warmupDelayMs: ms,
-        },
+    await applyAppPatch({
+      intercomBluetoothWarmupMs: ms,
+      bluetoothAudioPrewarm: {
+        ...activeApp.bluetoothAudioPrewarm,
+        enabled: true,
+        prewarmLeadTimeMs: ms,
+        warmupDelayMs: ms,
       },
-    };
-    await persistSettings(next);
+    });
   };
 
   const handleConnectGoogleDrive = () => {
     const clientId =
-      settings.app.googleDriveSync.clientId?.trim() || DEFAULT_GDRIVE_CLIENT_ID;
+      activeApp.googleDriveSync.clientId?.trim() || DEFAULT_GDRIVE_CLIENT_ID;
     const scope = encodeURIComponent(
       'https://www.googleapis.com/auth/drive.file'
     );
@@ -190,7 +197,7 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
     );
   };
 
-  const activePrewarm = settings.app.intercomBluetoothWarmupMs || 400;
+  const activePrewarm = activeApp.intercomBluetoothWarmupMs || 400;
 
   return (
     <div className="space-y-4 pb-6 text-slate-100">
@@ -319,7 +326,8 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
               Sincronização Google Drive
             </h3>
             <p className="text-xs text-slate-400">
-              Pasta destino: <span className="font-mono text-slate-200">MotoAtlas_Logs</span>
+              Pasta destino:{' '}
+              <span className="font-mono text-slate-200">MotoAtlas_Logs</span>
             </p>
           </div>
         </div>
@@ -364,7 +372,7 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
               </div>
               <div className="text-xs text-slate-400">
                 Offset atual:{' '}
-                {settings.app.sensorCalibration.zeroRollOffsetDeg ?? 0}°
+                {activeApp.sensorCalibration.zeroRollOffsetDeg ?? 0}°
               </div>
             </div>
           </div>

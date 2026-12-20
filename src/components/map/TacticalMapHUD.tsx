@@ -963,8 +963,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                   void blackboxRecorderService.startRecording({
                     riderProfile: localSettings.motorcycle.riderProfileMode,
                     routeMode: localSettings.rider.preferredRouteProfile,
-                    initialEtaSeconds: navSnapshot.remainingDurationSeconds,
-                    plannedDistanceMeters: navSnapshot.remainingDistanceMeters,
+                    initialEtaSeconds: navSnapshot.remainingRouteDurationSeconds,
+                    plannedDistanceMeters: navSnapshot.remainingRouteDistanceMeters,
                   });
                 } else {
                   void blackboxRecorderService.stopRecordingAndSync();
