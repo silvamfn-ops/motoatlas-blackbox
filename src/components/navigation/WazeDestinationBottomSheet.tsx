@@ -304,7 +304,7 @@ export const WazeDestinationBottomSheet: React.FC<
       <div
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="w-full max-w-xl mx-auto landscape:max-w-[440px] landscape:mx-0 rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto transition-all duration-300"
+        className="w-full max-w-xl mx-auto landscape:max-w-lg landscape:mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto transition-all duration-300"
       >
         {/* Pega de arrasto (Handle) */}
         <button

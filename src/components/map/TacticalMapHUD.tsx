@@ -32,10 +32,7 @@ import type {
 } from '../../services/routingService';
 import { WazeDestinationBottomSheet } from '../navigation/WazeDestinationBottomSheet';
 import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
-import {
-  MotorsportCockpitDock,
-  type CriticalRadarBannerData,
-} from '../cockpit';
+import type { CriticalRadarBannerData } from '../cockpit';
 import {
   blackboxRecorderService,
   type RecorderStatusSnapshot,
@@ -113,13 +110,13 @@ function getViewportMapPadding(): {
   right: number;
 } {
   if (typeof window === 'undefined') {
-    return { top: 40, bottom: 200, left: 0, right: 0 };
+    return { top: 48, bottom: 150, left: 0, right: 0 };
   }
   const isLandscape = window.innerWidth > window.innerHeight;
   if (isLandscape) {
-    return { top: 36, bottom: 24, left: 16, right: 285 };
+    return { top: 40, bottom: 90, left: 0, right: 0 };
   }
-  return { top: 64, bottom: 230, left: 0, right: 0 };
+  return { top: 56, bottom: 165, left: 0, right: 0 };
 }
 
 function loadSavedViewMode(): MapViewMode {
@@ -963,7 +960,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   return (
     <div
-      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between landscape:flex-row landscape:items-stretch"
+      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between"
       style={{
         backgroundColor: '#0A0E14',
         touchAction: 'none',
@@ -1152,7 +1149,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </div>
 
           {/* Aba Colapsada Estilo Waze ("Para onde vamos?" + Favoritos + Recentes) */}
-          <div className="px-2 sm:px-3 landscape:pl-3 landscape:pr-2 pointer-events-none">
+          <div className="px-2 sm:px-3 pb-0 pointer-events-none">
             <WazeDestinationBottomSheet
               forceExpanded={isDestinationSheetExpanded}
               onExpandedChange={(expanded) =>
@@ -1178,7 +1175,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       {/* PAINEL RÁPIDO DE VISTA DO MAPA */}
       {isViewMenuOpen && (
-        <div className="absolute top-16 right-3 landscape:right-[290px] z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
+        <div className="absolute top-16 right-3 sm:right-4 z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
           <button
             type="button"
             onClick={() => setIsViewMenuOpen(false)}
@@ -1264,35 +1261,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </button>
         </div>
       )}
-
-      {/* PAINEL DE INSTRUMENTAÇÃO MOTORSPORT: Inferior em Portrait | Lateral Direita em Landscape */}
-      <aside className="relative z-20 w-full sm:px-3 sm:pb-3 landscape:w-auto landscape:h-full landscape:p-0 pointer-events-auto shrink-0">
-        <MotorsportCockpitDock
-          speedKmh={displayedSpeed}
-          speedLimitKmh={speedLimitKmh}
-          leanAngleDeg={effectiveLeanAngle}
-          maxLeanLeftDeg={peakLeanLeftDeg}
-          maxLeanRightDeg={peakLeanRightDeg}
-          onResetLeanPeaks={handleResetLeanPeaks}
-          activeCriticalAlert={activeCriticalAlert}
-          gpsAccuracyMeters={displayedAccuracy}
-          isTelemetryLive={isTelemetryLive}
-          isRecording={effectiveRecording}
-          isNavigationActive={navSnapshot.status !== 'IDLE'}
-          onToggleRecording={() => void handleToggleBlackBoxRecording()}
-          onOpenRouteSelector={() => {
-            intercomAudioService.unlockAudio();
-            void inertial.requestSensorPermission();
-            setIsDestinationSheetExpanded(true);
-          }}
-          onQuickReportRadar={() =>
-            onQuickReportRadar?.({
-              lat: currentCoordsRef.current[1],
-              lon: currentCoordsRef.current[0],
-            })
-          }
-        />
-      </aside>
 
     </div>
   );
