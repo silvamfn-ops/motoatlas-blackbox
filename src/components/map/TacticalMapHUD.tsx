@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { getAppSettings, saveAppSettings } from '../../db/localDatabase';
@@ -14,6 +14,23 @@ import {
   resolveActiveMapStyle,
   type MapViewMode,
 } from '../../services/offlineMapStyleService';
+import {
+  navigationEngine,
+  type NavigationHudSnapshot,
+  type RouteCoordinate,
+} from '../../services/navigationEngine';
+import {
+  buildWazeStyleAlertPhrasePt,
+  buildWazeStyleManeuverPhrasePt,
+  intercomAudioService,
+  type BluetoothPrewarmDurationMs,
+} from '../../services/intercomAudioService';
+import type {
+  CalculatedRouteOption,
+  MotorcycleRoutingProfileId,
+} from '../../services/routingService';
+import { RouteSelectorModal } from '../navigation/RouteSelectorModal';
+import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
 
 export interface TacticalMapHUDProps {
   settings?: MotoAtlasSettings;
@@ -67,6 +84,11 @@ function loadSavedOrientation(): 'MARCHA' | 'NORTE' {
   return 'MARCHA';
 }
 
+function normalizePrewarmMs(raw?: number): BluetoothPrewarmDurationMs {
+  if (raw === 250 || raw === 400 || raw === 600) return raw;
+  return 400;
+}
+
 export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   settings: externalSettings,
   onSettingsUpdated,
@@ -87,8 +109,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
   const riderMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const destinationMarkerRef = useRef<maplibregl.Marker | null>(null);
   const activeStyleKeyRef = useRef<string>('');
-  const latestRouteRef = useRef<Array<[number, number]> | undefined>(activeRouteCoordinates);
+  const latestRouteRef = useRef<Array<[number, number]> | undefined>(
+    activeRouteCoordinates
+  );
+  const spokenThresholdsRef = useRef<Set<string>>(new Set());
 
   const [localSettings, setLocalSettings] = useState<MotoAtlasSettings>(
     externalSettings ?? DEFAULT_MOTOATLAS_SETTINGS
@@ -98,11 +124,32 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     loadSavedOrientation()
   );
   const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
-  const [currentCoords, setCurrentCoords] = useState<[number, number]>(DEFAULT_LISBON_COORDS);
+  const [isRouteModalOpen, setIsRouteModalOpen] = useState<boolean>(false);
+  const [pinnedMapCoords, setPinnedMapCoords] =
+    useState<RouteCoordinate | null>(null);
+  const [currentCoords, setCurrentCoords] = useState<[number, number]>(
+    DEFAULT_LISBON_COORDS
+  );
   const [lastHeading, setLastHeading] = useState<number>(0);
-  const [liveAccuracy, setLiveAccuracy] = useState<number | null>(gpsAccuracyMeters);
+  const [liveAccuracy, setLiveAccuracy] = useState<number | null>(
+    gpsAccuracyMeters
+  );
+  const [liveGpsSpeedKmh, setLiveGpsSpeedKmh] = useState<number>(speedKmh);
+  const [localAudioMuted, setLocalAudioMuted] = useState<boolean>(audioMuted);
+  const [navSnapshot, setNavSnapshot] = useState<NavigationHudSnapshot>(() =>
+    navigationEngine.getSnapshot()
+  );
+  const [internalRouteCoords, setInternalRouteCoords] = useState<
+    Array<[number, number]> | undefined
+  >(undefined);
 
-  latestRouteRef.current = activeRouteCoordinates;
+  const effectiveRouteCoords = activeRouteCoordinates ?? internalRouteCoords;
+  latestRouteRef.current = effectiveRouteCoords;
+
+  useEffect(() => {
+    setLocalAudioMuted(audioMuted);
+    intercomAudioService.setMuted(audioMuted);
+  }, [audioMuted]);
 
   useEffect(() => {
     if (externalSettings) {
@@ -120,6 +167,110 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, [externalSettings]);
 
+  // Sincroniza configurações de pré-aquecimento Bluetooth e voz com o copiloto
+  useEffect(() => {
+    const prewarm = normalizePrewarmMs(
+      localSettings.app.bluetoothAudioPrewarm?.prewarmLeadTimeMs ??
+        localSettings.app.intercomBluetoothWarmupMs
+    );
+    intercomAudioService.setPrewarmDurationMs(prewarm);
+  }, [localSettings.app]);
+
+  // Subscreve atualizações desacopladas do motor matemático de navegação
+  useEffect(() => {
+    const unsubscribe = navigationEngine.subscribe((nextSnap) => {
+      setNavSnapshot(nextSnap);
+      maybeTriggerManeuverVoicePrompt(nextSnap);
+    });
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Dispara avisos críticos externos via copiloto Bluetooth prioritário
+  useEffect(() => {
+    if (!activeCriticalAlert) return;
+    const phrase = buildWazeStyleAlertPhrasePt({
+      type: 'RADAR_FIXED',
+      distanceMeters: activeCriticalAlert.distanceMeters,
+    });
+    intercomAudioService.enqueue({
+      id: `crit_${activeCriticalAlert.title}_${Math.round(
+        activeCriticalAlert.distanceMeters / 50
+      )}`,
+      priority: 'CRITICAL',
+      alertType: 'RADAR_FIXED',
+      spokenText: phrase,
+      ttlMs: 9000,
+    });
+  }, [activeCriticalAlert]);
+
+  const maybeTriggerManeuverVoicePrompt = (snap: NavigationHudSnapshot) => {
+    if (snap.status === 'IDLE') return;
+
+    if (snap.status === 'OFF_ROUTE') {
+      const offKey = `offroute_${snap.routeId}_${snap.currentStepIndex}`;
+      if (!spokenThresholdsRef.current.has(offKey)) {
+        spokenThresholdsRef.current.add(offKey);
+        intercomAudioService.enqueue({
+          id: offKey,
+          priority: 'INFO',
+          alertType: 'ROUTE_RECALCULATED',
+          spokenText: buildWazeStyleAlertPhrasePt({
+            type: 'ROUTE_RECALCULATED',
+          }),
+          ttlMs: 6000,
+        });
+      }
+      return;
+    }
+
+    if (snap.status === 'ARRIVED') {
+      const arriveKey = `arrived_${snap.routeId}`;
+      if (!spokenThresholdsRef.current.has(arriveKey)) {
+        spokenThresholdsRef.current.add(arriveKey);
+        intercomAudioService.enqueue({
+          id: arriveKey,
+          priority: 'MANEUVER',
+          alertType: 'NAVIGATION_MANEUVER',
+          spokenText: 'Chegaste ao teu destino.',
+          ttlMs: 10000,
+        });
+      }
+      return;
+    }
+
+    const step = snap.currentStep;
+    if (!step) return;
+
+    const dist = snap.distanceToManeuverMeters;
+    let bucket: '500M' | '200M' | 'NOW' | null = null;
+    if (dist <= 45) bucket = 'NOW';
+    else if (dist >= 150 && dist <= 230) bucket = '200M';
+    else if (dist >= 440 && dist <= 540) bucket = '500M';
+
+    if (!bucket) return;
+
+    const key = `${snap.routeId}_step_${snap.currentStepIndex}_${bucket}`;
+    if (spokenThresholdsRef.current.has(key)) return;
+    spokenThresholdsRef.current.add(key);
+
+    const phrase = buildWazeStyleManeuverPhrasePt({
+      maneuverType: step.maneuverType,
+      distanceMeters: dist,
+      roadName: step.roadName,
+      roundaboutExit: step.roundaboutExit,
+      suppressRoadName: snap.suppressRepeatedRoadNameInVoice,
+    });
+
+    intercomAudioService.enqueue({
+      id: key,
+      priority: 'MANEUVER',
+      alertType: 'NAVIGATION_MANEUVER',
+      spokenText: phrase,
+      ttlMs: bucket === 'NOW' ? 4500 : 7500,
+    });
+  };
+
   // Inicializa e atualiza o estilo vetorial MapLibre GL conforme a Vista e Tema ativos
   useEffect(() => {
     if (!mapContainerRef.current) return;
@@ -129,10 +280,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       await ensurePmtilesProtocol(maplibregl);
       if (disposed || !mapContainerRef.current) return;
 
-      const resolved = resolveActiveMapStyle(localSettings, currentCoords, viewMode);
-      const nextStyleKey = `${resolved.mode}:${resolved.activePmtilesFileName ?? 'none'}:${
-        localSettings.cartography.mapTheme
-      }:${viewMode}`;
+      const resolved = resolveActiveMapStyle(
+        localSettings,
+        currentCoords,
+        viewMode
+      );
+      const nextStyleKey = `${resolved.mode}:${
+        resolved.activePmtilesFileName ?? 'none'
+      }:${localSettings.cartography.mapTheme}:${viewMode}`;
 
       const preset = MAP_VIEW_PRESETS[viewMode];
 
@@ -142,7 +297,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           mapInstanceRef.current.setStyle(resolved.style);
           mapInstanceRef.current.once('style.load', () => {
             if (mapInstanceRef.current) {
-              ensureCyanRouteLayers(mapInstanceRef.current, latestRouteRef.current);
+              ensureCyanRouteLayers(
+                mapInstanceRef.current,
+                latestRouteRef.current
+              );
             }
           });
         }
@@ -166,6 +324,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       map.on('load', () => {
         ensureCyanRouteLayers(map, latestRouteRef.current);
+      });
+
+      // Toque no mapa marca um ponto rápido como possível destino
+      map.on('click', (e) => {
+        setPinnedMapCoords({
+          lat: e.lngLat.lat,
+          lon: e.lngLat.lng,
+        });
       });
 
       mapInstanceRef.current = map;
@@ -194,38 +360,79 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !map.isStyleLoaded()) return;
-    ensureCyanRouteLayers(map, activeRouteCoordinates);
-  }, [activeRouteCoordinates]);
+    ensureCyanRouteLayers(map, effectiveRouteCoords);
+  }, [effectiveRouteCoords]);
 
   useEffect(() => {
     return () => {
+      destinationMarkerRef.current?.remove();
       riderMarkerRef.current?.remove();
       mapInstanceRef.current?.remove();
       mapInstanceRef.current = null;
     };
   }, []);
 
-  // Atualização GPS leve (1 Hz) respeitando a Orientação (Marcha vs Norte)
+  // Atualização GPS leve (1 Hz) ligada diretamente ao `navigationEngine` e ao `intercomAudioService`
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const nextLngLat: [number, number] = [pos.coords.longitude, pos.coords.latitude];
+        const nextLngLat: [number, number] = [
+          pos.coords.longitude,
+          pos.coords.latitude,
+        ];
         setCurrentCoords(nextLngLat);
         setLiveAccuracy(Math.round(pos.coords.accuracy));
 
+        const computedSpeedKmh =
+          typeof pos.coords.speed === 'number' &&
+          !Number.isNaN(pos.coords.speed) &&
+          pos.coords.speed >= 0
+            ? pos.coords.speed * 3.6
+            : speedKmh;
+        setLiveGpsSpeedKmh(computedSpeedKmh);
+
         const validHeading =
-          typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)
+          typeof pos.coords.heading === 'number' &&
+          !Number.isNaN(pos.coords.heading)
             ? pos.coords.heading
             : lastHeading;
-        if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading)) {
+        if (
+          typeof pos.coords.heading === 'number' &&
+          !Number.isNaN(pos.coords.heading)
+        ) {
           setLastHeading(pos.coords.heading);
         }
 
-        riderMarkerRef.current?.setLngLat(nextLngLat);
+        // Alimenta o motor matemático de navegação (projeção ortogonal + raio dinâmico R)
+        const updatedNav = navigationEngine.ingestGpsSample({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          speedKmh: computedSpeedKmh,
+          headingDeg:
+            typeof pos.coords.heading === 'number' &&
+            !Number.isNaN(pos.coords.heading)
+              ? pos.coords.heading
+              : null,
+          accuracyMeters: pos.coords.accuracy,
+          timestampMs: pos.timestamp || Date.now(),
+        });
+
+        intercomAudioService.updateTelemetryAndProgress({
+          routeProgressMeters: 0,
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          speedAtAlertKmh: computedSpeedKmh,
+        });
+
+        const markerLngLat: [number, number] = updatedNav.snappedPosition
+          ? [updatedNav.snappedPosition.lon, updatedNav.snappedPosition.lat]
+          : nextLngLat;
+
+        riderMarkerRef.current?.setLngLat(markerLngLat);
         mapInstanceRef.current?.easeTo({
-          center: nextLngLat,
+          center: markerLngLat,
           bearing: orientationMode === 'MARCHA' ? validHeading : 0,
           duration: 650,
         });
@@ -241,7 +448,92 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [orientationMode, lastHeading]);
+  }, [orientationMode, lastHeading, speedKmh]);
+
+  const handleStartSelectedRoute = (option: CalculatedRouteOption) => {
+    spokenThresholdsRef.current.clear();
+    intercomAudioService.unlockAudio();
+
+    const startedSnap = navigationEngine.startRoute(option.route);
+    setNavSnapshot(startedSnap);
+
+    const routeCoords: Array<[number, number]> = option.route.geometry.map(
+      (pt) => [pt.lon, pt.lat]
+    );
+    setInternalRouteCoords(routeCoords);
+
+    if (mapInstanceRef.current) {
+      ensureCyanRouteLayers(mapInstanceRef.current, routeCoords);
+      const destPt = option.route.geometry[option.route.geometry.length - 1];
+      if (destPt) {
+        destinationMarkerRef.current?.remove();
+        const destEl = document.createElement('div');
+        destEl.className =
+          'w-7 h-7 rounded-full bg-emerald-400 border-2 border-white shadow-[0_0_20px_rgba(16,185,129,0.9)]';
+        destinationMarkerRef.current = new maplibregl.Marker({
+          element: destEl,
+        })
+          .setLngLat([destPt.lon, destPt.lat])
+          .addTo(mapInstanceRef.current);
+      }
+    }
+
+    // Primeiro comando de voz imediato ao arrancar a navegação
+    if (startedSnap.currentStep) {
+      const initialPhrase = buildWazeStyleManeuverPhrasePt({
+        maneuverType: startedSnap.currentStep.maneuverType,
+        distanceMeters: startedSnap.distanceToManeuverMeters,
+        roadName: startedSnap.currentStep.roadName,
+        roundaboutExit: startedSnap.currentStep.roundaboutExit,
+      });
+      intercomAudioService.enqueue({
+        id: `start_${option.optionId}`,
+        priority: 'MANEUVER',
+        alertType: 'NAVIGATION_MANEUVER',
+        spokenText: initialPhrase,
+        ttlMs: 8000,
+      });
+    }
+  };
+
+  const handleStopNavigation = () => {
+    spokenThresholdsRef.current.clear();
+    navigationEngine.stopRoute();
+    setInternalRouteCoords(undefined);
+    destinationMarkerRef.current?.remove();
+    destinationMarkerRef.current = null;
+    if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
+      ensureCyanRouteLayers(mapInstanceRef.current, undefined);
+    }
+  };
+
+  const handleRepeatCurrentManeuverVoice = () => {
+    intercomAudioService.unlockAudio();
+    const step = navSnapshot.currentStep;
+    if (!step) return;
+    const phrase = buildWazeStyleManeuverPhrasePt({
+      maneuverType: step.maneuverType,
+      distanceMeters: navSnapshot.distanceToManeuverMeters,
+      roadName: step.roadName,
+      roundaboutExit: step.roundaboutExit,
+      suppressRoadName: navSnapshot.suppressRepeatedRoadNameInVoice,
+    });
+    intercomAudioService.enqueue({
+      id: `repeat_${Date.now()}`,
+      priority: 'MANEUVER',
+      alertType: 'NAVIGATION_MANEUVER',
+      spokenText: phrase,
+      ttlMs: 7000,
+    });
+  };
+
+  const handleToggleAudioClick = () => {
+    intercomAudioService.unlockAudio();
+    const nextMuted = !localAudioMuted;
+    setLocalAudioMuted(nextMuted);
+    intercomAudioService.setMuted(nextMuted);
+    onToggleAudio?.();
+  };
 
   const handleSelectViewMode = (nextMode: MapViewMode) => {
     setViewMode(nextMode);
@@ -260,7 +552,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   };
 
   const handleToggleDayNightTheme = async () => {
-    const isCurrentlyDay = localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
+    const isCurrentlyDay =
+      localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
     const nextTheme: OfflineMapTheme = isCurrentlyDay
       ? 'TACTICAL_DARK'
       : 'DAYLIGHT_HIGH_CONTRAST';
@@ -285,7 +578,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     const nextOrientation = orientationMode === 'MARCHA' ? 'NORTE' : 'MARCHA';
     setOrientationMode(nextOrientation);
     try {
-      window.localStorage.setItem(MAP_ORIENTATION_STORAGE_KEY, nextOrientation);
+      window.localStorage.setItem(
+        MAP_ORIENTATION_STORAGE_KEY,
+        nextOrientation
+      );
     } catch {
       // ignora
     }
@@ -308,8 +604,16 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   };
 
   const displayedAccuracy = gpsAccuracyMeters ?? liveAccuracy;
+  const displayedSpeed = speedKmh > 0 ? speedKmh : liveGpsSpeedKmh;
   const activePreset = MAP_VIEW_PRESETS[viewMode];
-  const isDayMode = localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
+  const isDayMode =
+    localSettings.cartography.mapTheme === 'DAYLIGHT_HIGH_CONTRAST';
+
+  const defaultRoutingProfile: MotorcycleRoutingProfileId = useMemo(() => {
+    const pref = localSettings.rider.preferredRouteProfile;
+    if (pref === 'TOURING') return 'TOURING';
+    return 'FAST';
+  }, [localSettings.rider.preferredRouteProfile]);
 
   return (
     <div
@@ -320,111 +624,133 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
       {/* HUD SUPERIOR */}
-      <div className="absolute top-0 left-0 right-0 z-20 p-3 sm:p-4 flex items-start justify-between gap-2 pointer-events-none">
-        {/* Esquerda: Telemetria GPS + Vista Ativa + Contadores Radares/ANSR */}
-        <div className="flex flex-col gap-1.5 pointer-events-auto">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111722]/90 border border-slate-700/90 backdrop-blur text-xs font-extrabold">
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                displayedAccuracy !== null && displayedAccuracy <= 25
-                  ? 'bg-emerald-400'
-                  : 'bg-amber-400'
+      <div className="absolute top-0 left-0 right-0 z-20 p-3 sm:p-4 space-y-2.5 pointer-events-none">
+        <div className="flex items-start justify-between gap-2">
+          {/* Esquerda: Telemetria GPS + Vista Ativa + Contadores Radares/ANSR */}
+          <div className="flex flex-col gap-1.5 pointer-events-auto">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111722]/90 border border-slate-700/90 backdrop-blur text-xs font-extrabold">
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  displayedAccuracy !== null && displayedAccuracy <= 25
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
+                }`}
+              />
+              <span className="text-slate-100">
+                GPS{' '}
+                {displayedAccuracy !== null
+                  ? `±${displayedAccuracy}M`
+                  : 'A ADQUIRIR...'}
+              </span>
+              <span className="text-slate-600">|</span>
+              <span className="text-amber-300">{activePreset.label}</span>
+              <span className="text-slate-600">|</span>
+              <span className="text-cyan-300">
+                {radarsCount} Radares · {ansrCount} ANSR
+              </span>
+            </div>
+          </div>
+
+          {/* Direita: Botão Vista do Mapa (4 Vistas), Áudio e DEFINIÇÕES */}
+          <div className="flex items-center gap-2 pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setIsViewMenuOpen((prev) => !prev)}
+              aria-expanded={isViewMenuOpen}
+              aria-label="Opções de Vista do Mapa"
+              className={`min-w-[68px] min-h-[54px] px-3 rounded-2xl border-2 font-black text-xs uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
+                isViewMenuOpen
+                  ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
+                  : 'bg-[#111722]/95 hover:bg-slate-800 border-slate-700 text-amber-300'
               }`}
-            />
-            <span className="text-slate-100">
-              GPS {displayedAccuracy !== null ? `±${displayedAccuracy}M` : 'A ADQUIRIR...'}
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="text-amber-300">{activePreset.label}</span>
-            <span className="text-slate-600">|</span>
-            <span className="text-cyan-300">
-              {radarsCount} Radares · {ansrCount} ANSR
-            </span>
+            >
+              <span className="text-[9px] opacity-80">VISTA</span>
+              <span>{activePreset.shortLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleAudioClick}
+              aria-label={
+                localAudioMuted
+                  ? 'Ativar áudio do copiloto'
+                  : 'Silenciar copiloto'
+              }
+              className={`min-w-[54px] min-h-[54px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
+                localAudioMuted
+                  ? 'bg-[#111722]/95 border-slate-700 text-slate-400'
+                  : 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-6 h-6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+              >
+                <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                {!localAudioMuted && (
+                  <>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                  </>
+                )}
+                {localAudioMuted && <path d="M23 9l-6 6M17 9l6 6" />}
+              </svg>
+            </button>
+
+            {/* BOTÃO DE DEFINIÇÕES (56x56px de alto contraste para luvas) */}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Abrir Definições MotoAtlas 3"
+              title="Definições"
+              className="min-w-[56px] min-h-[56px] px-3.5 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-cyan-400/70 text-white flex items-center justify-center gap-2 active:scale-95 transition-all shadow-[0_0_24px_rgba(0,229,255,0.2)]"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-6 h-6 text-cyan-300 shrink-0"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <span className="hidden md:inline text-xs font-black tracking-wider uppercase text-slate-100">
+                DEFINIÇÕES
+              </span>
+            </button>
           </div>
         </div>
 
-        {/* Centro: Alerta Crítico Estilo Waze (Radar / Ponto Negro) */}
+        {/* Banner Turn-by-Turn Ativo (quando há destino definido) */}
+        <TurnByTurnHudBanner
+          snapshot={navSnapshot}
+          onRepeatVoice={handleRepeatCurrentManeuverVoice}
+          onStopNavigation={handleStopNavigation}
+        />
+
+        {/* Alerta Crítico Estilo Waze (Radar / Ponto Negro) */}
         {activeCriticalAlert && (
-          <div className="pointer-events-auto px-5 py-2.5 rounded-2xl bg-red-600 border-2 border-red-300 shadow-[0_0_32px_rgba(220,38,38,0.6)] flex items-center gap-2.5">
+          <div className="mx-auto max-w-md pointer-events-auto px-5 py-2.5 rounded-2xl bg-red-600 border-2 border-red-300 shadow-[0_0_32px_rgba(220,38,38,0.6)] flex items-center justify-center gap-2.5">
             <span className="w-6 h-6 rounded-full bg-white text-red-600 font-black text-sm flex items-center justify-center shrink-0">
               !
             </span>
             <span className="text-sm sm:text-base font-black tracking-wide text-white uppercase">
-              {activeCriticalAlert.title} a {Math.round(activeCriticalAlert.distanceMeters)}m
+              {activeCriticalAlert.title} a{' '}
+              {Math.round(activeCriticalAlert.distanceMeters)}m
             </span>
           </div>
         )}
-
-        {/* Direita: Botão Vista do Mapa (4 Vistas), Áudio e DEFINIÇÕES */}
-        <div className="flex items-center gap-2 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => setIsViewMenuOpen((prev) => !prev)}
-            aria-expanded={isViewMenuOpen}
-            aria-label="Opções de Vista do Mapa"
-            className={`min-w-[68px] min-h-[54px] px-3 rounded-2xl border-2 font-black text-xs uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
-              isViewMenuOpen
-                ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
-                : 'bg-[#111722]/95 hover:bg-slate-800 border-slate-700 text-amber-300'
-            }`}
-          >
-            <span className="text-[9px] opacity-80">VISTA</span>
-            <span>{activePreset.shortLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleAudio}
-            aria-label={audioMuted ? 'Ativar áudio do copiloto' : 'Silenciar copiloto'}
-            className={`min-w-[54px] min-h-[54px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
-              audioMuted
-                ? 'bg-[#111722]/95 border-slate-700 text-slate-400'
-                : 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
-            }`}
-          >
-            <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2">
-              <path d="M11 5L6 9H2v6h4l5 4V5z" />
-              {!audioMuted && (
-                <>
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </>
-              )}
-              {audioMuted && <path d="M23 9l-6 6M17 9l6 6" />}
-            </svg>
-          </button>
-
-          {/* BOTÃO DE DEFINIÇÕES (56x56px de alto contraste para luvas) */}
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Abrir Definições MotoAtlas 3"
-            title="Definições"
-            className="min-w-[56px] min-h-[56px] px-3.5 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-cyan-400/70 text-white flex items-center justify-center gap-2 active:scale-95 transition-all shadow-[0_0_24px_rgba(0,229,255,0.2)]"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="w-6 h-6 text-cyan-300 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            <span className="hidden md:inline text-xs font-black tracking-wider uppercase text-slate-100">
-              DEFINIÇÕES
-            </span>
-          </button>
-        </div>
       </div>
 
-      {/* PAINEL RÁPIDO DE VISTA DO MAPA (Estilo MotoAtlas Solo 2: 2D, 3D Simples, Bird View, Carta Militar) */}
+      {/* PAINEL RÁPIDO DE VISTA DO MAPA (4 Vistas: 2D, 3D Simples, Bird View, Carta Militar) */}
       {isViewMenuOpen && (
         <div className="absolute top-20 right-3 sm:right-4 z-30 w-[305px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
-          {/* Fechar painel / Voltar ao Cockpit */}
           <button
             type="button"
             onClick={() => setIsViewMenuOpen(false)}
@@ -433,38 +759,45 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             <span>↙ Voltar ao Cockpit</span>
           </button>
 
-          {/* Grelha 2x2: 2D, 3D Simples, Bird View, Carta Militar */}
           <div className="p-2.5 rounded-2xl bg-[#0A0E14] border border-slate-800 space-y-2">
             <div className="flex items-center justify-between px-1">
-              <span className="text-xs font-extrabold text-slate-200">🗺️ Vista do Mapa</span>
-              <span className="text-xs font-black text-amber-400">{activePreset.label}</span>
+              <span className="text-xs font-extrabold text-slate-200">
+                🗺️ Vista do Mapa
+              </span>
+              <span className="text-xs font-black text-amber-400">
+                {activePreset.label}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              {(['2D', '3D_SIMPLES', 'BIRD_VIEW', 'CARTA_MILITAR'] as MapViewMode[]).map(
-                (modeKey) => {
-                  const item = MAP_VIEW_PRESETS[modeKey];
-                  const selected = viewMode === modeKey;
-                  return (
-                    <button
-                      key={modeKey}
-                      type="button"
-                      onClick={() => handleSelectViewMode(modeKey)}
-                      className={`min-h-[48px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
-                        selected
-                          ? 'bg-amber-400 border-amber-200 text-[#0A0E14] shadow-[0_0_18px_rgba(251,191,36,0.4)]'
-                          : 'bg-[#151d2b] border-slate-800 text-slate-200 hover:border-slate-600'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                }
-              )}
+              {(
+                [
+                  '2D',
+                  '3D_SIMPLES',
+                  'BIRD_VIEW',
+                  'CARTA_MILITAR',
+                ] as MapViewMode[]
+              ).map((modeKey) => {
+                const item = MAP_VIEW_PRESETS[modeKey];
+                const selected = viewMode === modeKey;
+                return (
+                  <button
+                    key={modeKey}
+                    type="button"
+                    onClick={() => handleSelectViewMode(modeKey)}
+                    className={`min-h-[48px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
+                      selected
+                        ? 'bg-amber-400 border-amber-200 text-[#0A0E14] shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                        : 'bg-[#151d2b] border-slate-800 text-slate-200 hover:border-slate-600'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Cores do Mapa: Noite / Dia */}
           <button
             type="button"
             disabled={viewMode === 'CARTA_MILITAR'}
@@ -475,11 +808,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               {isDayMode ? '☀️ Cores do Mapa' : '🌙 Cores do Mapa'}
             </span>
             <span className="font-black text-amber-400">
-              {viewMode === 'CARTA_MILITAR' ? 'Topográfico' : isDayMode ? 'Dia' : 'Noite'}
+              {viewMode === 'CARTA_MILITAR'
+                ? 'Topográfico'
+                : isDayMode
+                  ? 'Dia'
+                  : 'Noite'}
             </span>
           </button>
 
-          {/* Orientação: Marcha / Norte */}
           <button
             type="button"
             onClick={handleToggleOrientation}
@@ -491,7 +827,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             </span>
           </button>
 
-          {/* Recentrar na Mota */}
           <button
             type="button"
             onClick={recenterOnRider}
@@ -508,7 +843,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         <div className="pointer-events-auto px-4 py-3 rounded-2xl bg-[#111722]/95 border-2 border-slate-800 shadow-2xl backdrop-blur">
           <div className="flex items-baseline gap-1.5">
             <span className="text-5xl sm:text-6xl font-black tracking-tight text-white leading-none">
-              {Math.round(speedKmh)}
+              {Math.round(displayedSpeed)}
             </span>
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
               KM/H
@@ -522,7 +857,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </div>
         </div>
 
-        {/* Direita: Recentrar + Reportar Radar + Gravar Caixa Negra */}
+        {/* Direita: Recentrar + Destino/Rota + Reportar Radar + Gravar Caixa Negra */}
         <div className="flex flex-col items-end gap-2.5 pointer-events-auto">
           <button
             type="button"
@@ -533,7 +868,24 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             ◎ GPS
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {/* BOTÃO DEFINIR DESTINO / ESCOLHER ROTA */}
+            <button
+              type="button"
+              onClick={() => {
+                intercomAudioService.unlockAudio();
+                setIsRouteModalOpen(true);
+              }}
+              className={`min-h-[56px] px-4 rounded-2xl border-2 font-black text-sm tracking-wide uppercase active:scale-95 transition-all shadow-lg flex items-center gap-2 ${
+                navSnapshot.status !== 'IDLE'
+                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                  : 'bg-[#111722]/95 hover:bg-slate-800 border-cyan-400/80 text-cyan-300'
+              }`}
+            >
+              <span>🧭</span>
+              <span>{navSnapshot.status !== 'IDLE' ? 'ROTA' : 'DESTINO'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
@@ -542,7 +894,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                   lon: currentCoords[0],
                 })
               }
-              className="min-h-[56px] px-4 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-rose-500/70 text-rose-300 font-black text-sm tracking-wide active:scale-95 transition-all shadow-lg"
+              className="min-h-[56px] px-3.5 rounded-2xl bg-[#111722]/95 hover:bg-slate-800 border-2 border-rose-500/70 text-rose-300 font-black text-sm tracking-wide active:scale-95 transition-all shadow-lg"
             >
               + RADAR
             </button>
@@ -550,7 +902,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             <button
               type="button"
               onClick={() => onToggleRecording?.(!isRecording)}
-              className={`min-h-[56px] px-5 rounded-2xl border-2 font-black text-sm tracking-wider uppercase active:scale-95 transition-all shadow-lg flex items-center gap-2 ${
+              className={`min-h-[56px] px-4 rounded-2xl border-2 font-black text-sm tracking-wider uppercase active:scale-95 transition-all shadow-lg flex items-center gap-2 ${
                 isRecording
                   ? 'bg-red-600 border-red-300 text-white animate-pulse'
                   : 'bg-emerald-500 hover:bg-emerald-400 border-emerald-300 text-[#0A0E14]'
@@ -566,6 +918,21 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Modal Tátil de Seleção de Destino e Escolha de Rota */}
+      <RouteSelectorModal
+        isOpen={isRouteModalOpen}
+        onClose={() => setIsRouteModalOpen(false)}
+        currentOrigin={{ lat: currentCoords[1], lon: currentCoords[0] }}
+        pinnedMapCoords={pinnedMapCoords}
+        defaultProfile={defaultRoutingProfile}
+        riderMode={
+          localSettings.motorcycle.riderProfileMode === 'TOURING'
+            ? 'TOURING'
+            : 'URBAN'
+        }
+        onStartRoute={handleStartSelectedRoute}
+      />
     </div>
   );
 };
