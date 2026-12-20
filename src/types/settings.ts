@@ -15,7 +15,6 @@ export type UrbanAgilityLevel = 'CONSERVATIVE' | 'MODERATE' | 'AGILE';
 export type PreferredRouteProfile =
   | 'FAST'
   | 'NORMAL'
-  | 'SCENIC'
   | 'TOURING'
   | 'AI_SMART';
 
