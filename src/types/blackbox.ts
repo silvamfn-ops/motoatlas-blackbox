@@ -178,7 +178,7 @@ export const CONFIGURACAO_BLACKBOX_PADRAO: ConfiguracaoBlackbox = {
   retencaoDias: 7,
 };
 
-export interface PontoTelemetria {
+export interface PontoTelemetriaCompleto {
   id?: any;
   viagemId?: string;
   timestamp?: number;
@@ -200,6 +200,10 @@ export interface PontoTelemetria {
   [key: string]: any;
 }
 
+export type PontoTelemetria =
+  | PontoTelemetriaCompleto
+  | { id: number; [key: string]: any };
+
 export interface ResumoViagemBlackbox {
   id: string;
   viagemId?: string;
@@ -213,14 +217,14 @@ export interface ResumoViagemBlackbox {
   estado: string;
   perfilCondutor: PerfilCondutorMota;
   distanciaTotalKm: number;
-  distanciaMetros: number;
+  distanciaMetros?: number;
   duracaoSegundos: number;
   duracaoTotalSegundos?: number;
   velocidadeMediaKmh: number;
   velocidadeMaximaKmh: number;
   ganhoElevacaoMetros?: number;
-  inclinacaoMaxEsquerdaGraus: number;
-  inclinacaoMaxDireitaGraus: number;
+  inclinacaoMaxEsquerdaGraus?: number;
+  inclinacaoMaxDireitaGraus?: number;
   totalPontos: number;
   numeroAlertasEmitidos?: number;
   totalAlertas?: number;
