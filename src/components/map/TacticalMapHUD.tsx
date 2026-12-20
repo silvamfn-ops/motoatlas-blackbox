@@ -31,6 +31,12 @@ import type {
 } from '../../services/routingService';
 import { RouteSelectorModal } from '../navigation/RouteSelectorModal';
 import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
+import {
+  blackboxRecorderService,
+  type RecorderStatusSnapshot,
+} from '../../services/blackboxRecorderService';
+import { useInertialSensors } from '../../hooks/useInertialSensors';
+import { useWakeLock } from '../../hooks/useWakeLock';
 
 export interface TacticalMapHUDProps {
   settings?: MotoAtlasSettings;
@@ -142,6 +148,30 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [internalRouteCoords, setInternalRouteCoords] = useState<
     Array<[number, number]> | undefined
   >(undefined);
+  const [recorderStatus, setRecorderStatus] = useState<RecorderStatusSnapshot>(() =>
+    blackboxRecorderService.getStatusSnapshot()
+  );
+
+  const inertial = useInertialSensors({
+    enabled: true,
+    zeroOffsetDeg:
+      localSettings.app.sensorCalibration.zeroRollOffsetDeg ??
+      localSettings.app.sensorCalibration.leanAngleOffsetDeg ??
+      0,
+  });
+
+  const effectiveRecording = isRecording || recorderStatus.isRecording;
+  const effectiveLeanAngle = inertial.isReceivingData
+    ? inertial.leanAngleDeg
+    : leanAngleDeg;
+
+  useWakeLock({ enabled: effectiveRecording || navSnapshot.status !== 'IDLE' });
+
+  useEffect(() => {
+    return blackboxRecorderService.subscribeStatus((status) => {
+      setRecorderStatus(status);
+    });
+  }, []);
 
   const effectiveRouteCoords = activeRouteCoordinates ?? internalRouteCoords;
   latestRouteRef.current = effectiveRouteCoords;
@@ -424,6 +454,30 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
           speedAtAlertKmh: computedSpeedKmh,
+        });
+
+        blackboxRecorderService.pushLiveTelemetrySample({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          alt:
+            typeof pos.coords.altitude === 'number' &&
+            !Number.isNaN(pos.coords.altitude)
+              ? pos.coords.altitude
+              : null,
+          speedKmh: computedSpeedKmh,
+          heading:
+            typeof pos.coords.heading === 'number' &&
+            !Number.isNaN(pos.coords.heading)
+              ? pos.coords.heading
+              : null,
+          leanAngleDeg: inertial.isReceivingData
+            ? inertial.leanAngleDeg
+            : leanAngleDeg,
+          accelLongG: inertial.accelLongG,
+          accelLatG: inertial.accelLatG,
+          roadName: updatedNav.currentStep?.roadName || 'Via sem nome',
+          speedLimitKmh: null,
+          trafficLevel: 1,
         });
 
         const markerLngLat: [number, number] = updatedNav.snappedPosition
@@ -850,7 +904,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             </span>
           </div>
           <div className="mt-1 flex items-center gap-2 text-sm font-black text-cyan-300">
-            <span>{Math.abs(Math.round(leanAngleDeg))}°</span>
+            <span>{Math.abs(Math.round(effectiveLeanAngle))}°</span>
             <span className="text-[10px] uppercase tracking-wider text-slate-500">
               LEAN
             </span>
@@ -901,19 +955,34 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
             <button
               type="button"
-              onClick={() => onToggleRecording?.(!isRecording)}
+              onClick={() => {
+                const nextState = !effectiveRecording;
+                intercomAudioService.unlockAudio();
+                void inertial.requestSensorPermission();
+                if (nextState) {
+                  void blackboxRecorderService.startRecording({
+                    riderProfile: localSettings.motorcycle.riderProfileMode,
+                    routeMode: localSettings.rider.preferredRouteProfile,
+                    initialEtaSeconds: navSnapshot.remainingDurationSeconds,
+                    plannedDistanceMeters: navSnapshot.remainingDistanceMeters,
+                  });
+                } else {
+                  void blackboxRecorderService.stopRecordingAndSync();
+                }
+                onToggleRecording?.(nextState);
+              }}
               className={`min-h-[56px] px-4 rounded-2xl border-2 font-black text-sm tracking-wider uppercase active:scale-95 transition-all shadow-lg flex items-center gap-2 ${
-                isRecording
+                effectiveRecording
                   ? 'bg-red-600 border-red-300 text-white animate-pulse'
                   : 'bg-emerald-500 hover:bg-emerald-400 border-emerald-300 text-[#0A0E14]'
               }`}
             >
               <span
                 className={`w-3 h-3 rounded-full ${
-                  isRecording ? 'bg-white' : 'bg-[#0A0E14]'
+                  effectiveRecording ? 'bg-white' : 'bg-[#0A0E14]'
                 }`}
               />
-              <span>{isRecording ? 'A GRAVAR' : 'GRAVAR'}</span>
+              <span>{effectiveRecording ? 'A GRAVAR' : 'GRAVAR'}</span>
             </button>
           </div>
         </div>
