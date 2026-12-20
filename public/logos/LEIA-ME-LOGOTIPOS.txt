@@ -1,0 +1,20 @@
+PASTA EDITÁVEL DE LOGÓTIPOS — MOTOATLAS SOLO PREMIUM (v1.5.0)
+=============================================================
+
+Podes visualizar, editar ou substituir qualquer logótipo desta pasta antes de enviares os ficheiros para o GitHub:
+
+- motoatlas.png -> Logótipo principal da aplicação (Splash Screen e cabeçalho)
+- honda.png     -> Honda
+- yamaha.png    -> Yamaha
+- suzuki.png    -> Suzuki
+- bmw.png       -> BMW Motorrad
+- kawasaki.png  -> Kawasaki
+- ducati.png    -> Ducati
+- ktm.png       -> KTM
+- triumph.png   -> Triumph
+- benelli.png   -> Benelli
+- cfmoto.png    -> CFMOTO
+
+DICAS PARA SUBSTITUIÇÃO:
+1. Mantém exatamente o mesmo nome e extensão .png (ex.: honda.png).
+2. Recomendado: imagem quadrada (512x512 px) com fundo transparente.

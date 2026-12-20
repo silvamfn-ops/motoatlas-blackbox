@@ -212,10 +212,8 @@ export function removeCustomBrandLogoDataUrl(brandId: string): void {
 
 export function resolvePublicBrandLogoUrl(brandId: MotorcycleBrandId): string | null {
   if (brandId === 'custom') return null;
-  const base =
-    typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
-      ? import.meta.env.BASE_URL
-      : '/';
+  const metaEnv = (import.meta as unknown as { env?: { BASE_URL?: string } }).env;
+  const base = metaEnv?.BASE_URL || './';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   return `${normalizedBase}logos/${brandId}.png`;
 }
