@@ -265,6 +265,13 @@ export const WazeDestinationBottomSheet: React.FC<
     }
   };
 
+  const touchMoveFlagRef = useRef<boolean>(false);
+
+  const handleSelectPlaceFromList = (place: DestinationPlace) => {
+    searchInputRef.current?.blur();
+    setSelectedDestination(place);
+  };
+
   const handleToggleFavorite = (place: DestinationPlace) => {
     if (place.isFavorite) {
       const updated = removeSavedDestination(place.id);
@@ -390,10 +397,7 @@ export const WazeDestinationBottomSheet: React.FC<
   // ============================================================================
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      onTouchEnd={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden select-auto"
+      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden select-auto pointer-events-auto"
     >
       {/* Topo Fixo: Botão Voltar ao Mapa + Campo de Escrita Direto */}
       <div className="px-3.5 sm:px-5 pt-2.5 pb-3 bg-[#111722] border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg">
@@ -640,8 +644,20 @@ export const WazeDestinationBottomSheet: React.FC<
                     >
                       <button
                         type="button"
-                        onClick={() => setSelectedDestination(place)}
-                        className="flex-1 min-h-[54px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/60"
+                        onTouchStart={() => {
+                          touchMoveFlagRef.current = false;
+                        }}
+                        onTouchMove={() => {
+                          touchMoveFlagRef.current = true;
+                        }}
+                        onTouchEnd={(e) => {
+                          if (!touchMoveFlagRef.current) {
+                            e.preventDefault();
+                            handleSelectPlaceFromList(place);
+                          }
+                        }}
+                        onClick={() => handleSelectPlaceFromList(place)}
+                        className="flex-1 min-h-[56px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/80 cursor-pointer touch-manipulation"
                       >
                         <p className="text-sm font-black text-white truncate">
                           {place.name}
@@ -688,8 +704,20 @@ export const WazeDestinationBottomSheet: React.FC<
                       <button
                         key={`${recent.id}_${recent.lastVisitedIso}`}
                         type="button"
-                        onClick={() => setSelectedDestination(recent)}
-                        className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#111722] hover:bg-slate-800/80 border border-slate-800 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all"
+                        onTouchStart={() => {
+                          touchMoveFlagRef.current = false;
+                        }}
+                        onTouchMove={() => {
+                          touchMoveFlagRef.current = true;
+                        }}
+                        onTouchEnd={(e) => {
+                          if (!touchMoveFlagRef.current) {
+                            e.preventDefault();
+                            handleSelectPlaceFromList(recent);
+                          }
+                        }}
+                        onClick={() => handleSelectPlaceFromList(recent)}
+                        className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#111722] hover:bg-slate-800/80 border border-slate-800 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all cursor-pointer touch-manipulation"
                       >
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-black text-white truncate">
