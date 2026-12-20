@@ -3,8 +3,8 @@
  *
  * Premissas Inegociáveis cumpridas:
  * - Compatível estritamente com Safari / WebKit iOS 15.8.8 (`localStorage` + fallback seguro).
- * - Sincroniza perfeitamente com `MotoAtlasSettings.motorcycle` e produz os campos
- *   exatos exigidos pelo contrato `MotoAtlasBlackBoxLog v3.0` (Secção 3):
+ * - Sincroniza perfeitamente com `MotoAtlasSettings.motorcycle` (`riderProfileMode: 'URBAN' | 'TOURING'`)
+ *   e produz os campos exatos exigidos pelo contrato `MotoAtlasBlackBoxLog v3.0` (Secção 3):
  *   `bike: { brand, model }` e `riderProfile: 'URBAN_RIDER' | 'TOURING'`.
  */
 
@@ -16,18 +16,20 @@ import type { MotorcycleSettings, RiderProfileMode } from '../types/settings';
 
 export const BIKE_PROFILE_STORAGE_KEY = 'motoatlas3_bike_profile_v1';
 
+export type BlackBoxRiderProfile = 'URBAN_RIDER' | 'TOURING';
+
 export interface StoredBikeVisualProfile {
   brandId: MotorcycleBrandId;
   brand: string;
   model: string;
-  riderProfile: RiderProfileMode;
+  riderProfile: BlackBoxRiderProfile;
   silhouetteStyle: BikeSilhouetteStyleId;
   bikeColorHex: string;
   updatedAtISO: string;
 }
 
 export interface BlackBoxV3BikeMetadata {
-  riderProfile: 'URBAN_RIDER' | 'TOURING';
+  riderProfile: BlackBoxRiderProfile;
   bike: {
     brand: string;
     model: string;
@@ -43,6 +45,14 @@ export const DEFAULT_STORED_BIKE_PROFILE: StoredBikeVisualProfile = {
   bikeColorHex: '#00E5FF',
   updatedAtISO: new Date(0).toISOString(),
 };
+
+export function toSettingsRiderProfileMode(profile: BlackBoxRiderProfile): RiderProfileMode {
+  return profile === 'TOURING' ? 'TOURING' : 'URBAN';
+}
+
+export function fromSettingsRiderProfileMode(mode?: string): BlackBoxRiderProfile {
+  return mode === 'TOURING' ? 'TOURING' : 'URBAN_RIDER';
+}
 
 export function loadBikeProfileFromLocalStorage(
   fallbackSettings?: MotorcycleSettings
@@ -73,8 +83,7 @@ export function loadBikeProfileFromLocalStorage(
       ...DEFAULT_STORED_BIKE_PROFILE,
       brand: fallbackSettings.brand || 'Yamaha',
       model: fallbackSettings.model || 'MT-07',
-      riderProfile:
-        fallbackSettings.riderProfileMode === 'TOURING' ? 'TOURING' : 'URBAN_RIDER',
+      riderProfile: fromSettingsRiderProfileMode(fallbackSettings.riderProfileMode),
       bikeColorHex: fallbackSettings.accentColorHex || '#00E5FF',
     };
   }

@@ -9,11 +9,10 @@ export type BloodType =
   | 'O-'
   | 'UNKNOWN';
 
-export type RiderOperationProfile = 'URBAN' | 'TOURING' | 'URBAN_RIDER';
-export type RiderProfileMode = 'URBAN' | 'TOURING' | 'URBAN_RIDER';
-export type MotorcycleUsageMode = 'DAILY_COMMUTE' | 'WEEKEND_SPORT' | 'LONG_TOURING' | 'MIXED';
+export type RiderProfileMode = 'URBAN' | 'TOURING';
+export type MotorcycleUsageMode = 'URBAN' | 'TOURING';
 export type UrbanAgilityLevel = 'CONSERVATIVE' | 'MODERATE' | 'AGILE';
-export type PreferredRouteProfile = 'FAST' | 'NO_TOLLS' | 'NATIONALS' | 'TOURING';
+export type PreferredRouteProfile = 'FAST' | 'NO_TOLLS' | 'NATIONALS' | 'SCENIC' | 'NORMAL';
 
 export type OfflineMapTheme =
   | 'TACTICAL_DARK'
@@ -22,71 +21,78 @@ export type OfflineMapTheme =
 
 export interface RiderEmergencySettings {
   fullName: string;
-  bloodType: BloodType | string;
+  bloodType: BloodType;
   allergiesOrConditions: string;
   emergencyContactName: string;
   emergencyContactPhone: string;
-  preferredRouteProfile?: PreferredRouteProfile;
-  urbanFilteringAgility?: UrbanAgilityLevel;
-  voiceCopilotEnabled?: boolean;
-  [key: string]: unknown;
+  preferredRouteProfile: PreferredRouteProfile;
+  urbanFilteringAgility: UrbanAgilityLevel;
+  voiceCopilotEnabled: boolean;
 }
 
 export type RiderSettings = RiderEmergencySettings;
 
 export interface MotorcycleSettings {
   brand: string;
-  customBrandName?: string;
+  customBrandName: string;
   model: string;
   year?: number;
-  fuelTankLiters?: number;
-  tankCapacityLiters?: number;
-  avgConsumptionL100km?: number;
+  fuelTankLiters: number;
+  tankCapacityLiters: number;
+  avgConsumptionL100km: number;
   riderProfileMode: RiderProfileMode;
-  usageMode?: MotorcycleUsageMode;
-  hasSidePanniers?: boolean;
-  hasPassenger?: boolean;
+  usageMode: MotorcycleUsageMode;
+  hasSidePanniers: boolean;
+  hasPassenger: boolean;
   brandId?: string;
   silhouetteStyle?: string;
   accentColorHex?: string;
-  [key: string]: unknown;
+}
+
+export interface SensorCalibrationSettings {
+  leanAngleOffsetDeg: number;
+  yawAxisOffsetDeg: number;
+  autoCalibrateOnStart: boolean;
+  smoothingFactor: number;
+}
+
+export interface BluetoothAudioPrewarmSettings {
+  enabled: boolean;
+  warmupDelayMs: number;
+  cooldownMs: number;
+  speechRate: number;
+}
+
+export interface BlackboxRecordingSettings {
+  enabled: boolean;
+  autoStartOnMotion: boolean;
+  sampleRateHz: 1;
+  exportGpxAlongsideJson: boolean;
+  retentionDays: number;
+}
+
+export interface GoogleDriveSyncSettings {
+  enabled: boolean;
+  wifiOnly: boolean;
+  clientId: string;
+  folderName: string;
+  lastSyncAt: string | null;
 }
 
 export interface AppBlackboxSettings {
-  autoStartRecordingOnMotion?: boolean;
-  recordingFrequencyHz?: 1;
-  intercomBluetoothWarmupMs?: number;
-  voiceAlertsEnabled?: boolean;
-  radarAlertsEnabled?: boolean;
-  blackSpotAlertsEnabled?: boolean;
-  exportGpxAlongsideJson?: boolean;
+  autoStartRecordingOnMotion: boolean;
+  recordingFrequencyHz: 1;
+  intercomBluetoothWarmupMs: number;
+  voiceAlertsEnabled: boolean;
+  radarAlertsEnabled: boolean;
+  blackSpotAlertsEnabled: boolean;
+  exportGpxAlongsideJson: boolean;
   googleDriveClientId?: string;
   wifiOnlySync?: boolean;
-  sensorCalibration?: {
-    leanAngleOffsetDeg?: number;
-    autoCalibrateOnStart?: boolean;
-    [key: string]: unknown;
-  };
-  bluetoothAudioPrewarm?: {
-    enabled?: boolean;
-    warmupDelayMs?: number;
-    cooldownMs?: number;
-    [key: string]: unknown;
-  };
-  blackboxRecording?: {
-    autoStartOnMotion?: boolean;
-    sampleRateHz?: number;
-    exportGpxAlongsideJson?: boolean;
-    [key: string]: unknown;
-  };
-  googleDriveSync?: {
-    enabled?: boolean;
-    wifiOnly?: boolean;
-    clientId?: string;
-    folderName?: string;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
+  sensorCalibration: SensorCalibrationSettings;
+  bluetoothAudioPrewarm: BluetoothAudioPrewarmSettings;
+  blackboxRecording: BlackboxRecordingSettings;
+  googleDriveSync: GoogleDriveSyncSettings;
 }
 
 export type ApplicationSettings = AppBlackboxSettings;
@@ -106,17 +112,15 @@ export interface OfflineCartographySettings {
   strictOfflineMode: boolean;
   activePmtilesFileName: string | null;
   availableRegions: OfflineRegionEntry[];
-  [key: string]: unknown;
 }
 
 export interface MotoAtlasSettings {
-  schemaVersion: '3.0.0' | string;
+  schemaVersion: '3.0.0';
   updatedAtISO: string;
   rider: RiderEmergencySettings;
   motorcycle: MotorcycleSettings;
   app: AppBlackboxSettings;
   cartography: OfflineCartographySettings;
-  [key: string]: unknown;
 }
 
 export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
@@ -139,8 +143,8 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
     fuelTankLiters: 14,
     tankCapacityLiters: 14,
     avgConsumptionL100km: 4.3,
-    riderProfileMode: 'URBAN_RIDER',
-    usageMode: 'MIXED',
+    riderProfileMode: 'URBAN',
+    usageMode: 'URBAN',
     hasSidePanniers: false,
     hasPassenger: false,
     brandId: 'yamaha',
@@ -158,22 +162,29 @@ export const DEFAULT_MOTOATLAS_SETTINGS: MotoAtlasSettings = {
     wifiOnlySync: true,
     sensorCalibration: {
       leanAngleOffsetDeg: 0,
+      yawAxisOffsetDeg: 0,
       autoCalibrateOnStart: true,
+      smoothingFactor: 0.25,
     },
     bluetoothAudioPrewarm: {
       enabled: true,
       warmupDelayMs: 400,
       cooldownMs: 1500,
+      speechRate: 1.05,
     },
     blackboxRecording: {
+      enabled: true,
       autoStartOnMotion: true,
       sampleRateHz: 1,
       exportGpxAlongsideJson: true,
+      retentionDays: 7,
     },
     googleDriveSync: {
       enabled: true,
       wifiOnly: true,
+      clientId: '',
       folderName: 'MotoAtlas_Logs',
+      lastSyncAt: null,
     },
   },
   cartography: {

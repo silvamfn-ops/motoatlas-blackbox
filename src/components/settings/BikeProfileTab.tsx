@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import type { MotorcycleSettings, RiderProfileMode } from '../../types/settings';
+import type { MotorcycleSettings } from '../../types/settings';
 import {
   BIKE_COLOR_SWATCHES,
   BikeSilhouetteSvg,
@@ -18,12 +18,14 @@ import {
   MOTORCYCLE_BRANDS_CATALOG,
   type BikeSilhouetteStyleId,
   type MotorcycleBrandCatalogItem,
-  type MotorcycleBrandId,
 } from '../brands/MotorcycleBrandIcons';
 import {
   buildBlackBoxV3BikeMetadata,
+  fromSettingsRiderProfileMode,
   loadBikeProfileFromLocalStorage,
   saveBikeProfileToLocalStorage,
+  toSettingsRiderProfileMode,
+  type BlackBoxRiderProfile,
   type StoredBikeVisualProfile,
 } from '../../services/bikeProfileStorageService';
 
@@ -54,14 +56,14 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
   const [brandFilter, setBrandFilter] = useState<string>('');
   const [showBlackboxJsonPreview, setShowBlackboxJsonPreview] = useState<boolean>(false);
 
-  // Sincroniza se as props externas mudarem pela primeira vez
   useEffect(() => {
     if (!motorcycle) return;
+    const incomingProfile = fromSettingsRiderProfileMode(motorcycle.riderProfileMode);
     setProfile((prev) => {
       if (
         prev.brand === motorcycle.brand &&
         prev.model === motorcycle.model &&
-        prev.riderProfile === motorcycle.riderProfileMode
+        prev.riderProfile === incomingProfile
       ) {
         return prev;
       }
@@ -73,8 +75,7 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
         brandId: matchedBrand?.id ?? prev.brandId,
         brand: motorcycle.brand || prev.brand,
         model: motorcycle.model ?? prev.model,
-        riderProfile:
-          motorcycle.riderProfileMode === 'TOURING' ? 'TOURING' : 'URBAN_RIDER',
+        riderProfile: incomingProfile,
         bikeColorHex: motorcycle.accentColorHex || prev.bikeColorHex,
       };
       return saveBikeProfileToLocalStorage(merged);
@@ -88,11 +89,13 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
         ...patch,
       });
 
+      const settingsMode = toSettingsRiderProfileMode(saved.riderProfile);
       onChange?.({
         brand: saved.brand,
         customBrandName: saved.brandId === 'custom' ? saved.brand : '',
         model: saved.model,
-        riderProfileMode: saved.riderProfile,
+        riderProfileMode: settingsMode,
+        usageMode: settingsMode,
         brandId: saved.brandId,
         silhouetteStyle: saved.silhouetteStyle,
         accentColorHex: saved.bikeColorHex,
@@ -139,7 +142,7 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
     });
   };
 
-  const handleSelectRiderProfile = (mode: RiderProfileMode) => {
+  const handleSelectRiderProfile = (mode: BlackBoxRiderProfile) => {
     commitProfileUpdate({ riderProfile: mode });
   };
 
@@ -150,7 +153,7 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* 1. Cartão de Garagem Ativa (Pré-visualização Tática da Mota e Emblema) */}
+      {/* 1. Cartão de Garagem Ativa */}
       <section className="p-4 rounded-2xl bg-[#111722] border-2 border-cyan-500/40 shadow-[0_0_25px_rgba(0,229,255,0.1)]">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -248,7 +251,7 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
         </div>
       </section>
 
-      {/* 3. Grelha Visual de Seleção de Marca (MotoAtlas Solo 2 Grid) */}
+      {/* 3. Grelha Visual de Seleção de Marca */}
       <section className="p-4 rounded-2xl bg-[#111722] border border-slate-800 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
@@ -334,7 +337,6 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
           </div>
         </div>
 
-        {/* Chips táteis grandes com modelos populares da marca */}
         {activeBrandCatalog.popularModels.length > 0 && (
           <div className="space-y-1.5 pt-1">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -375,7 +377,6 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
           </p>
         </div>
 
-        {/* Silhuetas */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {SILHOUETTE_OPTIONS.map((sil) => {
             const active = profile.silhouetteStyle === sil.id;
@@ -403,7 +404,6 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
           })}
         </div>
 
-        {/* Paleta de Cores (Alvos táteis >= 50px) */}
         <div className="space-y-2">
           <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
             Cor Principal do Ícone
@@ -438,7 +438,7 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
         </div>
       </section>
 
-      {/* 6. Inspeção do Contrato MotoAtlasBlackBoxLog v3.0 (Secção 3) */}
+      {/* 6. Inspeção do Contrato MotoAtlasBlackBoxLog v3.0 */}
       <section className="p-4 rounded-2xl bg-[#111722] border border-slate-800 space-y-2.5">
         <button
           type="button"
