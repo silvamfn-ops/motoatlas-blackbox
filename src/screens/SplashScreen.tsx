@@ -1,557 +1,264 @@
-import React, { useEffect, useState } from 'react';
+/**
+ * MotoAtlas 3 — Ecrã Inicial (SplashScreen)
+ * - Logótipo oficial da aplicação carregado diretamente da pasta `public/`
+ *   (`icon-512.png` -> `icon-512.jpg` -> `logos/motoatlas.png` -> fallback vetorial);
+ * - Cartão "PERFIL DE MOTA" sincronizado em tempo real com `BikeProfileTab`
+ *   (`localStorage` + `settings.motorcycle` + `public/logos/<marca>.png` / logótipo personalizado);
+ * - Compatível estritamente com Safari / WebKit iOS 15.8.8.
+ */
+
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  getAppSettings,
-  openLocalDatabase,
-  recoverInterruptedSessions,
-} from '../db/localDatabase';
+  BrandEmblemSvg,
+  loadCustomBrandLogosMap,
+  MOTORCYCLE_BRANDS_CATALOG,
+  type MotorcycleBrandId,
+} from '../components/brands/MotorcycleBrandIcons';
+import { loadBikeProfileFromLocalStorage } from '../services/bikeProfileStorageService';
+import { obterRegioesOfflineGuardadas } from '../services/offlineMapStorageService';
 import type { MotoAtlasSettings } from '../types/settings';
 
-export interface SplashBootResult {
-  settings: MotoAtlasSettings;
-  offlineMaps: string[];
-  recoveredSessionsCount: number;
-}
-
 export interface SplashScreenProps {
-  onFinish: (result?: SplashBootResult) => void;
+  settings?: MotoAtlasSettings;
+  onComplete?: () => void;
+  onFinish?: () => void;
+  offlineMapsCount?: number;
+  statusMessage?: string;
   durationMs?: number;
 }
 
-type MotoBrandKey =
-  | 'honda'
-  | 'yamaha'
-  | 'bmw'
-  | 'suzuki'
-  | 'kawasaki'
-  | 'triumph'
-  | 'ducati'
-  | 'ktm'
-  | 'aprilia'
-  | 'benelli'
-  | 'cfmoto'
-  | 'generic';
-
-function resolveMotoBrandKey(rawBrand?: string): MotoBrandKey {
-  if (!rawBrand) return 'generic';
-  const normalized = rawBrand.trim().toLowerCase();
-  if (normalized.includes('honda')) return 'honda';
-  if (normalized.includes('yamaha')) return 'yamaha';
-  if (normalized.includes('bmw')) return 'bmw';
-  if (normalized.includes('suzuki')) return 'suzuki';
-  if (normalized.includes('kawasaki')) return 'kawasaki';
-  if (normalized.includes('triumph')) return 'triumph';
-  if (normalized.includes('ducati')) return 'ducati';
-  if (normalized.includes('ktm')) return 'ktm';
-  if (normalized.includes('aprilia')) return 'aprilia';
-  if (normalized.includes('benelli')) return 'benelli';
-  if (normalized.includes('cfmoto') || normalized.includes('cf moto')) return 'cfmoto';
-  return 'generic';
+function getBaseUrl(): string {
+  const metaEnv = (import.meta as unknown as { env?: { BASE_URL?: string } }).env;
+  const base = metaEnv?.BASE_URL || './';
+  return base.endsWith('/') ? base : `${base}/`;
 }
 
-const MotoBrandBadgeSVG: React.FC<{ brand: MotoBrandKey; label: string }> = ({
-  brand,
-  label,
-}) => {
-  switch (brand) {
-    case 'honda':
-      return (
-        <svg viewBox="0 0 120 48" className="h-10 w-auto" aria-label="Honda">
-          <rect
-            x="3"
-            y="4"
-            width="114"
-            height="40"
-            rx="10"
-            fill="#141B24"
-            stroke="#EF4444"
-            strokeWidth="2"
-          />
-          <path
-            d="M34 13 L40 13 L43 23 L77 23 L80 13 L86 13 L82 35 L76 35 L77 27 L43 27 L44 35 L38 35 Z"
-            fill="#EF4444"
-          />
-        </svg>
-      );
-
-    case 'yamaha':
-      return (
-        <svg viewBox="0 0 64 64" className="h-11 w-11" aria-label="Yamaha">
-          <circle cx="32" cy="32" r="28" fill="#141B24" stroke="#3B82F6" strokeWidth="2.5" />
-          <circle cx="32" cy="32" r="22" fill="none" stroke="#60A5FA" strokeWidth="1.2" />
-          <path
-            d="M32 11 L32 32 M32 32 L14 43 M32 32 L50 43"
-            stroke="#93C5FD"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <circle cx="32" cy="32" r="3.5" fill="#EFF6FF" />
-        </svg>
-      );
-
-    case 'bmw':
-      return (
-        <svg viewBox="0 0 64 64" className="h-11 w-11" aria-label="BMW Motorrad">
-          <circle cx="32" cy="32" r="28" fill="#0F172A" stroke="#E2E8F0" strokeWidth="2.5" />
-          <circle cx="32" cy="32" r="19" fill="#1E293B" stroke="#94A3B8" strokeWidth="1.5" />
-          <path d="M32 13 A19 19 0 0 1 51 32 L32 32 Z" fill="#38BDF8" />
-          <path d="M32 51 A19 19 0 0 1 13 32 L32 32 Z" fill="#38BDF8" />
-          <path d="M32 13 A19 19 0 0 0 13 32 L32 32 Z" fill="#F8FAFC" />
-          <path d="M32 51 A19 19 0 0 0 51 32 L32 32 Z" fill="#F8FAFC" />
-        </svg>
-      );
-
-    case 'suzuki':
-      return (
-        <svg viewBox="0 0 64 64" className="h-11 w-11" aria-label="Suzuki">
-          <polygon
-            points="32,8 52,22 38,32 52,42 32,56 12,42 26,32 12,22"
-            fill="#EF4444"
-            stroke="#FCA5A5"
-            strokeWidth="1.5"
-          />
-        </svg>
-      );
-
-    case 'kawasaki':
-      return (
-        <svg viewBox="0 0 64 64" className="h-11 w-11" aria-label="Kawasaki">
-          <rect
-            x="6"
-            y="6"
-            width="52"
-            height="52"
-            rx="12"
-            fill="#111916"
-            stroke="#22C55E"
-            strokeWidth="2.5"
-          />
-          <path
-            d="M20 16 V48 M20 32 L44 16 M27 28 L45 48"
-            stroke="#4ADE80"
-            strokeWidth="4.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-
-    case 'triumph':
-      return (
-        <svg viewBox="0 0 124 48" className="h-10 w-auto" aria-label="Triumph">
-          <polygon
-            points="62,4 118,24 62,44 6,24"
-            fill="#141B24"
-            stroke="#E2E8F0"
-            strokeWidth="2"
-          />
-          <text
-            x="62"
-            y="28"
-            textAnchor="middle"
-            fill="#F8FAFC"
-            fontSize="12"
-            fontWeight="800"
-            letterSpacing="2"
-          >
-            TRIUMPH
-          </text>
-        </svg>
-      );
-
-    case 'ducati':
-      return (
-        <svg viewBox="0 0 64 64" className="h-11 w-11" aria-label="Ducati">
-          <path
-            d="M14 10 H50 V34 C50 46 32 55 32 55 C32 55 14 46 14 34 Z"
-            fill="#DC2626"
-            stroke="#F8FAFC"
-            strokeWidth="2"
-          />
-          <path
-            d="M18 32 Q32 22 46 30"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-
-    case 'ktm':
-      return (
-        <svg viewBox="0 0 116 48" className="h-10 w-auto" aria-label="KTM">
-          <rect
-            x="4"
-            y="6"
-            width="108"
-            height="36"
-            rx="8"
-            fill="#1A120B"
-            stroke="#F97316"
-            strokeWidth="2"
-          />
-          <text
-            x="58"
-            y="30"
-            textAnchor="middle"
-            fill="#FB923C"
-            fontSize="18"
-            fontWeight="900"
-            fontStyle="italic"
-            letterSpacing="2"
-          >
-            KTM
-          </text>
-        </svg>
-      );
-
-    case 'aprilia':
-      return (
-        <svg viewBox="0 0 116 48" className="h-10 w-auto" aria-label="Aprilia">
-          <rect
-            x="4"
-            y="6"
-            width="108"
-            height="36"
-            rx="8"
-            fill="#181116"
-            stroke="#E11D48"
-            strokeWidth="2"
-          />
-          <text
-            x="58"
-            y="29"
-            textAnchor="middle"
-            fill="#FB7185"
-            fontSize="14"
-            fontWeight="800"
-            letterSpacing="1.5"
-          >
-            aprilia
-          </text>
-        </svg>
-      );
-
-    case 'benelli':
-      return (
-        <svg viewBox="0 0 120 48" className="h-10 w-auto" aria-label="Benelli">
-          <rect
-            x="4"
-            y="6"
-            width="112"
-            height="36"
-            rx="18"
-            fill="#101A15"
-            stroke="#10B981"
-            strokeWidth="2"
-          />
-          <text
-            x="60"
-            y="29"
-            textAnchor="middle"
-            fill="#34D399"
-            fontSize="13"
-            fontWeight="800"
-            letterSpacing="1.5"
-          >
-            BENELLI
-          </text>
-        </svg>
-      );
-
-    case 'cfmoto':
-      return (
-        <svg viewBox="0 0 124 48" className="h-10 w-auto" aria-label="CFMOTO">
-          <rect
-            x="4"
-            y="6"
-            width="116"
-            height="36"
-            rx="8"
-            fill="#0F172A"
-            stroke="#06B6D4"
-            strokeWidth="2"
-          />
-          <text
-            x="62"
-            y="29"
-            textAnchor="middle"
-            fill="#22D3EE"
-            fontSize="13"
-            fontWeight="900"
-            letterSpacing="1.5"
-          >
-            CFMOTO
-          </text>
-        </svg>
-      );
-
-    default:
-      return (
-        <svg
-          viewBox="0 0 64 64"
-          className="h-11 w-11"
-          aria-label={label || 'Motociclo'}
-        >
-          <circle
-            cx="32"
-            cy="32"
-            r="27"
-            fill="#111822"
-            stroke="#10B981"
-            strokeWidth="2"
-          />
-          <circle cx="19" cy="41" r="6.5" fill="none" stroke="#34D399" strokeWidth="2.4" />
-          <circle cx="45" cy="41" r="6.5" fill="none" stroke="#34D399" strokeWidth="2.4" />
-          <path
-            d="M19 41 L28 29 L38 29 L45 41 M28 29 L24 22 H31 M38 29 L41 22 H46"
-            fill="none"
-            stroke="#E2E8F0"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
+function resolveBrandId(brandId?: string, brandName?: string): MotorcycleBrandId {
+  if (brandId) {
+    const byId = MOTORCYCLE_BRANDS_CATALOG.find((b) => b.id === brandId);
+    if (byId) return byId.id;
   }
-};
-
-async function detectAvailableOfflineMaps(
-  settings: MotoAtlasSettings
-): Promise<string[]> {
-  const maps: string[] = [];
-
-  if (
-    settings.cartography.activePmtilesFileName &&
-    settings.cartography.activePmtilesFileName.trim()
-  ) {
-    maps.push(settings.cartography.activePmtilesFileName.trim());
+  const normalized = (brandName || '').trim().toLowerCase();
+  if (normalized) {
+    const byName = MOTORCYCLE_BRANDS_CATALOG.find(
+      (b) =>
+        b.name.toLowerCase() === normalized ||
+        b.id.toLowerCase() === normalized ||
+        normalized.includes(b.id.replace('_', ' '))
+    );
+    if (byName) return byName.id;
   }
-
-  for (const region of settings.cartography.availableRegions) {
-    if (region.fileName && !maps.includes(region.fileName)) {
-      maps.push(region.fileName);
-    }
-  }
-
-  // Verificar ficheiros .pmtiles guardados na Cache API (Service Worker / iOS Safari)
-  if (typeof window !== 'undefined' && 'caches' in window) {
-    try {
-      const cacheNames = await window.caches.keys();
-      for (const name of cacheNames) {
-        const cache = await window.caches.open(name);
-        const requests = await cache.keys();
-        for (const req of requests) {
-          if (req.url.toLowerCase().includes('.pmtiles')) {
-            const fileName = decodeURIComponent(req.url.split('/').pop() || req.url);
-            if (!maps.includes(fileName)) {
-              maps.push(fileName);
-            }
-          }
-        }
-      }
-    } catch {
-      // ignora em contextos restritos
-    }
-  }
-
-  // Verificar índice local de mapas offline registados
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem('motoatlas_offline_pmtiles');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          for (const entry of parsed) {
-            const fileName =
-              typeof entry === 'string' ? entry : entry?.name || entry?.fileName;
-            if (fileName && !maps.includes(fileName)) {
-              maps.push(fileName);
-            }
-          }
-        }
-      }
-    } catch {
-      // ignora JSON inválido
-    }
-  }
-
-  return maps;
+  return 'custom';
 }
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
+  settings,
+  onComplete,
   onFinish,
-  durationMs = 1800,
+  offlineMapsCount,
+  statusMessage,
+  durationMs = 2400,
 }) => {
-  const [marcaMota, setMarcaMota] = useState<string>('');
-  const [modeloMota, setModeloMota] = useState<string>('');
-  const [statusLabel, setStatusLabel] = useState<string>('A inicializar IndexedDB...');
+  const baseUrl = useMemo(() => getBaseUrl(), []);
+
+  // Candidatos na pasta `public/` para o logótipo principal da aplicação
+  const appLogoCandidates = useMemo(
+    () => [
+      `${baseUrl}icon-512.png`,
+      `${baseUrl}icon-512.jpg`,
+      `${baseUrl}logos/motoatlas.png`,
+      `${baseUrl}apple-touch-icon.png`,
+    ],
+    [baseUrl]
+  );
+
+  const [logoCandidateIdx, setLogoCandidateIdx] = useState<number>(0);
   const [progressPct, setProgressPct] = useState<number>(18);
 
+  // Lê o perfil visual guardado nas Definições da Mota (`localStorage`) com fallback para `settings.motorcycle`
+  const bikeDisplay = useMemo(() => {
+    const stored = loadBikeProfileFromLocalStorage(settings?.motorcycle);
+    const customLogos = loadCustomBrandLogosMap();
+
+    const effectiveBrand =
+      (settings?.motorcycle?.brandId === 'custom' && settings?.motorcycle?.customBrandName
+        ? settings?.motorcycle?.customBrandName
+        : settings?.motorcycle?.brand) ||
+      stored.brand ||
+      'Yamaha';
+
+    const effectiveModel =
+      settings?.motorcycle?.model !== undefined && settings?.motorcycle?.model !== ''
+        ? settings?.motorcycle?.model
+        : stored.model || 'MT-07';
+
+    const effectiveBrandId = resolveBrandId(
+      settings?.motorcycle?.brandId || stored.brandId,
+      effectiveBrand
+    );
+
+    const effectiveColor =
+      settings?.motorcycle?.accentColorHex || stored.bikeColorHex || '#00E5FF';
+
+    const effectiveCustomLogo =
+      customLogos[effectiveBrandId] || customLogos[stored.brandId] || null;
+
+    return {
+      brandId: effectiveBrandId,
+      brand: effectiveBrand,
+      model: effectiveModel,
+      colorHex: effectiveColor,
+      customLogoUrl: effectiveCustomLogo,
+    };
+  }, [settings?.motorcycle]);
+
+  const mapsReadyCount = useMemo(() => {
+    if (typeof offlineMapsCount === 'number') return offlineMapsCount;
+    const savedRegions = obterRegioesOfflineGuardadas();
+    if (savedRegions.length > 0) return savedRegions.length;
+    return settings?.cartography?.availableRegions?.length ?? 0;
+  }, [offlineMapsCount, settings?.cartography?.availableRegions]);
+
   useEffect(() => {
-    let cancelled = false;
+    const step1 = window.setTimeout(() => setProgressPct(62), 260);
+    const step2 = window.setTimeout(() => setProgressPct(100), 780);
 
-    const minDelayPromise = new Promise<void>((resolve) => {
-      window.setTimeout(resolve, durationMs);
-    });
-
-    const progressTimer = window.setInterval(() => {
-      setProgressPct((prev) => (prev < 92 ? prev + 14 : prev));
-    }, 240);
-
-    async function runBootSequence(): Promise<SplashBootResult | undefined> {
-      try {
-        // 1. Inicializar IndexedDB (motoatlas_blackbox_v3)
-        await openLocalDatabase();
-
-        // 2. Ler definições guardadas (MotoAtlasSettings v3.0.0)
-        const settings = await getAppSettings();
-        const resolvedBrand =
-          settings.motorcycle.brand === 'OTHER'
-            ? settings.motorcycle.customBrandName || 'OTHER'
-            : settings.motorcycle.brand;
-
-        if (!cancelled) {
-          setMarcaMota(resolvedBrand);
-          setModeloMota(settings.motorcycle.model);
-          setStatusLabel('A verificar sessões e mapas offline (.pmtiles)...');
-          setProgressPct(60);
-        }
-
-        // 3. Recuperar sessões interrompidas e verificar mapas offline disponíveis
-        const [recoveredSessions, offlineMaps] = await Promise.all([
-          recoverInterruptedSessions(),
-          detectAvailableOfflineMaps(settings),
-        ]);
-
-        if (!cancelled) {
-          if (recoveredSessions.length > 0) {
-            setStatusLabel(
-              `${recoveredSessions.length} sessão(ões) recuperada(s) · ${offlineMaps.length} mapa(s) offline`
-            );
-          } else if (offlineMaps.length > 0) {
-            setStatusLabel(`${offlineMaps.length} mapa(s) offline pronto(s)`);
-          } else {
-            setStatusLabel('Sistema telemétrico pronto');
-          }
-          setProgressPct(100);
-        }
-
-        return {
-          settings,
-          offlineMaps,
-          recoveredSessionsCount: recoveredSessions.length,
-        };
-      } catch {
-        if (!cancelled) {
-          setStatusLabel('Modo de arranque rápido');
-          setProgressPct(100);
-        }
-        return undefined;
-      }
-    }
-
-    Promise.all([runBootSequence(), minDelayPromise]).then(([bootResult]) => {
-      window.clearInterval(progressTimer);
-      if (!cancelled) {
-        onFinish(bootResult);
-      }
-    });
+    const finishTimer = window.setTimeout(() => {
+      onComplete?.();
+      onFinish?.();
+    }, durationMs);
 
     return () => {
-      cancelled = true;
-      window.clearInterval(progressTimer);
+      window.clearTimeout(step1);
+      window.clearTimeout(step2);
+      window.clearTimeout(finishTimer);
     };
-  }, [durationMs, onFinish]);
+  }, [durationMs, onComplete, onFinish]);
 
-  const brandKey = resolveMotoBrandKey(marcaMota);
+  const handleSkipSplash = () => {
+    onComplete?.();
+    onFinish?.();
+  };
+
+  const activeAppLogoSrc =
+    logoCandidateIdx < appLogoCandidates.length
+      ? appLogoCandidates[logoCandidateIdx]
+      : null;
+
+  const computedStatusText =
+    statusMessage ||
+    (mapsReadyCount > 0
+      ? `${mapsReadyCount} mapa(s) offline pronto(s)`
+      : 'Sistemas de telemetria prontos');
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-12 text-white select-none"
-      style={{ backgroundColor: '#0A0E14' }}
+      onClick={handleSkipSplash}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') handleSkipSplash();
+      }}
+      className="min-h-screen w-full flex flex-col items-center justify-between px-6 py-10 text-white select-none cursor-pointer"
+      style={{
+        background:
+          'radial-gradient(circle at 50% 34%, #111E2E 0%, #0A0E14 68%, #070A0F 100%)',
+      }}
     >
-      {/* Cabeçalho técnico */}
-      <div className="text-[11px] font-bold tracking-[0.26em] uppercase text-slate-500">
-        TELEMETRIC BLACKBOX SYSTEM
+      {/* Topo */}
+      <div className="pt-2 text-center">
+        <p className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] text-slate-300/90">
+          TELEMETRIC BLACKBOX SYSTEM
+        </p>
       </div>
 
-      {/* Centro: Logótipo MotoAtlas 3 + Emblema Dinâmico da Marca da Mota */}
-      <div className="flex flex-col items-center text-center gap-6">
-        <div className="relative flex items-center justify-center w-28 h-28 rounded-3xl bg-[#111722] border border-emerald-500/35 shadow-[0_0_48px_rgba(16,185,129,0.22)]">
-          <svg
-            viewBox="0 0 80 80"
-            className="w-20 h-20"
-            aria-label="Logótipo MotoAtlas 3"
-          >
-            <defs>
-              <linearGradient id="motoAtlas3Grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#34D399" />
-                <stop offset="100%" stopColor="#059669" />
-              </linearGradient>
-            </defs>
-            <circle
-              cx="40"
-              cy="40"
-              r="34"
-              fill="none"
-              stroke="url(#motoAtlas3Grad)"
-              strokeWidth="2.2"
-              strokeDasharray="160 18"
-            />
-            <path
-              d="M20 52 L26 26 L40 43 L54 26 L60 52"
-              fill="none"
-              stroke="#F8FAFC"
-              strokeWidth="4.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <polygon points="40,14 45,24 40,21 35,24" fill="#10B981" />
-          </svg>
+      {/* Bloco Central: Logótipo Oficial da App + Título + Cartão da Mota */}
+      <div className="w-full max-w-sm flex flex-col items-center text-center my-auto">
+        {/* Ícone Principal da Aplicação (`public/icon-512.png` / `public/icon-512.jpg`) */}
+        <div className="relative mb-6">
+          <div className="w-32 h-32 sm:w-36 sm:h-36 rounded-[28px] bg-[#0D131D] border-2 border-amber-400/50 shadow-[0_0_40px_rgba(245,158,11,0.22)] overflow-hidden flex items-center justify-center">
+            {activeAppLogoSrc ? (
+              <img
+                src={activeAppLogoSrc}
+                alt="MotoAtlas Blackbox"
+                onError={() => setLogoCandidateIdx((prev) => prev + 1)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <svg viewBox="0 0 80 80" className="w-20 h-20" fill="none">
+                <circle
+                  cx="40"
+                  cy="40"
+                  r="30"
+                  stroke="#EAB308"
+                  strokeWidth="3"
+                />
+                <path
+                  d="M22 52L34 26L40 39L46 26L58 52"
+                  stroke="#EAB308"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <polygon points="40,14 44,23 36,23" fill="#EAB308" />
+              </svg>
+            )}
+          </div>
 
-          <span className="absolute -bottom-2.5 px-2.5 py-0.5 rounded-full bg-emerald-500 text-[#0A0E14] text-[10px] font-black tracking-widest uppercase">
+          <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 px-3.5 py-0.5 rounded-full bg-white text-[#0A0E14] text-[11px] font-black tracking-wider shadow-md">
             V3.0
           </span>
         </div>
 
-        <div>
-          <h1 className="text-3xl font-black tracking-tight text-white">
-            MotoAtlas <span className="text-emerald-400">3</span>
-          </h1>
-          <p className="mt-1 text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
-            Navegação Tática &amp; Caixa Negra
-          </p>
-        </div>
+        <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white mt-1">
+          MotoAtlas <span className="text-emerald-400">3</span>
+        </h1>
+        <p className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.2em] text-slate-300 mt-1.5">
+          NAVEGAÇÃO TÁTICA &amp; CAIXA NEGRA
+        </p>
 
-        {/* Emblema SVG Dinâmico da Marca da Mota Guardada em app_settings */}
-        <div className="mt-2 flex items-center gap-3.5 px-5 py-3 rounded-2xl bg-[#111722] border border-slate-800/90 shadow-lg">
-          <MotoBrandBadgeSVG brand={brandKey} label={marcaMota} />
-          <div className="text-left">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-              Perfil de Mota
-            </div>
-            <div className="text-sm font-extrabold text-slate-100">
-              {marcaMota ? marcaMota.toUpperCase() : 'MOTOATLAS RIDER'}
-            </div>
-            {modeloMota && (
-              <div className="text-xs font-medium text-emerald-400">{modeloMota}</div>
-            )}
+        {/* Cartão do Motociclo Sincronizado com Definições da Mota */}
+        <div
+          className="w-full mt-7 p-3.5 rounded-2xl bg-[#111A28]/90 border border-slate-700/80 shadow-[0_10px_30px_rgba(0,0,0,0.45)] flex items-center gap-4 text-left"
+          style={{ borderColor: `${bikeDisplay.colorHex}55` }}
+        >
+          <div
+            className="w-20 h-14 rounded-xl bg-[#0A0E14] border flex items-center justify-center p-1.5 shrink-0"
+            style={{ borderColor: bikeDisplay.colorHex }}
+          >
+            <BrandEmblemSvg
+              brandId={bikeDisplay.brandId}
+              color={bikeDisplay.colorHex}
+              customLogoUrl={bikeDisplay.customLogoUrl}
+              className="w-11 h-11"
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <span className="block text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-400">
+              PERFIL DE MOTA
+            </span>
+            <p className="text-base sm:text-lg font-black uppercase tracking-wide text-white truncate leading-tight mt-0.5">
+              {bikeDisplay.brand}
+            </p>
+            <p className="text-xs sm:text-sm font-bold text-slate-300 truncate">
+              {bikeDisplay.model}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Barra de progresso (1.8s) */}
-      <div className="w-full max-w-xs flex flex-col items-center gap-2.5">
-        <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+      {/* Rodapé: Barra de Progresso & Estado Offline */}
+      <div className="w-full max-w-xs pb-4 flex flex-col items-center gap-2.5">
+        <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
           <div
-            className="h-full bg-emerald-400 transition-all duration-200 ease-out"
+            className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-cyan-400 to-amber-300 transition-all duration-500"
             style={{ width: `${progressPct}%` }}
           />
         </div>
-        <span className="text-xs font-medium text-slate-400 tracking-wide">
-          {statusLabel}
-        </span>
+        <p className="text-xs font-extrabold tracking-wide text-slate-200">
+          {computedStatusText}
+        </p>
       </div>
     </div>
   );
