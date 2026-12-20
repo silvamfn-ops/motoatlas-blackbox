@@ -66,15 +66,14 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
       type="button"
       onClick={onResetPeaks}
       title="Tocar para repor picos máximos de inclinação"
-      className="flex flex-col items-center justify-between px-2 py-1.5 rounded-2xl bg-[#0D131D]/90 border border-slate-800/90 active:scale-95 transition-transform min-h-[78px] w-full text-center select-none"
+      className="flex flex-col items-center justify-between px-1.5 py-1.5 rounded-2xl bg-[#0D131D]/90 border border-slate-800/90 active:scale-95 transition-transform min-h-[76px] w-full text-center select-none overflow-hidden"
     >
       <div className="relative w-full flex items-center justify-center">
         <svg
           viewBox="0 0 128 60"
-          className="w-[116px] sm:w-[126px] h-[54px] overflow-visible"
+          className="w-[104px] sm:w-[116px] h-[48px] overflow-visible"
           aria-hidden="true"
         >
-          {/* Arco base */}
           <path
             d={baseTrack}
             fill="none"
@@ -83,7 +82,6 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
             strokeLinecap="round"
           />
 
-          {/* Marca central 0° */}
           <line
             x1={cx}
             y1={cy - radius - 4}
@@ -93,7 +91,6 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
             strokeWidth="2"
           />
 
-          {/* Arco ciano da inclinação atual */}
           {activeSweep && (
             <path
               d={activeSweep}
@@ -104,7 +101,6 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
             />
           )}
 
-          {/* Marcador de pico máximo Esquerda */}
           {leftPeakMarker && (
             <circle
               cx={leftPeakMarker.x.toFixed(1)}
@@ -114,7 +110,6 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
             />
           )}
 
-          {/* Marcador de pico máximo Direita */}
           {rightPeakMarker && (
             <circle
               cx={rightPeakMarker.x.toFixed(1)}
@@ -124,7 +119,6 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
             />
           )}
 
-          {/* Ponteiro radial de inclinação */}
           <line
             x1={cx}
             y1={cy - 12}
@@ -136,19 +130,22 @@ export const LeanAngleGauge: React.FC<LeanAngleGaugeProps> = ({
           />
         </svg>
 
-        {/* Valor central em graus */}
-        <span className="absolute bottom-0.5 text-xl sm:text-2xl font-black text-white tabular-nums leading-none">
+        <span className="absolute bottom-0 text-lg sm:text-xl font-black text-white tabular-nums leading-none">
           {absLean}°
         </span>
       </div>
 
-      {/* Picos Máximos Esquerda e Direita */}
-      <div className="w-full flex items-center justify-between px-1.5 text-[11px] font-extrabold text-slate-400 tabular-nums">
-        <span title="Máximo Esquerda">E {safeMaxLeft}°</span>
-        <span className="text-[9px] uppercase tracking-wider text-slate-500">
+      {/* Picos Máximos Esquerda e Direita sem colisão tipográfica */}
+      <div className="w-full flex items-center justify-between gap-0.5 px-0.5 text-[10px] font-extrabold text-slate-400 tabular-nums leading-none">
+        <span title="Máximo Esquerda" className="shrink-0">
+          E{safeMaxLeft}°
+        </span>
+        <span className="text-[8px] uppercase tracking-wider text-slate-500 truncate">
           LEAN
         </span>
-        <span title="Máximo Direita">D {safeMaxRight}°</span>
+        <span title="Máximo Direita" className="shrink-0">
+          D{safeMaxRight}°
+        </span>
       </div>
     </button>
   );

@@ -23,7 +23,6 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
     speedLimitKmh > 0 &&
     safeSpeed > speedLimitKmh + 3;
 
-  // Arco superior de 150° a 390° (240° de varrimento)
   const cx = 130;
   const cy = 96;
   const radius = 84;
@@ -54,10 +53,9 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
 
   return (
     <div className="relative flex flex-col items-center justify-center w-full select-none">
-      {/* Arco SVG Ciano (#00E5FF) */}
       <svg
         viewBox="0 0 260 112"
-        className="w-full max-w-[260px] h-[94px] sm:h-[104px] overflow-visible"
+        className="w-full max-w-[240px] landscape:max-w-[205px] h-[90px] sm:h-[100px] landscape:h-[72px] overflow-visible"
         aria-hidden="true"
       >
         <defs>
@@ -70,7 +68,6 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
           </filter>
         </defs>
 
-        {/* Pista de fundo do arco */}
         <path
           d={trackPath}
           fill="none"
@@ -79,7 +76,6 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
           strokeLinecap="round"
         />
 
-        {/* Marcas subtis de escala Motorsport */}
         {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
           const deg = startAngleDeg + sweepAngleDeg * tick;
           const rad = (deg * Math.PI) / 180;
@@ -101,7 +97,6 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
           );
         })}
 
-        {/* Arco ativo ciano luminoso */}
         {activePath && (
           <path
             d={activePath}
@@ -114,12 +109,11 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
         )}
       </svg>
 
-      {/* Leitura Digital Gigante Centrada (+30% legibilidade, tabular-nums) */}
-      <div className="-mt-12 sm:-mt-14 flex items-baseline justify-center gap-1.5">
+      <div className="-mt-12 sm:-mt-14 landscape:-mt-10 flex items-baseline justify-center gap-1.5">
         <span
           className={`font-black tracking-tight leading-none tabular-nums ${
             isOverLimit ? 'text-[#FF2A4B]' : 'text-white'
-          } text-[64px] sm:text-[74px] landscape:text-[56px]`}
+          } text-[64px] sm:text-[72px] landscape:text-[52px]`}
           style={{
             textShadow: isOverLimit
               ? '0 0 24px rgba(255,42,75,0.45)'
@@ -128,7 +122,7 @@ export const MotorsportSpeedometerArc: React.FC<MotorsportSpeedometerArcProps> =
         >
           {Math.round(safeSpeed)}
         </span>
-        <span className="text-sm sm:text-base font-extrabold tracking-wide text-slate-300 lowercase">
+        <span className="text-sm sm:text-base landscape:text-xs font-extrabold tracking-wide text-slate-300 lowercase">
           km/h
         </span>
       </div>

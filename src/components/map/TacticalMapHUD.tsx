@@ -106,6 +106,22 @@ function minDistanceToPolylineMeters(
   return minDist;
 }
 
+function getViewportMapPadding(): {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+} {
+  if (typeof window === 'undefined') {
+    return { top: 40, bottom: 200, left: 0, right: 0 };
+  }
+  const isLandscape = window.innerWidth > window.innerHeight;
+  if (isLandscape) {
+    return { top: 36, bottom: 24, left: 16, right: 285 };
+  }
+  return { top: 64, bottom: 230, left: 0, right: 0 };
+}
+
 function loadSavedViewMode(): MapViewMode {
   try {
     const raw = window.localStorage.getItem(MAP_VIEW_MODE_STORAGE_KEY);
@@ -696,6 +712,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           mapInstanceRef.current?.easeTo({
             center: markerLngLat,
             bearing: orientationModeRef.current === 'MARCHA' ? validHeading : 0,
+            padding: getViewportMapPadding(),
             duration: 650,
           });
         }
@@ -877,6 +894,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       zoom: 15.2 + preset.zoomDelta,
       pitch: preset.pitch,
       bearing: orientationModeRef.current === 'MARCHA' ? lastHeadingRef.current : 0,
+      padding: getViewportMapPadding(),
       duration: 450,
     });
     setIsViewMenuOpen(false);
@@ -945,7 +963,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   return (
     <div
-      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between"
+      className="relative w-full h-[100dvh] overflow-hidden text-white select-none flex flex-col justify-between landscape:flex-row landscape:items-stretch"
       style={{
         backgroundColor: '#0A0E14',
         touchAction: 'none',
@@ -954,57 +972,147 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       {/* Canvas MapLibre GL Vetorial (.pmtiles offline) */}
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
-      {/* HUD SUPERIOR (Banner Turn-by-Turn + Controlos Táticos Compactos) */}
-      <header className="relative z-20 p-2.5 sm:p-4 space-y-2 pointer-events-none">
-        <div className="flex items-start justify-between gap-2">
-          {/* Esquerda: Telemetria compacta + Radares/ANSR */}
-          <div className="flex flex-col gap-1 pointer-events-auto">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#0D131D]/90 border border-slate-700/90 backdrop-blur text-[11px] font-extrabold">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  displayedAccuracy !== null && displayedAccuracy <= 25
-                    ? 'bg-emerald-400'
-                    : 'bg-amber-400'
+      {/* COLUNA DO MAPA (Ocupa todo o ecrã em Portrait e a área esquerda livre em Landscape) */}
+      <div className="relative z-20 flex-1 flex flex-col justify-between pointer-events-none min-w-0">
+        {/* HUD SUPERIOR (Banner Turn-by-Turn + Controlos Táticos Compactos) */}
+        <header className="p-2.5 sm:p-4 space-y-2 pointer-events-none">
+          <div className="flex items-start justify-between gap-2">
+            {/* Esquerda: Telemetria compacta + Radares/ANSR */}
+            <div className="flex flex-col gap-1 pointer-events-auto">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#0D131D]/90 border border-slate-700/90 backdrop-blur text-[11px] font-extrabold">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    displayedAccuracy !== null && displayedAccuracy <= 25
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+                <span className="text-amber-300">{activePreset.shortLabel}</span>
+                <span className="text-slate-600">|</span>
+                <span className="text-cyan-300">
+                  {radarsCount} Radares · {ansrCount} ANSR
+                </span>
+              </div>
+            </div>
+
+            {/* Direita: Vista do Mapa, Áudio e DEFINIÇÕES */}
+            <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => setIsViewMenuOpen((prev) => !prev)}
+                aria-expanded={isViewMenuOpen}
+                aria-label="Opções de Vista do Mapa"
+                className={`min-w-[58px] min-h-[48px] px-2.5 rounded-2xl border-2 font-black text-[11px] uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
+                  isViewMenuOpen
+                    ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
+                    : 'bg-[#0D131D]/95 hover:bg-slate-800 border-slate-700 text-amber-300'
                 }`}
-              />
-              <span className="text-amber-300">{activePreset.shortLabel}</span>
-              <span className="text-slate-600">|</span>
-              <span className="text-cyan-300">
-                {radarsCount} Radares · {ansrCount} ANSR
-              </span>
+              >
+                <span className="text-[8px] opacity-80">VISTA</span>
+                <span>{activePreset.shortLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleAudioClick}
+                aria-label={
+                  localAudioMuted
+                    ? 'Ativar áudio do copiloto'
+                    : 'Silenciar copiloto'
+                }
+                className={`min-w-[48px] min-h-[48px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
+                  localAudioMuted
+                    ? 'bg-[#0D131D]/95 border-slate-700 text-slate-400'
+                    : 'bg-[#00E5FF]/15 border-[#00E5FF] text-[#00E5FF]'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                >
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  {!localAudioMuted && (
+                    <>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                    </>
+                  )}
+                  {localAudioMuted && <path d="M23 9l-6 6M17 9l6 6" />}
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Abrir Definições MotoAtlas 3"
+                title="Definições"
+                className="min-w-[50px] min-h-[48px] px-3 rounded-2xl bg-[#0D131D]/95 hover:bg-slate-800 border-2 border-[#00E5FF]/70 text-white flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-[0_0_20px_rgba(0,229,255,0.2)]"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-[#00E5FF] shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+                <span className="hidden md:inline text-xs font-black tracking-wider uppercase text-slate-100">
+                  DEFINIÇÕES
+                </span>
+              </button>
             </div>
           </div>
 
-          {/* Direita: Vista do Mapa, Áudio e DEFINIÇÕES */}
-          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-            <button
-              type="button"
-              onClick={() => setIsViewMenuOpen((prev) => !prev)}
-              aria-expanded={isViewMenuOpen}
-              aria-label="Opções de Vista do Mapa"
-              className={`min-w-[58px] min-h-[48px] px-2.5 rounded-2xl border-2 font-black text-[11px] uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
-                isViewMenuOpen
-                  ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
-                  : 'bg-[#0D131D]/95 hover:bg-slate-800 border-slate-700 text-amber-300'
+          {/* Banner Turn-by-Turn Ativo */}
+          <TurnByTurnHudBanner
+            snapshot={navSnapshot}
+            onRepeatVoice={handleRepeatCurrentManeuverVoice}
+            onStopNavigation={handleStopNavigation}
+          />
+
+          {/* Notificação explícita de sincronização Google Drive */}
+          {syncToast && (
+            <div
+              className={`mx-auto max-w-md pointer-events-auto px-4 py-2.5 rounded-2xl border-2 shadow-2xl flex items-center justify-between gap-3 ${
+                syncToast.type === 'success'
+                  ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100'
+                  : 'bg-red-950/95 border-red-400 text-red-100'
               }`}
             >
-              <span className="text-[8px] opacity-80">VISTA</span>
-              <span>{activePreset.shortLabel}</span>
-            </button>
+              <span className="text-xs font-bold leading-snug">
+                {syncToast.message}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSyncToast(null)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 text-xs font-black uppercase"
+              >
+                OK
+              </button>
+            </div>
+          )}
+        </header>
 
+        {/* BOTÕES FLUTUANTES DO MAPA (Orientação + Recentrar GPS) */}
+        <div className="px-3 sm:px-4 pb-2.5 landscape:pb-3 flex justify-end landscape:justify-start pointer-events-none">
+          <div className="flex flex-col landscape:flex-row gap-2 pointer-events-auto">
             <button
               type="button"
-              onClick={handleToggleAudioClick}
-              aria-label={
-                localAudioMuted
-                  ? 'Ativar áudio do copiloto'
-                  : 'Silenciar copiloto'
+              onClick={handleToggleOrientation}
+              aria-label="Alternar orientação do mapa"
+              title={
+                orientationMode === 'MARCHA'
+                  ? 'Orientação: Sentido da Marcha'
+                  : 'Orientação: Norte em Cima'
               }
-              className={`min-w-[48px] min-h-[48px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
-                localAudioMuted
-                  ? 'bg-[#0D131D]/95 border-slate-700 text-slate-400'
-                  : 'bg-[#00E5FF]/15 border-[#00E5FF] text-[#00E5FF]'
-              }`}
+              className="w-11 h-11 rounded-2xl bg-[#0D131D]/90 hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -1013,76 +1121,39 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                 stroke="currentColor"
                 strokeWidth="2.2"
               >
-                <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                {!localAudioMuted && (
-                  <>
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                  </>
-                )}
-                {localAudioMuted && <path d="M23 9l-6 6M17 9l6 6" />}
+                <polygon points="3 11 22 2 13 21 11 13 3 11" />
               </svg>
             </button>
 
             <button
               type="button"
-              onClick={onOpenSettings}
-              aria-label="Abrir Definições MotoAtlas 3"
-              title="Definições"
-              className="min-w-[50px] min-h-[48px] px-3 rounded-2xl bg-[#0D131D]/95 hover:bg-slate-800 border-2 border-[#00E5FF]/70 text-white flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-[0_0_20px_rgba(0,229,255,0.2)]"
+              onClick={recenterOnRider}
+              aria-label="Recentrar mapa na mota"
+              title="Recentrar na mota"
+              className="w-11 h-11 rounded-2xl bg-[#0D131D]/90 hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
             >
               <svg
                 viewBox="0 0 24 24"
-                className="w-5 h-5 text-[#00E5FF] shrink-0"
+                className="w-5 h-5"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
               >
                 <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                <circle cx="12" cy="12" r="8" />
+                <line x1="12" y1="2" x2="12" y2="4" />
+                <line x1="12" y1="20" x2="12" y2="22" />
+                <line x1="2" y1="12" x2="4" y2="12" />
+                <line x1="20" y1="12" x2="22" y2="12" />
               </svg>
-              <span className="hidden md:inline text-xs font-black tracking-wider uppercase text-slate-100">
-                DEFINIÇÕES
-              </span>
             </button>
           </div>
         </div>
-
-        {/* Banner Turn-by-Turn Ativo */}
-        <TurnByTurnHudBanner
-          snapshot={navSnapshot}
-          onRepeatVoice={handleRepeatCurrentManeuverVoice}
-          onStopNavigation={handleStopNavigation}
-        />
-
-        {/* Notificação explícita de sincronização Google Drive */}
-        {syncToast && (
-          <div
-            className={`mx-auto max-w-md pointer-events-auto px-4 py-2.5 rounded-2xl border-2 shadow-2xl flex items-center justify-between gap-3 ${
-              syncToast.type === 'success'
-                ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100'
-                : 'bg-red-950/95 border-red-400 text-red-100'
-            }`}
-          >
-            <span className="text-xs font-bold leading-snug">
-              {syncToast.message}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSyncToast(null)}
-              className="px-2.5 py-1 rounded-lg bg-white/10 text-xs font-black uppercase"
-            >
-              OK
-            </button>
-          </div>
-        )}
-      </header>
+      </div>
 
       {/* PAINEL RÁPIDO DE VISTA DO MAPA */}
       {isViewMenuOpen && (
-        <div className="absolute top-16 right-3 sm:right-4 z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
+        <div className="absolute top-16 right-3 landscape:right-[290px] z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5">
           <button
             type="button"
             onClick={() => setIsViewMenuOpen(false)}
@@ -1169,58 +1240,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         </div>
       )}
 
-      {/* BOTÕES FLUTUANTES LATERAIS DO MAPA (Orientação + Recentrar GPS) */}
-      <div className="relative z-20 px-3 sm:px-4 flex justify-end pointer-events-none">
-        <div className="flex flex-col gap-2 pointer-events-auto">
-          <button
-            type="button"
-            onClick={handleToggleOrientation}
-            aria-label="Alternar orientação do mapa"
-            title={
-              orientationMode === 'MARCHA'
-                ? 'Orientação: Sentido da Marcha'
-                : 'Orientação: Norte em Cima'
-            }
-            className="w-11 h-11 rounded-2xl bg-[#0D131D]/90 hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="w-5 h-5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-            >
-              <polygon points="3 11 22 2 13 21 11 13 3 11" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            onClick={recenterOnRider}
-            aria-label="Recentrar mapa na mota"
-            title="Recentrar na mota"
-            className="w-11 h-11 rounded-2xl bg-[#0D131D]/90 hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="w-5 h-5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-            >
-              <circle cx="12" cy="12" r="3" />
-              <circle cx="12" cy="12" r="8" />
-              <line x1="12" y1="2" x2="12" y2="4" />
-              <line x1="12" y1="20" x2="12" y2="22" />
-              <line x1="2" y1="12" x2="4" y2="12" />
-              <line x1="20" y1="12" x2="22" y2="12" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      {/* PAINEL INFERIOR DE INSTRUMENTAÇÃO MOTORSPORT (Fase 7) */}
-      <footer className="relative z-20 w-full sm:px-3 sm:pb-3 pointer-events-auto">
+      {/* PAINEL DE INSTRUMENTAÇÃO MOTORSPORT: Inferior em Portrait | Lateral Direita em Landscape */}
+      <aside className="relative z-20 w-full sm:px-3 sm:pb-3 landscape:w-auto landscape:h-full landscape:p-0 pointer-events-auto shrink-0">
         <MotorsportCockpitDock
           speedKmh={displayedSpeed}
           speedLimitKmh={speedLimitKmh}
@@ -1246,7 +1267,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             })
           }
         />
-      </footer>
+      </aside>
 
       {/* Modal Tátil de Seleção de Destino e Escolha de Rota */}
       <RouteSelectorModal
