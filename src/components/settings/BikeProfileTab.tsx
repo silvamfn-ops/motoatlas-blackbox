@@ -9,13 +9,16 @@
  *   e pré-visualização ao vivo do bloco JSON `MotoAtlasBlackBoxLog v3.0`.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MotorcycleSettings } from '../../types/settings';
 import {
   BIKE_COLOR_SWATCHES,
   BikeSilhouetteSvg,
   BrandEmblemSvg,
+  loadCustomBrandLogosMap,
   MOTORCYCLE_BRANDS_CATALOG,
+  removeCustomBrandLogoDataUrl,
+  saveCustomBrandLogoDataUrl,
   type BikeSilhouetteStyleId,
   type MotorcycleBrandCatalogItem,
 } from '../brands/MotorcycleBrandIcons';
@@ -55,6 +58,11 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
   );
   const [brandFilter, setBrandFilter] = useState<string>('');
   const [showBlackboxJsonPreview, setShowBlackboxJsonPreview] = useState<boolean>(false);
+  const [customLogosMap, setCustomLogosMap] = useState<Record<string, string>>(() =>
+    loadCustomBrandLogosMap()
+  );
+  const [logoStatusMsg, setLogoStatusMsg] = useState<string | null>(null);
+  const logoFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!motorcycle) return;
@@ -146,6 +154,47 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
     commitProfileUpdate({ riderProfile: mode });
   };
 
+  const handleUploadBrandLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        // Redimensiona para no máximo 256x256 PNG transparente para manter localStorage ultra-leve
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const targetW = Math.max(1, Math.round((img.width || 128) * scale));
+        const targetH = Math.max(1, Math.round((img.height || 128) * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const optimizedDataUrl = canvas.toDataURL('image/png');
+          saveCustomBrandLogoDataUrl(profile.brandId, optimizedDataUrl);
+          setCustomLogosMap(loadCustomBrandLogosMap());
+          setLogoStatusMsg(`Logótipo personalizado guardado para ${profile.brand}.`);
+        }
+      };
+      if (typeof reader.result === 'string') {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetBrandLogo = () => {
+    removeCustomBrandLogoDataUrl(profile.brandId);
+    setCustomLogosMap(loadCustomBrandLogosMap());
+    setLogoStatusMsg(`Logótipo original restaurado (public/logos/${profile.brandId}.png).`);
+  };
+
   const blackboxMetadataPreview = useMemo(
     () => JSON.stringify(buildBlackBoxV3BikeMetadata(profile), null, 2),
     [profile]
@@ -158,13 +207,14 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
             <div
-              className="w-14 h-14 rounded-2xl bg-[#0A0E14] border-2 flex items-center justify-center shrink-0"
+              className="w-16 h-16 rounded-2xl bg-[#0A0E14] border-2 flex items-center justify-center shrink-0 p-1.5"
               style={{ borderColor: profile.bikeColorHex }}
             >
               <BrandEmblemSvg
                 brandId={profile.brandId}
                 color={profile.bikeColorHex}
-                className="w-9 h-9"
+                customLogoUrl={customLogosMap[profile.brandId] || null}
+                className="w-11 h-11"
               />
             </div>
 
@@ -191,6 +241,45 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
             />
           </div>
         </div>
+
+        {/* Barra de Personalização de Logótipo (Pasta public/logos/ + Upload Direto) */}
+        <div className="mt-3 pt-3 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-2">
+          <input
+            ref={logoFileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            onChange={handleUploadBrandLogo}
+            className="hidden"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => logoFileInputRef.current?.click()}
+              className="min-h-[48px] px-3.5 rounded-xl bg-[#0A0E14] hover:bg-slate-900 border border-cyan-500/50 text-xs font-black text-cyan-300 active:scale-95 transition-all"
+            >
+              🖼️ Alterar Logótipo ({profile.brand})
+            </button>
+
+            {customLogosMap[profile.brandId] && (
+              <button
+                type="button"
+                onClick={handleResetBrandLogo}
+                className="min-h-[48px] px-3 rounded-xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300 active:scale-95 transition-all"
+              >
+                Repor PNG Base
+              </button>
+            )}
+          </div>
+
+          <span className="text-[11px] font-mono text-slate-400">
+            public/logos/{profile.brandId}.png
+          </span>
+        </div>
+
+        {logoStatusMsg && (
+          <p className="mt-2 text-xs font-bold text-emerald-300">{logoStatusMsg}</p>
+        )}
       </section>
 
       {/* 2. Perfil de Condução (URBAN_RIDER vs TOURING) */}
@@ -292,7 +381,8 @@ export const BikeProfileTab: React.FC<BikeProfileTabProps> = ({
                 <BrandEmblemSvg
                   brandId={item.id}
                   color={isSelected ? profile.bikeColorHex : item.accentColor}
-                  className="w-8 h-8"
+                  customLogoUrl={customLogosMap[item.id] || null}
+                  className="w-9 h-9"
                 />
                 <span className="text-xs font-black text-center leading-tight line-clamp-1">
                   {item.name}

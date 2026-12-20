@@ -177,11 +177,94 @@ export const BIKE_COLOR_SWATCHES: Array<{ id: string; label: string; hex: string
   { id: 'titanium_silver', label: 'Titânio', hex: '#94A3B8' },
 ];
 
+export const CUSTOM_BRAND_LOGOS_STORAGE_KEY = 'motoatlas3_custom_brand_logos_v1';
+
+export function loadCustomBrandLogosMap(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_BRAND_LOGOS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCustomBrandLogoDataUrl(brandId: string, dataUrl: string): void {
+  try {
+    const current = loadCustomBrandLogosMap();
+    current[brandId] = dataUrl;
+    window.localStorage.setItem(CUSTOM_BRAND_LOGOS_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // ignora quota/modo privado
+  }
+}
+
+export function removeCustomBrandLogoDataUrl(brandId: string): void {
+  try {
+    const current = loadCustomBrandLogosMap();
+    delete current[brandId];
+    window.localStorage.setItem(CUSTOM_BRAND_LOGOS_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // ignora
+  }
+}
+
+export function resolvePublicBrandLogoUrl(brandId: MotorcycleBrandId): string | null {
+  if (brandId === 'custom') return null;
+  const base =
+    typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+      ? import.meta.env.BASE_URL
+      : '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}logos/${brandId}.png`;
+}
+
 export const BrandEmblemSvg: React.FC<{
   brandId: MotorcycleBrandId;
   color?: string;
   className?: string;
-}> = ({ brandId, color = '#00E5FF', className = 'w-9 h-9' }) => {
+  customLogoUrl?: string | null;
+  preferVectorOnly?: boolean;
+}> = ({
+  brandId,
+  color = '#00E5FF',
+  className = 'w-9 h-9',
+  customLogoUrl,
+  preferVectorOnly = false,
+}) => {
+  const [pngFailed, setPngFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setPngFailed(false);
+  }, [brandId, customLogoUrl]);
+
+  if (!preferVectorOnly) {
+    const customMap = typeof window !== 'undefined' ? loadCustomBrandLogosMap() : {};
+    const resolvedCustom = customLogoUrl || customMap[brandId] || null;
+    if (resolvedCustom) {
+      return (
+        <img
+          src={resolvedCustom}
+          alt={brandId}
+          className={`${className} object-contain rounded-md`}
+        />
+      );
+    }
+
+    const publicPngUrl = resolvePublicBrandLogoUrl(brandId);
+    if (publicPngUrl && !pngFailed) {
+      return (
+        <img
+          src={publicPngUrl}
+          alt={brandId}
+          onError={() => setPngFailed(true)}
+          className={`${className} object-contain`}
+        />
+      );
+    }
+  }
+
   switch (brandId) {
     case 'yamaha':
       return (
