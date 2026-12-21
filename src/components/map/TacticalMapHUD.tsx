@@ -84,6 +84,125 @@ const MAP_VIEW_MODE_STORAGE_KEY = 'motoatlas3_map_view_mode_v1';
 const MAP_ORIENTATION_STORAGE_KEY = 'motoatlas3_map_orientation_v1';
 const HUD_LANDSCAPE_SIDE_STORAGE_KEY = 'motoatlas3_hud_landscape_side_v1';
 const SCREEN_LAYOUT_ORIENTATION_STORAGE_KEY = 'motoatlas3_screen_layout_orientation_v1';
+const SAVED_USER_ZOOM_OFFSET_STORAGE_KEY = 'motoatlas3_user_zoom_offset_v1';
+
+function loadSavedZoomOffset(): number {
+  try {
+    const raw = window.localStorage.getItem(SAVED_USER_ZOOM_OFFSET_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= -4 && parsed <= 4) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignora
+  }
+  return 0;
+}
+
+function persistZoomOffset(offset: number): void {
+  try {
+    window.localStorage.setItem(
+      SAVED_USER_ZOOM_OFFSET_STORAGE_KEY,
+      String(Number(offset.toFixed(2)))
+    );
+  } catch {
+    // ignora
+  }
+}
+
+/**
+ * Reforça o traçado da rota com halo ciano luminoso + núcleo branco brilhante
+ * (inspirado na interface de referência para máxima visibilidade em Bird View / 3D).
+ */
+function ensureEnhancedRouteCoreAndHalo(
+  map: maplibregl.Map,
+  coords?: Array<[number, number]>
+): void {
+  ensureCyanRouteLayers(map, coords);
+  if (!map.isStyleLoaded()) return;
+
+  const hasCoords = Array.isArray(coords) && coords.length >= 2;
+  const geojson: GeoJSON.FeatureCollection = {
+    type: 'FeatureCollection',
+    features: hasCoords
+      ? [
+          {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: coords,
+            },
+          },
+        ]
+      : [],
+  };
+
+  const existingCoreSource = map.getSource(
+    'motoatlas-route-bright-core-src'
+  ) as maplibregl.GeoJSONSource | undefined;
+
+  if (existingCoreSource) {
+    existingCoreSource.setData(geojson);
+    return;
+  }
+
+  map.addSource('motoatlas-route-bright-core-src', {
+    type: 'geojson',
+    data: geojson,
+  });
+
+  // Halo ciano exterior largo
+  map.addLayer({
+    id: 'motoatlas-route-outer-glow',
+    type: 'line',
+    source: 'motoatlas-route-bright-core-src',
+    layout: {
+      'line-join': 'round',
+      'line-cap': 'round',
+    },
+    paint: {
+      'line-color': '#00E5FF',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 12, 15, 22, 18, 30],
+      'line-opacity': 0.34,
+      'line-blur': 5,
+    },
+  });
+
+  // Borda ciano intensa
+  map.addLayer({
+    id: 'motoatlas-route-cyan-casing',
+    type: 'line',
+    source: 'motoatlas-route-bright-core-src',
+    layout: {
+      'line-join': 'round',
+      'line-cap': 'round',
+    },
+    paint: {
+      'line-color': '#00E5FF',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 15, 13, 18, 18],
+      'line-opacity': 0.95,
+    },
+  });
+
+  // Núcleo branco brilhante central
+  map.addLayer({
+    id: 'motoatlas-route-white-core',
+    type: 'line',
+    source: 'motoatlas-route-bright-core-src',
+    layout: {
+      'line-join': 'round',
+      'line-cap': 'round',
+    },
+    paint: {
+      'line-color': '#F8FAFC',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.6, 15, 5.2, 18, 7.5],
+      'line-opacity': 0.98,
+    },
+  });
+}
 
 export type HudLandscapeSide = 'LEFT' | 'RIGHT';
 export type SavedScreenOrientation = 'LANDSCAPE' | 'PORTRAIT';
@@ -228,6 +347,188 @@ function normalizePrewarmMs(raw?: number): BluetoothPrewarmDurationMs {
   return 400;
 }
 
+
+interface LaneGuidanceItem {
+  direction: 'LEFT' | 'SLIGHT_LEFT' | 'STRAIGHT' | 'SLIGHT_RIGHT' | 'RIGHT' | 'UTURN';
+  recommended: boolean;
+}
+
+function deriveLaneGuidanceFromSnapshot(
+  snapshot: NavigationHudSnapshot
+): LaneGuidanceItem[] | null {
+  const step = snapshot.currentStep;
+  if (!step) return null;
+
+  const rawText = `${step.instruction || ''} ${step.roadName || ''}`.toLowerCase();
+  const maneuver = String(step.maneuverType || '').toUpperCase();
+
+  // Determina número de vias típico da estrada atual (autoestrada/IC = 3 vias, urbana/nacional = 2 vias)
+  const isHighwayOrIc = /(a\d+|ic\d+|ip\d+|vci|cril|crel|2\.ª circular|eixo)/i.test(
+    rawText
+  );
+  const laneCount = isHighwayOrIc ? 3 : 2;
+
+  let targetDir: LaneGuidanceItem['direction'] = 'STRAIGHT';
+  if (maneuver.includes('UTURN') || rawText.includes('inversão')) {
+    targetDir = 'UTURN';
+  } else if (
+    maneuver.includes('SHARP_LEFT') ||
+    maneuver === 'TURN_LEFT' ||
+    rawText.includes('esquerda')
+  ) {
+    targetDir = 'LEFT';
+  } else if (
+    maneuver.includes('SLIGHT_LEFT') ||
+    maneuver.includes('KEEP_LEFT') ||
+    rawText.includes('mantenha-se à esquerda')
+  ) {
+    targetDir = 'SLIGHT_LEFT';
+  } else if (
+    maneuver.includes('SHARP_RIGHT') ||
+    maneuver === 'TURN_RIGHT' ||
+    rawText.includes('direita')
+  ) {
+    targetDir = 'RIGHT';
+  } else if (
+    maneuver.includes('SLIGHT_RIGHT') ||
+    maneuver.includes('KEEP_RIGHT') ||
+    maneuver.includes('EXIT') ||
+    rawText.includes('saída') ||
+    rawText.includes('mantenha-se à direita')
+  ) {
+    targetDir = 'SLIGHT_RIGHT';
+  }
+
+  if (laneCount === 3) {
+    if (targetDir === 'LEFT' || targetDir === 'UTURN') {
+      return [
+        { direction: 'LEFT', recommended: true },
+        { direction: 'STRAIGHT', recommended: false },
+        { direction: 'SLIGHT_RIGHT', recommended: false },
+      ];
+    }
+    if (targetDir === 'SLIGHT_LEFT') {
+      return [
+        { direction: 'SLIGHT_LEFT', recommended: true },
+        { direction: 'STRAIGHT', recommended: true },
+        { direction: 'SLIGHT_RIGHT', recommended: false },
+      ];
+    }
+    if (targetDir === 'RIGHT' || targetDir === 'SLIGHT_RIGHT') {
+      return [
+        { direction: 'STRAIGHT', recommended: false },
+        { direction: 'STRAIGHT', recommended: false },
+        { direction: targetDir, recommended: true },
+      ];
+    }
+    return [
+      { direction: 'STRAIGHT', recommended: false },
+      { direction: 'STRAIGHT', recommended: true },
+      { direction: 'SLIGHT_RIGHT', recommended: false },
+    ];
+  }
+
+  // Estrada de 2 vias
+  if (targetDir === 'LEFT' || targetDir === 'SLIGHT_LEFT' || targetDir === 'UTURN') {
+    return [
+      { direction: targetDir, recommended: true },
+      { direction: 'STRAIGHT', recommended: false },
+    ];
+  }
+  if (targetDir === 'RIGHT' || targetDir === 'SLIGHT_RIGHT') {
+    return [
+      { direction: 'STRAIGHT', recommended: false },
+      { direction: targetDir, recommended: true },
+    ];
+  }
+  return [
+    { direction: 'STRAIGHT', recommended: true },
+    { direction: 'STRAIGHT', recommended: true },
+  ];
+}
+
+function LaneGuidanceStrip({
+  snapshot,
+}: {
+  snapshot: NavigationHudSnapshot;
+}) {
+  const lanes = deriveLaneGuidanceFromSnapshot(snapshot);
+  if (!lanes || lanes.length === 0) return null;
+
+  const renderLaneArrow = (
+    dir: LaneGuidanceItem['direction'],
+    recommended: boolean
+  ) => {
+    const strokeColor = recommended ? '#FFFFFF' : '#475569';
+    const glowClass = recommended
+      ? 'drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]'
+      : 'opacity-55';
+
+    switch (dir) {
+      case 'LEFT':
+        return (
+          <svg viewBox="0 0 24 24" className={`w-5 h-5 ${glowClass}`} fill="none" stroke={strokeColor} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 20v-7a4 4 0 0 0-4-4H6" />
+            <polyline points="10 5 6 9 10 13" />
+          </svg>
+        );
+      case 'SLIGHT_LEFT':
+        return (
+          <svg viewBox="0 0 24 24" className={`w-5 h-5 ${glowClass}`} fill="none" stroke={strokeColor} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 20v-6l-6-7" />
+            <polyline points="9 13 9 7 15 7" />
+          </svg>
+        );
+      case 'RIGHT':
+        return (
+          <svg viewBox="0 0 24 24" className={`w-5 h-5 ${glowClass}`} fill="none" stroke={strokeColor} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 20v-7a4 4 0 0 1 4-4h6" />
+            <polyline points="14 5 18 9 14 13" />
+          </svg>
+        );
+      case 'SLIGHT_RIGHT':
+        return (
+          <svg viewBox="0 0 24 24" className={`w-5 h-5 ${glowClass}`} fill="none" stroke={strokeColor} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 20v-6l6-7" />
+            <polyline points="9 7 15 7 15 13" />
+          </svg>
+        );
+      case 'UTURN':
+        return (
+          <svg viewBox="0 0 24 24" className={`w-5 h-5 ${glowClass}`} fill="none" stroke={strokeColor} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M17 20V9a4 4 0 0 0-8 0v9" />
+            <polyline points="5 14 9 18 13 14" />
+          </svg>
+        );
+      default:
+        return (
+          <svg viewBox="0 0 24 24" className={`w-5 h-5 ${glowClass}`} fill="none" stroke={strokeColor} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="12" y1="20" x2="12" y2="5" />
+            <polyline points="7 10 12 5 17 10" />
+          </svg>
+        );
+    }
+  };
+
+  return (
+    <div
+      aria-label="Indicação de vias de rodagem"
+      className="mx-auto mt-1 inline-flex items-center rounded-xl bg-[#070B12]/95 border border-slate-700/90 px-1.5 py-1 shadow-[0_8px_20px_rgba(0,0,0,0.75)]"
+    >
+      {lanes.map((lane, idx) => (
+        <div
+          key={idx}
+          className={`px-2.5 py-0.5 flex items-center justify-center ${
+            idx > 0 ? 'border-l border-dashed border-slate-600/80' : ''
+          } ${lane.recommended ? 'bg-cyan-400/15 rounded-lg' : ''}`}
+        >
+          {renderLaneArrow(lane.direction, lane.recommended)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   settings: externalSettings,
   onSettingsUpdated,
@@ -297,6 +598,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [hudLandscapeSide, setHudLandscapeSide] = useState<HudLandscapeSide>(() =>
     loadSavedLandscapeSide()
   );
+  const [userZoomOffset, setUserZoomOffset] = useState<number>(() =>
+    loadSavedZoomOffset()
+  );
+  const userZoomOffsetRef = useRef<number>(loadSavedZoomOffset());
   const [preferredScreenOrientation, setPreferredScreenOrientation] =
     useState<SavedScreenOrientation>(() => loadSavedScreenOrientation());
   const [physicalOrientation, setPhysicalOrientation] =
@@ -542,7 +847,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             setInternalRouteCoords(newCoords);
 
             if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
-              ensureCyanRouteLayers(mapInstanceRef.current, newCoords);
+              ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, newCoords);
             }
           }
         }
@@ -697,7 +1002,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           const restoreRouteAfterStyleChange = () => {
             if (!mapInstanceRef.current) return;
             if (mapInstanceRef.current.isStyleLoaded()) {
-              ensureCyanRouteLayers(
+              ensureEnhancedRouteCoreAndHalo(
                 mapInstanceRef.current,
                 latestRouteRef.current
               );
@@ -741,12 +1046,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         } else {
           // Mesmo quando o estilo base não muda, garante que a rota permanece visível
           if (existingMap.isStyleLoaded()) {
-            ensureCyanRouteLayers(existingMap, latestRouteRef.current);
+            ensureEnhancedRouteCoreAndHalo(existingMap, latestRouteRef.current);
           }
         }
         existingMap.easeTo({
           pitch: preset.pitch,
-          zoom: 14.8 + preset.zoomDelta,
+          zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
           duration: 420,
         });
         return;
@@ -757,7 +1062,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         container: mapContainerRef.current,
         style: resolved.style,
         center: currentCoordsRef.current,
-        zoom: 14.8 + preset.zoomDelta,
+        zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
         pitch: preset.pitch,
         bearing: 0,
         attributionControl: false,
@@ -850,7 +1155,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       const syncRouteLayers = () => {
         if (map.isStyleLoaded()) {
-          ensureCyanRouteLayers(map, latestRouteRef.current);
+          ensureEnhancedRouteCoreAndHalo(map, latestRouteRef.current);
           ensureSafetyOverlayLayers(map);
         }
       };
@@ -863,20 +1168,20 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       mapInstanceRef.current = map;
 
       const markerEl = document.createElement('div');
-      markerEl.style.width = '54px';
-      markerEl.style.height = '54px';
+      markerEl.style.width = '62px';
+      markerEl.style.height = '62px';
       markerEl.style.display = 'flex';
       markerEl.style.alignItems = 'center';
       markerEl.style.justifyContent = 'center';
       markerEl.style.perspective = '260px';
       markerEl.innerHTML = `
         <div data-puck-base style="
-          width: 48px;
-          height: 48px;
+          width: 54px;
+          height: 54px;
           border-radius: 9999px;
-          background: radial-gradient(circle, rgba(0,229,255,0.28) 0%, rgba(0,229,255,0.06) 72%);
-          border: 2px solid #00E5FF;
-          box-shadow: 0 0 24px rgba(0,229,255,0.65);
+          background: radial-gradient(circle, rgba(0,229,255,0.38) 0%, rgba(14,165,233,0.16) 58%, rgba(0,229,255,0.02) 78%);
+          border: 2.5px solid #38BDF8;
+          box-shadow: 0 0 28px rgba(0,229,255,0.85), inset 0 0 12px rgba(224,242,254,0.35);
           display: flex;
           align-items: center;
           justify-content: center;
@@ -884,22 +1189,26 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           transition: transform 140ms ease-out;
         ">
           <div data-puck-arrow style="
-            width: 30px;
-            height: 30px;
+            width: 36px;
+            height: 36px;
             display: flex;
             align-items: center;
             justify-content: center;
             transform-style: preserve-3d;
             transition: transform 110ms ease-out;
-            filter: drop-shadow(0 4px 5px rgba(0,0,0,0.85));
+            filter: drop-shadow(0 6px 6px rgba(0,0,0,0.92)) drop-shadow(0 0 8px rgba(56,189,248,0.85));
           ">
-            <svg viewBox="0 0 32 32" class="w-7 h-7" fill="none">
-              <!-- Asa esquerda -->
-              <path d="M16 3L5.5 26.5L16 21.5V3Z" fill="#00E5FF" />
-              <!-- Asa direita (ligeiramente sombreada para volume 3D) -->
-              <path d="M16 3L26.5 26.5L16 21.5V3Z" fill="#0284C7" />
-              <!-- Contorno nítido -->
-              <path d="M16 3L26.5 26.5L16 21.5L5.5 26.5L16 3Z" stroke="#E0F2FE" stroke-width="1.6" stroke-linejoin="round" />
+            <svg viewBox="0 0 36 36" class="w-9 h-9" fill="none">
+              <!-- Base/Espessura 3D inferior -->
+              <path d="M18 31L6.5 30L18 24.5L29.5 30L18 31Z" fill="#0F172A" />
+              <!-- Asa esquerda metálica iluminada -->
+              <path d="M18 3L6.5 28.5L18 23V3Z" fill="#E0F2FE" />
+              <!-- Asa direita metálica sombreada -->
+              <path d="M18 3L29.5 28.5L18 23V3Z" fill="#0284C7" />
+              <!-- Chanfro traseiro 3D -->
+              <path d="M6.5 28.5L18 23L29.5 28.5L18 25.8L6.5 28.5Z" fill="#0369A1" />
+              <!-- Contorno metálico branco/ciano -->
+              <path d="M18 3L29.5 28.5L18 23L6.5 28.5L18 3Z" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" />
             </svg>
           </div>
         </div>
@@ -924,7 +1233,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !map.isStyleLoaded()) return;
-    ensureCyanRouteLayers(map, effectiveRouteCoords);
+    ensureEnhancedRouteCoreAndHalo(map, effectiveRouteCoords);
   }, [effectiveRouteCoords]);
 
   useEffect(() => {
@@ -1326,7 +1635,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     }
 
     if (mapInstanceRef.current) {
-      ensureCyanRouteLayers(mapInstanceRef.current, routeCoords);
+      ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, routeCoords);
       if (destPt) {
         poiMarkersRef.current.forEach((m) => m.remove());
       poiMarkersRef.current = [];
@@ -1467,7 +1776,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     destinationMarkerRef.current = null;
 
     if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
-      ensureCyanRouteLayers(mapInstanceRef.current, undefined);
+      ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, undefined);
     }
   };
 
@@ -1552,7 +1861,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     const preset = MAP_VIEW_PRESETS[nextMode];
     mapInstanceRef.current?.easeTo({
       pitch: preset.pitch,
-      zoom: 14.8 + preset.zoomDelta,
+      zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
       duration: 420,
     });
   };
@@ -1598,11 +1907,27 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     });
   };
 
+  const handleAdjustUserZoom = (deltaStep: number) => {
+    const nextOffset = Math.max(
+      -3.5,
+      Math.min(3.5, Number((userZoomOffsetRef.current + deltaStep).toFixed(2)))
+    );
+    userZoomOffsetRef.current = nextOffset;
+    setUserZoomOffset(nextOffset);
+    persistZoomOffset(nextOffset);
+
+    const preset = MAP_VIEW_PRESETS[viewMode];
+    mapInstanceRef.current?.easeTo({
+      zoom: 15.0 + preset.zoomDelta + nextOffset,
+      duration: 240,
+    });
+  };
+
   const recenterOnRider = () => {
     const preset = MAP_VIEW_PRESETS[viewMode];
     mapInstanceRef.current?.easeTo({
       center: currentCoordsRef.current,
-      zoom: 15.2 + preset.zoomDelta,
+      zoom: 15.2 + preset.zoomDelta + userZoomOffsetRef.current,
       pitch: preset.pitch,
       bearing: orientationModeRef.current === 'MARCHA' ? lastHeadingRef.current : 0,
       padding: getViewportMapPadding(hudLandscapeSideRef.current),
@@ -1811,11 +2136,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           {/* Em PORTRAIT: Banner Turn-by-Turn ou Ride Free no topo do ecrã (em Landscape vai para a coluna lateral!) */}
           <div className="landscape:hidden">
             {isRouteNavigating && (
-              <TurnByTurnHudBanner
-                snapshot={navSnapshot}
-                onRepeatVoice={handleRepeatCurrentManeuverVoice}
-                onStopNavigation={handleStopNavigation}
-              />
+              <div className="flex flex-col items-center">
+                <TurnByTurnHudBanner
+                  snapshot={navSnapshot}
+                  onRepeatVoice={handleRepeatCurrentManeuverVoice}
+                  onStopNavigation={handleStopNavigation}
+                />
+                <LaneGuidanceStrip snapshot={navSnapshot} />
+              </div>
             )}
             {isFreeRideActive && !isRouteNavigating && (
               <FreeRideHudBanner
@@ -1920,6 +2248,27 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               </svg>
             </button>
 
+            <div className="flex items-center rounded-2xl bg-[#0D131D]/95 border border-slate-700/90 shadow-lg overflow-hidden">
+              <button
+                type="button"
+                onClick={() => handleAdjustUserZoom(-0.6)}
+                aria-label="Afastar zoom do mapa"
+                title={`Afastar Zoom (${userZoomOffset >= 0 ? `+${userZoomOffset.toFixed(1)}` : userZoomOffset.toFixed(1)})`}
+                className="w-11 h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center border-r border-slate-800 active:scale-95 transition-all"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAdjustUserZoom(0.6)}
+                aria-label="Aproximar zoom do mapa"
+                title={`Aproximar Zoom (${userZoomOffset >= 0 ? `+${userZoomOffset.toFixed(1)}` : userZoomOffset.toFixed(1)})`}
+                className="w-11 h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center active:scale-95 transition-all"
+              >
+                +
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={recenterOnRider}
@@ -1956,11 +2305,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         {isCockpitActive && (
           <div className="hidden landscape:block pointer-events-auto mb-1.5">
             {isRouteNavigating ? (
-              <TurnByTurnHudBanner
-                snapshot={navSnapshot}
-                onRepeatVoice={handleRepeatCurrentManeuverVoice}
-                onStopNavigation={handleStopNavigation}
-              />
+              <div className="flex flex-col items-center">
+                <TurnByTurnHudBanner
+                  snapshot={navSnapshot}
+                  onRepeatVoice={handleRepeatCurrentManeuverVoice}
+                  onStopNavigation={handleStopNavigation}
+                />
+                <LaneGuidanceStrip snapshot={navSnapshot} />
+              </div>
             ) : (
               <FreeRideHudBanner
                 currentRoadName={liveCurrentRoadName}
