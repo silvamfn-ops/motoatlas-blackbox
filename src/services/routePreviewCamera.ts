@@ -57,8 +57,51 @@ function getPreviewPadding(side: HudLandscapeSide): {
 }
 
 /**
+ * Calcula matematicamente o zoom seguro para enquadrar os bounds na área visível do ecrã,
+ * evitando o bug do fitBounds do MapLibre GL quando pitch > 0 (VISTA BIRD) e garantindo
+ * que o zoom nunca desce abaixo de minZoom.
+ */
+function computeClampedZoomForBounds(
+  map: maplibregl.Map,
+  bounds: maplibregl.LngLatBounds,
+  padding: { top: number; bottom: number; left: number; right: number },
+  minZoom: number,
+  maxZoom: number
+): number {
+  const canvas = map.getCanvas();
+  const clientWidth = canvas?.clientWidth || window.innerWidth || 800;
+  const clientHeight = canvas?.clientHeight || window.innerHeight || 480;
+
+  const availW = Math.max(120, clientWidth - padding.left - padding.right);
+  const availH = Math.max(120, clientHeight - padding.top - padding.bottom);
+
+  const sw = bounds.getSouthWest();
+  const ne = bounds.getNorthEast();
+
+  const lngSpan = Math.max(0.002, Math.abs(ne.lng - sw.lng));
+  const latRad1 = (sw.lat * Math.PI) / 180;
+  const latRad2 = (ne.lat * Math.PI) / 180;
+  const mercY1 = Math.log(Math.tan(Math.PI / 4 + latRad1 / 2));
+  const mercY2 = Math.log(Math.tan(Math.PI / 4 + latRad2 / 2));
+  const latMercSpan = Math.max(0.002, Math.abs(mercY2 - mercY1) / (2 * Math.PI));
+  const lngFraction = lngSpan / 360;
+
+  const TILE_SIZE = 512;
+  const zoomX = Math.log2(availW / (TILE_SIZE * lngFraction));
+  const zoomY = Math.log2(availH / (TILE_SIZE * latMercSpan));
+
+  // Margem de folga de 0.35 níveis de zoom para a rota respirar dentro da área útil
+  const rawZoom = Math.min(zoomX, zoomY) - 0.35;
+
+  if (!Number.isFinite(rawZoom)) {
+    return minZoom;
+  }
+  return Math.max(minZoom, Math.min(maxZoom, rawZoom));
+}
+
+/**
  * Enquadramento inteligente de pré-visualização de rota (iOS & Android):
- * - Rotas curtas/urbanas (<= 35 km): fitBounds com minZoom protegido e padding correto.
+ * - Rotas curtas/urbanas (<= 35 km): easeTo direto para o centro e zoom calculado com minZoom garantido.
  * - Rotas longas (> 35 km): sobrevoo suave ao longo da rota a zoom legível até ao destino e regresso à mota.
  */
 export function previewRouteSmart(
@@ -72,7 +115,8 @@ export function previewRouteSmart(
 
   const padding = getPreviewPadding(landscapeSide);
   const routeKm = calculateRouteLengthKm(routeCoords);
-  const MIN_PREVIEW_ZOOM = 11.2;
+  const MIN_PREVIEW_ZOOM = 11.4;
+  const MAX_PREVIEW_ZOOM = 14.8;
   const LONG_ROUTE_THRESHOLD_KM = 35;
 
   const stopOnUserTouch = () => {
@@ -81,24 +125,36 @@ export function previewRouteSmart(
     map.off('zoomstart', stopOnUserTouch);
   };
 
-  // CASO 1: Rota curta/urbana (ex: Rinchoa -> Lisboa)
+  // CASO 1: Rota curta/urbana (ex: Rinchoa -> Lisboa, ~20.7 km)
   if (routeKm <= LONG_ROUTE_THRESHOLD_KM) {
-    map.fitBounds(bounds, {
+    const center = bounds.getCenter();
+    const targetZoom = computeClampedZoomForBounds(
+      map,
+      bounds,
       padding,
-      minZoom: MIN_PREVIEW_ZOOM,
-      maxZoom: 14.8,
+      MIN_PREVIEW_ZOOM,
+      MAX_PREVIEW_ZOOM
+    );
+
+    map.easeTo({
+      center: [center.lng, center.lat],
+      zoom: targetZoom,
+      bearing: 0,
+      pitch: Math.min(map.getPitch(), 35),
+      padding,
       duration: 500,
     });
     return;
   }
 
-  // CASO 2: Rota longa (ex: Lisboa -> Porto)
+  // CASO 2: Rota longa (ex: Lisboa -> Porto, ~324 km)
   const waypoints = samplePointsAlongRoute(routeCoords, 120);
   const origin = waypoints[0];
 
   map.jumpTo({
     center: origin,
     zoom: MIN_PREVIEW_ZOOM,
+    bearing: 0,
     pitch: 32,
     padding,
   });
