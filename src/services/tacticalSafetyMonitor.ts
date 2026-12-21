@@ -17,7 +17,7 @@ export interface TacticalVoiceTrigger {
   alertType:
     | 'RADAR_FIXED'
     | 'RADAR_AVERAGE_SPEED'
-    | 'BLACKSPOT_ANSR'
+    | 'BLACK_SPOT_ANSR'
     | 'TRAFFIC_HAZARD';
   title: string;
   distanceMeters: number;
@@ -165,7 +165,6 @@ class TacticalSafetyMonitor {
           title: avgTitle,
           distanceMeters: distToEnd,
           speedLimitKmh: sec.radar.limiteKmh,
-          severity: isOverAvg ? 'CRITICAL' : 'WARNING',
         };
         bestBannerPriority = 1;
         bestBannerDistance = distToEnd;
@@ -256,7 +255,6 @@ class TacticalSafetyMonitor {
           title: radarTitle,
           distanceMeters: dist,
           speedLimitKmh: rad.limiteKmh,
-          severity: speedKmh > rad.limiteKmh + 5 ? 'CRITICAL' : 'WARNING',
         };
       }
 
@@ -307,7 +305,6 @@ class TacticalSafetyMonitor {
           title: `PONTO NEGRO ANSR • ${pn.via}`,
           distanceMeters: dist,
           speedLimitKmh: zoneSpeedLimit ?? 80,
-          severity: 'WARNING',
         };
       }
 
@@ -316,7 +313,7 @@ class TacticalSafetyMonitor {
         const roundedDist = Math.max(50, Math.round(dist / 50) * 50);
         voiceTrigger = {
           id: pn.id,
-          alertType: 'BLACKSPOT_ANSR',
+          alertType: 'BLACK_SPOT_ANSR',
           title: `PONTO NEGRO ANSR • ${pn.via}`,
           distanceMeters: dist,
           spokenText: `Atenção, zona de acumulação de acidentes a ${roundedDist} metros. ${pn.riscoMotociclistas}.`,
@@ -352,7 +349,6 @@ class TacticalSafetyMonitor {
           title: `${inc.titulo.toUpperCase()} • ${inc.via}`,
           distanceMeters: dist,
           speedLimitKmh: zoneSpeedLimit ?? 80,
-          severity: inc.severidade === 'critica' ? 'CRITICAL' : 'WARNING',
         };
       }
 
