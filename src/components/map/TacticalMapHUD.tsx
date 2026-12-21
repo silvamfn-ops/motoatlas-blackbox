@@ -312,6 +312,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     }
   }, [effectiveLeanAngle]);
 
+  const isRouteNavigating = navSnapshot.status !== 'IDLE';
+  const isCockpitActive = isRouteNavigating || isFreeRideActive;
+
   // Mantém ecrã ativo durante gravação, navegação ativa ou condução (> 5 km/h)
   const displayedSpeed = speedKmh > 0 ? speedKmh : liveGpsSpeedKmh;
   useWakeLock({
@@ -1141,8 +1144,6 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return resolved;
   }, [localSettings.rider.preferredRouteProfile]);
 
-  const isRouteNavigating = navSnapshot.status !== 'IDLE';
-  const isCockpitActive = isRouteNavigating || isFreeRideActive;
   const isLeftSide = hudLandscapeSide === 'LEFT';
 
   return (
