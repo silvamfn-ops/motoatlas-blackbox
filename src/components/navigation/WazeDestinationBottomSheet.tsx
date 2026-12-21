@@ -270,6 +270,12 @@ export const WazeDestinationBottomSheet: React.FC<
   };
 
   const touchMoveFlagRef = useRef<boolean>(false);
+  const collapsedTouchStartYRef = useRef<number | null>(null);
+  const collapsedTouchStartXRef = useRef<number | null>(null);
+  const [collapsedDragOffsetY, setCollapsedDragOffsetY] = useState<number>(0);
+
+  const expandedHeaderTouchStartYRef = useRef<number | null>(null);
+  const [expandedDragOffsetY, setExpandedDragOffsetY] = useState<number>(0);
 
   const handleSelectPlaceFromList = (place: DestinationPlace) => {
     searchInputRef.current?.blur();
@@ -313,20 +319,65 @@ export const WazeDestinationBottomSheet: React.FC<
     const landscapeRecentList =
       recentMovements.length > 0 ? recentMovements.slice(0, 3) : places.slice(0, 2);
 
+    const handleCollapsedTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      const touch = e.touches[0];
+      if (!touch) return;
+      collapsedTouchStartYRef.current = touch.clientY;
+      collapsedTouchStartXRef.current = touch.clientX;
+      setCollapsedDragOffsetY(0);
+    };
+
+    const handleCollapsedTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      const startY = collapsedTouchStartYRef.current;
+      const startX = collapsedTouchStartXRef.current;
+      const touch = e.touches[0];
+      if (startY === null || startX === null || !touch) return;
+
+      const deltaY = touch.clientY - startY;
+      const deltaX = Math.abs(touch.clientX - startX);
+      // Arrasto vertical para cima (deltaY < 0) com predominância vertical
+      if (deltaY < -8 && Math.abs(deltaY) > deltaX) {
+        setCollapsedDragOffsetY(Math.max(-90, deltaY));
+      }
+    };
+
+    const handleCollapsedTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      const shouldExpand = collapsedDragOffsetY <= -28;
+      collapsedTouchStartYRef.current = null;
+      collapsedTouchStartXRef.current = null;
+      setCollapsedDragOffsetY(0);
+      if (shouldExpand) {
+        handleExpandFromCollapsed();
+      }
+    };
+
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto`}
+        onTouchStart={handleCollapsedTouchStart}
+        onTouchMove={handleCollapsedTouchMove}
+        onTouchEnd={handleCollapsedTouchEnd}
+        style={{
+          transform:
+            collapsedDragOffsetY < 0
+              ? `translateY(${collapsedDragOffsetY}px)`
+              : undefined,
+          transition:
+            collapsedDragOffsetY === 0 ? 'transform 180ms ease-out' : 'none',
+        }}
+        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto overscroll-y-contain landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto landscape:touch-pan-y`}
       >
-        {/* Pega visual (visível em Portrait; discreta em Landscape) */}
+        {/* Pega visual (arrastar para cima ou tocar para expandir) */}
         <button
           type="button"
           onClick={handleExpandFromCollapsed}
-          aria-label="Expandir pesquisa de destino"
-          className="w-full flex flex-col items-center justify-center py-0.5 landscape:hidden active:opacity-80"
+          aria-label="Arrastar para cima ou tocar para expandir pesquisa de destino"
+          className="w-full min-h-[26px] flex flex-col items-center justify-center py-1 landscape:hidden touch-none active:opacity-80"
         >
-          <span className="w-11 h-1.5 rounded-full bg-slate-500/80" />
+          <span className="w-12 h-1.5 rounded-full bg-slate-400/90" />
         </button>
 
         {/* 1. Barra de Pesquisa Estilo Waze ("Para onde vamos?") — Encostada ao topo em Landscape */}
@@ -432,7 +483,7 @@ export const WazeDestinationBottomSheet: React.FC<
               </button>
             </div>
 
-            <div className="flex flex-col gap-1.5 overflow-y-auto">
+            <div className="flex flex-col gap-1.5 overflow-y-auto touch-pan-y overscroll-y-contain">
               {landscapeRecentList.map((item) => (
                 <button
                   key={`land_${item.id}`}
@@ -458,12 +509,59 @@ export const WazeDestinationBottomSheet: React.FC<
   // ============================================================================
   // ESTADO 2: ABA EXPANDIDA ("AO CLICAR") — Sobe até ao topo com teclado nativo
   // ============================================================================
+  const handleExpandedHeaderTouchStart = (
+    e: React.TouchEvent<HTMLDivElement>
+  ) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    expandedHeaderTouchStartYRef.current = touch.clientY;
+    setExpandedDragOffsetY(0);
+  };
+
+  const handleExpandedHeaderTouchMove = (
+    e: React.TouchEvent<HTMLDivElement>
+  ) => {
+    const startY = expandedHeaderTouchStartYRef.current;
+    const touch = e.touches[0];
+    if (startY === null || !touch) return;
+    const deltaY = touch.clientY - startY;
+    if (deltaY > 6) {
+      setExpandedDragOffsetY(Math.min(180, deltaY));
+    }
+  };
+
+  const handleExpandedHeaderTouchEnd = () => {
+    const shouldCollapse = expandedDragOffsetY >= 52;
+    expandedHeaderTouchStartYRef.current = null;
+    setExpandedDragOffsetY(0);
+    if (shouldCollapse) {
+      searchInputRef.current?.blur();
+      setExpandedState(false);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden select-auto pointer-events-auto"
+      style={{
+        transform:
+          expandedDragOffsetY > 0
+            ? `translateY(${expandedDragOffsetY}px)`
+            : undefined,
+        transition:
+          expandedDragOffsetY === 0 ? 'transform 180ms ease-out' : 'none',
+      }}
+      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden overscroll-none select-auto pointer-events-auto"
     >
-      {/* Topo Fixo: Botão Voltar ao Mapa + Campo de Escrita Direto */}
-      <div className="px-3.5 sm:px-5 pt-2.5 pb-3 bg-[#111722] border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg">
+      {/* Topo Fixo (arrastar para baixo fecha a aba): Botão Voltar ao Mapa + Campo de Escrita Direto */}
+      <div
+        onTouchStart={handleExpandedHeaderTouchStart}
+        onTouchMove={handleExpandedHeaderTouchMove}
+        onTouchEnd={handleExpandedHeaderTouchEnd}
+        className="px-3.5 sm:px-5 pt-2 pb-3 bg-[#111722] border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg touch-none"
+      >
+        <div className="w-full flex justify-center pb-0.5">
+          <span className="w-12 h-1.5 rounded-full bg-slate-500/80" />
+        </div>
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -562,7 +660,10 @@ export const WazeDestinationBottomSheet: React.FC<
       </div>
 
       {/* Corpo com Scroll Vertical: Resultados / Favoritos + Últimos Movimentos */}
-      <div className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-3.5 space-y-4">
+      <div
+        style={{ WebkitOverflowScrolling: 'touch' }}
+        className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-y-contain px-3.5 sm:px-5 py-3.5 space-y-4"
+      >
         {selectedDestination ? (
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-[#00E5FF]/60 flex items-center justify-between gap-3">
@@ -710,9 +811,8 @@ export const WazeDestinationBottomSheet: React.FC<
                         onTouchMove={() => {
                           touchMoveFlagRef.current = true;
                         }}
-                        onTouchEnd={(e) => {
+                        onTouchEnd={() => {
                           if (!touchMoveFlagRef.current) {
-                            e.preventDefault();
                             setExpandedState(false);
                             onStartFreeRide();
                           }
@@ -748,9 +848,8 @@ export const WazeDestinationBottomSheet: React.FC<
                         onTouchMove={() => {
                           touchMoveFlagRef.current = true;
                         }}
-                        onTouchEnd={(e) => {
+                        onTouchEnd={() => {
                           if (!touchMoveFlagRef.current) {
-                            e.preventDefault();
                             handleSelectPlaceFromList(place);
                           }
                         }}
@@ -808,9 +907,8 @@ export const WazeDestinationBottomSheet: React.FC<
                         onTouchMove={() => {
                           touchMoveFlagRef.current = true;
                         }}
-                        onTouchEnd={(e) => {
+                        onTouchEnd={() => {
                           if (!touchMoveFlagRef.current) {
-                            e.preventDefault();
                             handleSelectPlaceFromList(recent);
                           }
                         }}
