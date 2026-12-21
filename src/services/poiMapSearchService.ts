@@ -11,8 +11,9 @@ import type { DestinationPlace } from './routingService';
 
 export type MapPoiCategory = 'FUEL' | 'PARKING' | 'MOTORCYCLE_SERVICE';
 
-export interface MapPoiItem extends DestinationPlace {
-  category: MapPoiCategory;
+export interface MapPoiItem extends Omit<DestinationPlace, 'category'> {
+  poiCategory: MapPoiCategory;
+  category?: DestinationPlace['category'];
   distanceMeters: number;
   brandOrOperator?: string;
 }
@@ -150,7 +151,8 @@ export async function searchNearbyMapPois(params: {
         subtitle: subtitleParts.join(' · ') || `A ${distLabel} da posição atual`,
         lat: pLat,
         lon: pLon,
-        category,
+        poiCategory: category,
+        category: 'MAP_PIN',
         distanceMeters: dist,
         brandOrOperator: brand || undefined,
       });
@@ -195,7 +197,8 @@ export async function searchNearbyMapPois(params: {
         subtitle: `${o.brand} · a ${distLabel}`,
         lat: pLat,
         lon: pLon,
-        category,
+        poiCategory: category,
+        category: 'MAP_PIN',
         distanceMeters: dist,
         brandOrOperator: o.brand,
       };
