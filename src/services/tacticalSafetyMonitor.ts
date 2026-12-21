@@ -1,0 +1,382 @@
+import {
+  PONTOS_NEGROS_ANSR,
+  calcularBearingGraus,
+  calcularDistanciaMetros,
+  type PontoNegroANSR,
+} from '../data/pontosNegrosPT';
+import {
+  RADARES_SINCRO_PT,
+  carregarCacheRadaresOSM,
+  type RadarSINCRO,
+} from '../data/radaresPT';
+import type { IncidenteTransito } from './trafficService';
+import type { CriticalRadarBannerData } from '../components/cockpit';
+
+export interface TacticalVoiceTrigger {
+  id: string;
+  alertType:
+    | 'RADAR_FIXED'
+    | 'RADAR_AVERAGE_SPEED'
+    | 'BLACKSPOT_ANSR'
+    | 'TRAFFIC_HAZARD';
+  title: string;
+  distanceMeters: number;
+  speedLimitKmh?: number;
+  spokenText: string;
+}
+
+export interface TacticalEvaluationResult {
+  activeBanner: CriticalRadarBannerData | null;
+  currentZoneSpeedLimitKmh: number | null;
+  newVoiceAlertToTrigger: TacticalVoiceTrigger | null;
+  activeTrafficLevel: 1 | 2 | 3 | 4;
+}
+
+interface ActiveAverageSpeedSection {
+  radar: RadarSINCRO;
+  entryTimestampMs: number;
+  distanceCoveredMeters: number;
+  lastLat: number;
+  lastLon: number;
+  warnedOverLimit: boolean;
+}
+
+function angularDifferenceDeg(a: number, b: number): number {
+  const diff = Math.abs(((a - b + 540) % 360) - 180);
+  return diff;
+}
+
+class TacticalSafetyMonitor {
+  private radars: RadarSINCRO[] = [...RADARES_SINCRO_PT];
+
+  constructor() {
+    this.mergeDynamicRadars(carregarCacheRadaresOSM());
+  }
+  private blackspots: PontoNegroANSR[] = [...PONTOS_NEGROS_ANSR];
+  private trafficIncidents: IncidenteTransito[] = [];
+  private announcedIds: Set<string> = new Set();
+  private activeAvgSection: ActiveAverageSpeedSection | null = null;
+
+  public resetSession(): void {
+    this.announcedIds.clear();
+    this.activeAvgSection = null;
+  }
+
+  public mergeDynamicRadars(dynamicRadars: RadarSINCRO[]): void {
+    if (!dynamicRadars || dynamicRadars.length === 0) return;
+    const merged = [...this.radars];
+    for (const candidate of dynamicRadars) {
+      const duplicate = merged.some(
+        (existing) =>
+          existing.tipo === candidate.tipo &&
+          calcularDistanciaMetros(
+            existing.lat,
+            existing.lng,
+            candidate.lat,
+            candidate.lng
+          ) < 85
+      );
+      if (!duplicate) {
+        merged.push(candidate);
+      }
+    }
+    this.radars = merged;
+  }
+
+  public setTrafficIncidents(incidents: IncidenteTransito[]): void {
+    this.trafficIncidents = Array.isArray(incidents) ? incidents : [];
+  }
+
+  public getRadarsCount(): number {
+    return this.radars.length;
+  }
+
+  public getBlackspotsCount(): number {
+    return this.blackspots.length;
+  }
+
+  public evaluateTick(params: {
+    lat: number;
+    lon: number;
+    speedKmh: number;
+    headingDeg: number | null;
+    timestampMs?: number;
+  }): TacticalEvaluationResult {
+    const { lat, lon, speedKmh, headingDeg } = params;
+    const nowMs = params.timestampMs ?? Date.now();
+    const hasReliableHeading =
+      typeof headingDeg === 'number' &&
+      !Number.isNaN(headingDeg) &&
+      speedKmh >= 8;
+
+    let bestBanner: CriticalRadarBannerData | null = null;
+    let bestBannerPriority = 99;
+    let bestBannerDistance = Infinity;
+    let zoneSpeedLimit: number | null = null;
+    let voiceTrigger: TacticalVoiceTrigger | null = null;
+
+    // 1. Gestão de Troço Ativo de Velocidade Média (ex: IC19 Sintra <-> Lisboa)
+    if (this.activeAvgSection) {
+      const sec = this.activeAvgSection;
+      const stepMeters = calcularDistanciaMetros(
+        sec.lastLat,
+        sec.lastLon,
+        lat,
+        lon
+      );
+      if (stepMeters > 0 && stepMeters < 150) {
+        sec.distanceCoveredMeters += stepMeters;
+      }
+      sec.lastLat = lat;
+      sec.lastLon = lon;
+
+      const elapsedHours = Math.max(
+        1 / 3600,
+        (nowMs - sec.entryTimestampMs) / 3600000
+      );
+      const avgSpeedKmh = Math.round(
+        sec.distanceCoveredMeters / 1000 / elapsedHours
+      );
+
+      const distToEnd =
+        typeof sec.radar.fimLat === 'number' &&
+        typeof sec.radar.fimLng === 'number'
+          ? calcularDistanciaMetros(lat, lon, sec.radar.fimLat, sec.radar.fimLng)
+          : Math.max(
+              0,
+              (sec.radar.extensaoMetros ?? 5000) - sec.distanceCoveredMeters
+            );
+
+      const reachedEnd =
+        distToEnd <= 65 ||
+        sec.distanceCoveredMeters >= (sec.radar.extensaoMetros ?? 6200) + 120;
+
+      if (reachedEnd) {
+        this.activeAvgSection = null;
+      } else {
+        zoneSpeedLimit = sec.radar.limiteKmh;
+        const isOverAvg =
+          sec.distanceCoveredMeters >= 250 && avgSpeedKmh > sec.radar.limiteKmh;
+
+        bestBanner = {
+          title: isOverAvg
+            ? `VEL. MÉDIA ALTA: ${avgSpeedKmh} km/h (Lim. ${sec.radar.limiteKmh})`
+            : `VEL. MÉDIA ${sec.radar.via}: ${avgSpeedKmh} / ${sec.radar.limiteKmh} km/h`,
+          subtitle: sec.radar.local,
+          distanceMeters: distToEnd,
+          speedLimitKmh: sec.radar.limiteKmh,
+          severity: isOverAvg ? 'CRITICAL' : 'WARNING',
+        };
+        bestBannerPriority = 1;
+        bestBannerDistance = distToEnd;
+
+        if (isOverAvg && !sec.warnedOverLimit) {
+          sec.warnedOverLimit = true;
+          voiceTrigger = {
+            id: `avg_over_${sec.radar.id}_${Math.floor(nowMs / 30000)}`,
+            alertType: 'RADAR_AVERAGE_SPEED',
+            title: bestBanner.title,
+            distanceMeters: distToEnd,
+            speedLimitKmh: sec.radar.limiteKmh,
+            spokenText: `Atenção, velocidade média atual de ${avgSpeedKmh} quilómetros por hora. Reduz para ${sec.radar.limiteKmh}.`,
+          };
+        }
+      }
+    }
+
+    // 2. Avaliar Radares SINCRO + Velocidade Média + OSM
+    for (const rad of this.radars) {
+      const dist = calcularDistanciaMetros(lat, lon, rad.lat, rad.lng);
+
+      // Reset automático quando o motociclista já se afastou bastante
+      if (dist > rad.raioAlertaMetros + 300) {
+        this.announcedIds.delete(rad.id);
+        continue;
+      }
+
+      if (dist > rad.raioAlertaMetros) continue;
+
+      const bearingToRadar = calcularBearingGraus(lat, lon, rad.lat, rad.lng);
+      const maxHeadingConeDeg =
+        rad.ambiente === 'urbano' || rad.limiteKmh <= 50 ? 40 : 52;
+      const isAhead =
+        !hasReliableHeading ||
+        angularDifferenceDeg(headingDeg as number, bearingToRadar) <=
+          maxHeadingConeDeg;
+
+      // Valida sentido específico se o radar de velocidade média tiver pórtico final definido
+      let matchesSectionDirection = true;
+      if (
+        rad.tipo === 'velocidade_media' &&
+        typeof rad.fimLat === 'number' &&
+        typeof rad.fimLng === 'number' &&
+        hasReliableHeading
+      ) {
+        const sectionBearing = calcularBearingGraus(
+          rad.lat,
+          rad.lng,
+          rad.fimLat,
+          rad.fimLng
+        );
+        matchesSectionDirection =
+          angularDifferenceDeg(headingDeg as number, sectionBearing) <= 65;
+      }
+
+      if (!isAhead || !matchesSectionDirection) continue;
+
+      // Ativa acompanhamento contínuo ao cruzar o pórtico de entrada de velocidade média
+      if (
+        rad.tipo === 'velocidade_media' &&
+        dist <= 65 &&
+        (!this.activeAvgSection || this.activeAvgSection.radar.id !== rad.id)
+      ) {
+        this.activeAvgSection = {
+          radar: rad,
+          entryTimestampMs: nowMs,
+          distanceCoveredMeters: 0,
+          lastLat: lat,
+          lastLon: lon,
+          warnedOverLimit: false,
+        };
+      }
+
+      if (dist <= 450) {
+        zoneSpeedLimit = rad.limiteKmh;
+      }
+
+      if (bestBannerPriority > 1 || dist < bestBannerDistance) {
+        bestBannerPriority = 1;
+        bestBannerDistance = dist;
+        bestBanner = {
+          title:
+            rad.tipo === 'velocidade_media'
+              ? `RADAR VEL. MÉDIA • ${rad.limiteKmh} km/h`
+              : `RADAR ${rad.via} • ${rad.limiteKmh} km/h`,
+          subtitle: rad.local,
+          distanceMeters: dist,
+          speedLimitKmh: rad.limiteKmh,
+          severity: speedKmh > rad.limiteKmh + 5 ? 'CRITICAL' : 'WARNING',
+        };
+      }
+
+      if (!this.announcedIds.has(rad.id) && !voiceTrigger) {
+        this.announcedIds.add(rad.id);
+        const roundedDist = Math.max(50, Math.round(dist / 50) * 50);
+        const spokenText =
+          rad.tipo === 'velocidade_media'
+            ? `Atenção, início de controlo de velocidade média a ${roundedDist} metros. Limite de ${rad.limiteKmh} quilómetros por hora.`
+            : `Atenção, radar a ${roundedDist} metros. Limite de ${rad.limiteKmh} quilómetros por hora.`;
+
+        voiceTrigger = {
+          id: rad.id,
+          alertType:
+            rad.tipo === 'velocidade_media'
+              ? 'RADAR_AVERAGE_SPEED'
+              : 'RADAR_FIXED',
+          title: bestBanner.title,
+          distanceMeters: dist,
+          speedLimitKmh: rad.limiteKmh,
+          spokenText,
+        };
+      }
+    }
+
+    // 3. Avaliar Pontos Negros ANSR (offline)
+    for (const pn of this.blackspots) {
+      const dist = calcularDistanciaMetros(lat, lon, pn.lat, pn.lng);
+
+      if (dist > pn.raioAlertaMetros + 300) {
+        this.announcedIds.delete(pn.id);
+        continue;
+      }
+
+      if (dist > pn.raioAlertaMetros) continue;
+
+      const bearingToPn = calcularBearingGraus(lat, lon, pn.lat, pn.lng);
+      const isAhead =
+        !hasReliableHeading ||
+        angularDifferenceDeg(headingDeg as number, bearingToPn) <= 50;
+
+      if (!isAhead) continue;
+
+      if (bestBannerPriority > 2 && dist < bestBannerDistance) {
+        bestBannerPriority = 2;
+        bestBannerDistance = dist;
+        bestBanner = {
+          title: `PONTO NEGRO ANSR • ${pn.via}`,
+          subtitle: `${pn.zona} — ${pn.riscoMotociclistas}`,
+          distanceMeters: dist,
+          speedLimitKmh: zoneSpeedLimit ?? 80,
+          severity: 'WARNING',
+        };
+      }
+
+      if (!this.announcedIds.has(pn.id) && !voiceTrigger) {
+        this.announcedIds.add(pn.id);
+        const roundedDist = Math.max(50, Math.round(dist / 50) * 50);
+        voiceTrigger = {
+          id: pn.id,
+          alertType: 'BLACKSPOT_ANSR',
+          title: `PONTO NEGRO ANSR • ${pn.via}`,
+          distanceMeters: dist,
+          spokenText: `Atenção, zona de acumulação de acidentes a ${roundedDist} metros. ${pn.riscoMotociclistas}.`,
+        };
+      }
+    }
+
+    // 4. Avaliar Incidentes de Trânsito TomTom Live (se ativos)
+    let activeTrafficLevel: 1 | 2 | 3 | 4 = 1;
+    for (const inc of this.trafficIncidents) {
+      const dist = calcularDistanciaMetros(lat, lon, inc.lat, inc.lng);
+      if (dist > 900) {
+        this.announcedIds.delete(inc.id);
+        continue;
+      }
+
+      if (inc.severidade === 'critica') activeTrafficLevel = 4;
+      else if (inc.severidade === 'alta' && activeTrafficLevel < 3)
+        activeTrafficLevel = 3;
+      else if (activeTrafficLevel < 2) activeTrafficLevel = 2;
+
+      const bearingToInc = calcularBearingGraus(lat, lon, inc.lat, inc.lng);
+      const isAhead =
+        !hasReliableHeading ||
+        angularDifferenceDeg(headingDeg as number, bearingToInc) <= 55;
+
+      if (!isAhead) continue;
+
+      if (bestBannerPriority > 3 && dist < bestBannerDistance) {
+        bestBannerPriority = 3;
+        bestBannerDistance = dist;
+        bestBanner = {
+          title: `${inc.titulo.toUpperCase()} • ${inc.via}`,
+          subtitle: inc.descricao,
+          distanceMeters: dist,
+          speedLimitKmh: zoneSpeedLimit ?? 80,
+          severity: inc.severidade === 'critica' ? 'CRITICAL' : 'WARNING',
+        };
+      }
+
+      if (!this.announcedIds.has(inc.id) && !voiceTrigger && dist <= 750) {
+        this.announcedIds.add(inc.id);
+        const roundedDist = Math.max(50, Math.round(dist / 50) * 50);
+        voiceTrigger = {
+          id: inc.id,
+          alertType: 'TRAFFIC_HAZARD',
+          title: inc.titulo,
+          distanceMeters: dist,
+          spokenText: `Atenção, ${inc.titulo.toLowerCase()} a ${roundedDist} metros.`,
+        };
+      }
+    }
+
+    return {
+      activeBanner: bestBanner,
+      currentZoneSpeedLimitKmh: zoneSpeedLimit,
+      newVoiceAlertToTrigger: voiceTrigger,
+      activeTrafficLevel,
+    };
+  }
+}
+
+export const tacticalSafetyMonitor = new TacticalSafetyMonitor();

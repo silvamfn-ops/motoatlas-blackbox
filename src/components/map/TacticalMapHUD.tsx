@@ -45,6 +45,17 @@ import {
   blackboxRecorderService,
   type RecorderStatusSnapshot,
 } from '../../services/blackboxRecorderService';
+import { tacticalSafetyMonitor } from '../../services/tacticalSafetyMonitor';
+import {
+  RADARES_SINCRO_PT,
+  procurarRadaresOSMNaRota,
+  procurarRadaresOSMEmRaio,
+} from '../../data/radaresPT';
+import { PONTOS_NEGROS_ANSR } from '../../data/pontosNegrosPT';
+import {
+  avaliarTransitoNaRota,
+  consultarIncidentesEmRaio,
+} from '../../services/trafficService';
 import { useInertialSensors } from '../../hooks/useInertialSensors';
 import { useWakeLock } from '../../hooks/useWakeLock';
 
@@ -358,6 +369,15 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  // Alertas táticos em tempo real (Radares Fixos, Velocidade Média IC19, Pontos Negros ANSR e Trânsito)
+  const [liveSafetyBanner, setLiveSafetyBanner] =
+    useState<CriticalRadarBannerData | null>(null);
+  const [liveZoneSpeedLimitKmh, setLiveZoneSpeedLimitKmh] = useState<number | null>(
+    null
+  );
+  const activeTrafficLevelRef = useRef<1 | 2 | 3 | 4>(1);
+  const lastFreeRideTrafficCheckRef = useRef<number>(0);
 
   // Picos máximos de inclinação lateral (Esquerda e Direita)
   const [peakLeanLeftDeg, setPeakLeanLeftDeg] = useState<number>(0);
@@ -681,6 +701,37 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                 mapInstanceRef.current,
                 latestRouteRef.current
               );
+              const radarsGeoJson: GeoJSON.FeatureCollection = {
+                type: 'FeatureCollection',
+                features: RADARES_SINCRO_PT.map((r) => ({
+                  type: 'Feature',
+                  properties: { id: r.id, limite: r.limiteKmh, tipo: r.tipo },
+                  geometry: { type: 'Point', coordinates: [r.lng, r.lat] },
+                })),
+              };
+              if (!mapInstanceRef.current.getSource('motoatlas-radares')) {
+                mapInstanceRef.current.addSource('motoatlas-radares', {
+                  type: 'geojson',
+                  data: radarsGeoJson,
+                });
+                mapInstanceRef.current.addLayer({
+                  id: 'motoatlas-radares-core',
+                  type: 'circle',
+                  source: 'motoatlas-radares',
+                  minzoom: 11,
+                  paint: {
+                    'circle-radius': 6,
+                    'circle-color': [
+                      'case',
+                      ['==', ['get', 'tipo'], 'velocidade_media'],
+                      '#0284C7',
+                      '#EF4444',
+                    ],
+                    'circle-stroke-width': 2,
+                    'circle-stroke-color': '#FFFFFF',
+                  },
+                });
+              }
             }
           };
 
@@ -712,9 +763,95 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         attributionControl: false,
       });
 
+      const ensureSafetyOverlayLayers = (targetMap: maplibregl.Map) => {
+        if (!targetMap.isStyleLoaded()) return;
+
+        const radarsGeoJson: GeoJSON.FeatureCollection = {
+          type: 'FeatureCollection',
+          features: RADARES_SINCRO_PT.map((r) => ({
+            type: 'Feature',
+            properties: {
+              id: r.id,
+              limite: r.limiteKmh,
+              tipo: r.tipo,
+            },
+            geometry: { type: 'Point', coordinates: [r.lng, r.lat] },
+          })),
+        };
+
+        if (!targetMap.getSource('motoatlas-radares')) {
+          targetMap.addSource('motoatlas-radares', {
+            type: 'geojson',
+            data: radarsGeoJson,
+          });
+          targetMap.addLayer({
+            id: 'motoatlas-radares-halo',
+            type: 'circle',
+            source: 'motoatlas-radares',
+            minzoom: 11,
+            paint: {
+              'circle-radius': 12,
+              'circle-color': [
+                'case',
+                ['==', ['get', 'tipo'], 'velocidade_media'],
+                '#38BDF8',
+                '#EF4444',
+              ],
+              'circle-opacity': 0.28,
+            },
+          });
+          targetMap.addLayer({
+            id: 'motoatlas-radares-core',
+            type: 'circle',
+            source: 'motoatlas-radares',
+            minzoom: 11,
+            paint: {
+              'circle-radius': 6,
+              'circle-color': [
+                'case',
+                ['==', ['get', 'tipo'], 'velocidade_media'],
+                '#0284C7',
+                '#EF4444',
+              ],
+              'circle-stroke-width': 2,
+              'circle-stroke-color': '#FFFFFF',
+            },
+          });
+        }
+
+        const pnGeoJson: GeoJSON.FeatureCollection = {
+          type: 'FeatureCollection',
+          features: PONTOS_NEGROS_ANSR.map((pn) => ({
+            type: 'Feature',
+            properties: { id: pn.id, via: pn.via },
+            geometry: { type: 'Point', coordinates: [pn.lng, pn.lat] },
+          })),
+        };
+
+        if (!targetMap.getSource('motoatlas-pontos-negros')) {
+          targetMap.addSource('motoatlas-pontos-negros', {
+            type: 'geojson',
+            data: pnGeoJson,
+          });
+          targetMap.addLayer({
+            id: 'motoatlas-pn-core',
+            type: 'circle',
+            source: 'motoatlas-pontos-negros',
+            minzoom: 11,
+            paint: {
+              'circle-radius': 5.5,
+              'circle-color': '#F59E0B',
+              'circle-stroke-width': 1.8,
+              'circle-stroke-color': '#090D16',
+            },
+          });
+        }
+      };
+
       const syncRouteLayers = () => {
         if (map.isStyleLoaded()) {
           ensureCyanRouteLayers(map, latestRouteRef.current);
+          ensureSafetyOverlayLayers(map);
         }
       };
 
@@ -890,6 +1027,37 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           speedAtAlertKmh: effectiveSpeedKmh,
         });
 
+        // Avaliação tática 1 Hz: Radares Fixos, Velocidade Média IC19, Pontos Negros ANSR e Trânsito
+        const safetyEval = tacticalSafetyMonitor.evaluateTick({
+          lat: effectiveLat,
+          lon: effectiveLon,
+          speedKmh: effectiveSpeedKmh,
+          headingDeg:
+            typeof pos.coords.heading === 'number' &&
+            !Number.isNaN(pos.coords.heading)
+              ? pos.coords.heading
+              : validHeading,
+          timestampMs: pos.timestamp || Date.now(),
+        });
+
+        activeTrafficLevelRef.current = safetyEval.activeTrafficLevel;
+        setLiveSafetyBanner(safetyEval.activeBanner);
+        setLiveZoneSpeedLimitKmh(safetyEval.currentZoneSpeedLimitKmh);
+
+        if (safetyEval.newVoiceAlertToTrigger) {
+          const trig = safetyEval.newVoiceAlertToTrigger;
+          intercomAudioService.enqueue({
+            id: `safety_${trig.id}_${Math.floor(Date.now() / 15000)}`,
+            priority: 'CRITICAL',
+            alertType:
+              trig.alertType === 'BLACKSPOT_ANSR'
+                ? 'BLACKSPOT_ANSR'
+                : 'RADAR_FIXED',
+            spokenText: trig.spokenText,
+            ttlMs: 9000,
+          });
+        }
+
         resolveRoadNameAtPosition(
           effectiveLat,
           effectiveLon,
@@ -919,8 +1087,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             updatedNav.currentStep?.roadName ||
             liveCurrentRoadName ||
             'Via sem nome',
-          speedLimitKmh: null,
-          trafficLevel: 1,
+          speedLimitKmh: safetyEval.currentZoneSpeedLimitKmh,
+          trafficLevel: safetyEval.activeTrafficLevel,
         });
 
         const markerLngLat: [number, number] = updatedNav.snappedPosition
@@ -1068,7 +1236,35 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const handleStartFreeRide = () => {
     intercomAudioService.unlockAudio();
     void inertial.requestSensorPermission();
+    tacticalSafetyMonitor.resetSession();
     setIsFreeRideActive(true);
+
+    // Enriquecimento automático de radares fixos urbanos e velocidade média num raio de 15 km (Lisboa, Porto, etc.)
+    void procurarRadaresOSMEmRaio(
+      currentCoordsRef.current[1],
+      currentCoordsRef.current[0],
+      15
+    ).then((osmLocalRadars) => {
+      tacticalSafetyMonitor.mergeDynamicRadars(osmLocalRadars);
+    });
+
+    const tomtomKey =
+      (
+        localSettings as unknown as {
+          integrations?: { tomtomApiKey?: string };
+        }
+      )?.integrations?.tomtomApiKey ?? '';
+    if (tomtomKey.trim().length > 0 && Date.now() - lastFreeRideTrafficCheckRef.current > 180000) {
+      lastFreeRideTrafficCheckRef.current = Date.now();
+      void consultarIncidentesEmRaio(
+        tomtomKey,
+        currentCoordsRef.current[1],
+        currentCoordsRef.current[0],
+        12
+      ).then((incList) => {
+        tacticalSafetyMonitor.setTrafficIncidents(incList);
+      });
+    }
     resolveRoadNameAtPosition(
       currentCoordsRef.current[1],
       currentCoordsRef.current[0],
@@ -1108,6 +1304,26 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       (pt) => [pt.lon, pt.lat]
     );
     setInternalRouteCoords(routeCoords);
+
+    // Enriquecimento assíncrono não bloqueante: Radares OSM + Trânsito TomTom ao longo da rota
+    tacticalSafetyMonitor.resetSession();
+    const latLonCoords: Array<[number, number]> = option.route.geometry.map(
+      (pt) => [pt.lat, pt.lon]
+    );
+    void procurarRadaresOSMNaRota(latLonCoords).then((osmRadars) => {
+      tacticalSafetyMonitor.mergeDynamicRadars(osmRadars);
+    });
+    const tomtomKey =
+      (
+        localSettings as unknown as {
+          integrations?: { tomtomApiKey?: string };
+        }
+      )?.integrations?.tomtomApiKey ?? '';
+    if (tomtomKey.trim().length > 0) {
+      void avaliarTransitoNaRota(tomtomKey, latLonCoords).then((resumo) => {
+        tacticalSafetyMonitor.setTrafficIncidents(resumo.incidentes);
+      });
+    }
 
     if (mapInstanceRef.current) {
       ensureCyanRouteLayers(mapInstanceRef.current, routeCoords);
@@ -1239,6 +1455,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     navigationEngine.stopRoute();
     setNavSnapshot(navigationEngine.getSnapshot());
     setIsFreeRideActive(false);
+    setLiveSafetyBanner(null);
+    setLiveZoneSpeedLimitKmh(null);
+    tacticalSafetyMonitor.resetSession();
     void stopAndSyncBlackboxRecordingIfActive();
     setInternalRouteCoords(undefined);
     setPinnedMapCoords(null);
@@ -1796,7 +2015,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           <div className="pointer-events-auto">
             <MotorsportCockpitDock
               speedKmh={displayedSpeed}
-              speedLimitKmh={speedLimitKmh}
+              speedLimitKmh={speedLimitKmh ?? liveZoneSpeedLimitKmh}
               currentRoadName={
                 navSnapshot.currentStep?.roadName || liveCurrentRoadName || null
               }
@@ -1804,7 +2023,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               maxLeanLeftDeg={peakLeanLeftDeg}
               maxLeanRightDeg={peakLeanRightDeg}
               onResetLeanPeaks={handleResetLeanPeaks}
-              activeCriticalAlert={activeCriticalAlert}
+              activeCriticalAlert={activeCriticalAlert ?? liveSafetyBanner}
               gpsAccuracyMeters={displayedAccuracy}
               isTelemetryLive={isTelemetryLive}
               isRecording={effectiveRecording}
