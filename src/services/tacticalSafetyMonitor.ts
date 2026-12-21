@@ -158,11 +158,11 @@ class TacticalSafetyMonitor {
         const isOverAvg =
           sec.distanceCoveredMeters >= 250 && avgSpeedKmh > sec.radar.limiteKmh;
 
+        const avgTitle = isOverAvg
+          ? `VEL. MÉDIA ALTA: ${avgSpeedKmh} km/h (Lim. ${sec.radar.limiteKmh})`
+          : `VEL. MÉDIA ${sec.radar.via}: ${avgSpeedKmh} / ${sec.radar.limiteKmh} km/h`;
         bestBanner = {
-          title: isOverAvg
-            ? `VEL. MÉDIA ALTA: ${avgSpeedKmh} km/h (Lim. ${sec.radar.limiteKmh})`
-            : `VEL. MÉDIA ${sec.radar.via}: ${avgSpeedKmh} / ${sec.radar.limiteKmh} km/h`,
-          subtitle: sec.radar.local,
+          title: avgTitle,
           distanceMeters: distToEnd,
           speedLimitKmh: sec.radar.limiteKmh,
           severity: isOverAvg ? 'CRITICAL' : 'WARNING',
@@ -175,7 +175,7 @@ class TacticalSafetyMonitor {
           voiceTrigger = {
             id: `avg_over_${sec.radar.id}_${Math.floor(nowMs / 30000)}`,
             alertType: 'RADAR_AVERAGE_SPEED',
-            title: bestBanner.title,
+            title: avgTitle,
             distanceMeters: distToEnd,
             speedLimitKmh: sec.radar.limiteKmh,
             spokenText: `Atenção, velocidade média atual de ${avgSpeedKmh} quilómetros por hora. Reduz para ${sec.radar.limiteKmh}.`,
@@ -244,15 +244,16 @@ class TacticalSafetyMonitor {
         zoneSpeedLimit = rad.limiteKmh;
       }
 
+      const radarTitle =
+        rad.tipo === 'velocidade_media'
+          ? `RADAR VEL. MÉDIA • ${rad.limiteKmh} km/h`
+          : `RADAR ${rad.via} • ${rad.limiteKmh} km/h`;
+
       if (bestBannerPriority > 1 || dist < bestBannerDistance) {
         bestBannerPriority = 1;
         bestBannerDistance = dist;
         bestBanner = {
-          title:
-            rad.tipo === 'velocidade_media'
-              ? `RADAR VEL. MÉDIA • ${rad.limiteKmh} km/h`
-              : `RADAR ${rad.via} • ${rad.limiteKmh} km/h`,
-          subtitle: rad.local,
+          title: radarTitle,
           distanceMeters: dist,
           speedLimitKmh: rad.limiteKmh,
           severity: speedKmh > rad.limiteKmh + 5 ? 'CRITICAL' : 'WARNING',
@@ -273,7 +274,7 @@ class TacticalSafetyMonitor {
             rad.tipo === 'velocidade_media'
               ? 'RADAR_AVERAGE_SPEED'
               : 'RADAR_FIXED',
-          title: bestBanner.title,
+          title: radarTitle,
           distanceMeters: dist,
           speedLimitKmh: rad.limiteKmh,
           spokenText,
@@ -304,7 +305,6 @@ class TacticalSafetyMonitor {
         bestBannerDistance = dist;
         bestBanner = {
           title: `PONTO NEGRO ANSR • ${pn.via}`,
-          subtitle: `${pn.zona} — ${pn.riscoMotociclistas}`,
           distanceMeters: dist,
           speedLimitKmh: zoneSpeedLimit ?? 80,
           severity: 'WARNING',
@@ -350,7 +350,6 @@ class TacticalSafetyMonitor {
         bestBannerDistance = dist;
         bestBanner = {
           title: `${inc.titulo.toUpperCase()} • ${inc.via}`,
-          subtitle: inc.descricao,
           distanceMeters: dist,
           speedLimitKmh: zoneSpeedLimit ?? 80,
           severity: inc.severidade === 'critica' ? 'CRITICAL' : 'WARNING',

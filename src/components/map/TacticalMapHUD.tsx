@@ -1050,8 +1050,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             id: `safety_${trig.id}_${Math.floor(Date.now() / 15000)}`,
             priority: 'CRITICAL',
             alertType:
-              trig.alertType === 'BLACKSPOT_ANSR'
-                ? 'BLACKSPOT_ANSR'
+              trig.alertType === 'BLACK_SPOT_ANSR'
+                ? 'BLACK_SPOT_ANSR'
                 : 'RADAR_FIXED',
             spokenText: trig.spokenText,
             ttlMs: 9000,
