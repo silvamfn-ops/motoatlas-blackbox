@@ -1,29 +1,22 @@
-# MotoAtlas — Motor de Map-Matching e Navegação por Voz (iOS 15.8.8 Fix)
+# MotoAtlas — Smart Route Preview Camera (`routePreviewCamera.js`)
 
-Módulos ES6 desenhados para eliminar o atraso nas instruções de voz e a perda de contexto de via (`Via sem nome`) no MotoAtlas em ambiente Safari iOS 15.8.8.
+Controlo de câmara para pré-visualização de rotas em ambiente iOS e Android (MapLibre / Mapbox GL):
 
-## Estrutura de Ficheiros
+- **Rotas curtas/médias (<= 35 km):** Enquadra origem e destino via `fitBounds` com *padding* assimétrico (respeitando o painel lateral em modo paisagem) e `minZoom: 11.2`.
+- **Rotas longas (> 35 km):** Evita *zoom-out* excessivo e sobrecarga de mosaicos `.pmtiles`, percorrendo suavemente a rota até ao destino a zoom legível e regressando à origem pronta para iniciar.
+- **Cancelamento instantâneo:** Interrompe a animação assim que o utilizador toca no mapa ou inicia a navegação.
 
-- `src/navigation/routeMatcher.js` — Projeção planar contínua na polilinha, progresso estritamente monotónico, deteção de ultrapassagem de plano perpendicular da manobra e filtro de ruído em paragem (`< 5 km/h`).
-- `src/navigation/voiceNavigator.js` — Cálculo dinâmico de gatilhos baseado em *Time-to-Maneuver* (TTM) com compensação de latência TTS do iOS (`1.8s`), descarte silencioso de instruções expiradas e dupla validação em `utterance.onstart`.
-- `src/navigation/navigationController.js` — Integração com `navigator.geolocation.watchPosition` e gestão do ciclo de vida da rota.
-
-## Exemplo Rápido de Utilização
+## Utilização
 
 ```javascript
-import { configureNavigationCallbacks, startNavigation } from './src/navigation/navigationController.js';
+import { previewRouteSmart, cancelRoutePreview } from './src/map/routePreviewCamera.js';
 
-configureNavigationCallbacks({
-  onUpdate: (state) => {
-    console.log(state.roadName, state.distanceToManeuver, state.instruction);
-  },
-  onRecalculateNeeded: ({ lat, lng, heading }) => {
-    // Chamar motor de routing (OSRM / Valhalla) e reiniciar startNavigation()
-  }
-});
+// Ao calcular uma nova rota:
+previewRouteSmart(map, routeCoords, routeBounds);
 
-// Chamar dentro do handler de clique do botão "Iniciar" para desbloquear o TTS no Safari iOS
+// Ao carregar no botão "Iniciar" ou cancelar a rota:
 document.getElementById('btn-start').addEventListener('click', () => {
-  startNavigation(routeCoords, routeSteps);
+  cancelRoutePreview();
+  // iniciar navegação...
 });
 ```
