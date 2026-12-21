@@ -1587,6 +1587,49 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               onActivateMapPoiCategory={(cat) =>
                 void handleActivateMapPoiCategory(cat)
               }
+              onPreviewRouteChange={(previewOpt) => {
+                if (navigationEngine.getSnapshot().status !== 'IDLE') return;
+                if (!previewOpt) {
+                  setInternalRouteCoords(undefined);
+                  destinationMarkerRef.current?.remove();
+                  destinationMarkerRef.current = null;
+                  return;
+                }
+                const coords: Array<[number, number]> =
+                  previewOpt.route.geometry.map((pt) => [pt.lon, pt.lat]);
+                setInternalRouteCoords(coords);
+                const map = mapInstanceRef.current;
+                if (map && coords.length > 0) {
+                  if (map.isStyleLoaded()) {
+                    ensureCyanRouteLayers(map, coords);
+                  }
+                  const destPt =
+                    previewOpt.route.geometry[
+                      previewOpt.route.geometry.length - 1
+                    ];
+                  if (destPt) {
+                    destinationMarkerRef.current?.remove();
+                    const destEl = document.createElement('div');
+                    destEl.className =
+                      'w-7 h-7 rounded-full bg-emerald-400 border-2 border-white shadow-[0_0_20px_rgba(16,185,129,0.9)]';
+                    destinationMarkerRef.current = new maplibregl.Marker({
+                      element: destEl,
+                    })
+                      .setLngLat([destPt.lon, destPt.lat])
+                      .addTo(map);
+                  }
+                  const bounds = new maplibregl.LngLatBounds();
+                  coords.forEach((c) => bounds.extend(c));
+                  map.fitBounds(bounds, {
+                    padding:
+                      hudLandscapeSideRef.current === 'LEFT'
+                        ? { top: 88, bottom: 88, left: 340, right: 48 }
+                        : { top: 88, bottom: 300, left: 48, right: 48 },
+                    maxZoom: 15,
+                    duration: 500,
+                  });
+                }
+              }}
               defaultProfile={defaultRoutingProfile}
               riderMode={
                 localSettings.motorcycle.riderProfileMode === 'TOURING'

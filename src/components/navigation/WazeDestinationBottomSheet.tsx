@@ -153,6 +153,7 @@ export interface WazeDestinationBottomSheetProps {
   onClearExternalSelectedDestination?: () => void;
   activePoiCategory?: MapPoiCategory | null;
   onActivateMapPoiCategory?: (category: MapPoiCategory) => void;
+  onPreviewRouteChange?: (option: CalculatedRouteOption | null) => void;
   defaultProfile?: MotorcycleRoutingProfileId;
   riderMode?: 'URBAN' | 'TOURING';
   landscapeSide?: 'LEFT' | 'RIGHT';
@@ -171,6 +172,7 @@ export const WazeDestinationBottomSheet: React.FC<
   onClearExternalSelectedDestination,
   activePoiCategory = null,
   onActivateMapPoiCategory,
+  onPreviewRouteChange,
   defaultProfile = 'FAST',
   riderMode = 'URBAN',
   landscapeSide = 'RIGHT',
@@ -183,6 +185,8 @@ export const WazeDestinationBottomSheet: React.FC<
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isExpanded, setIsExpanded] = useState<boolean>(forceExpanded);
+  const [isCompactRoutePreview, setIsCompactRoutePreview] =
+    useState<boolean>(false);
   const [isFavoritesManagerOpen, setIsFavoritesManagerOpen] =
     useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -213,10 +217,24 @@ export const WazeDestinationBottomSheet: React.FC<
     useState<FavoritePresetTag>('FAVORITO');
   const [openRecentMenuId, setOpenRecentMenuId] = useState<string | null>(null);
 
+  const closeCompactRoutePreview = () => {
+    setIsCompactRoutePreview(false);
+    setSelectedDestination(null);
+    setRouteOptions([]);
+    setSelectedOptionId(null);
+    setIsCalculatingRoutes(false);
+    setErrorMsg(null);
+    onClearExternalSelectedDestination?.();
+    onPreviewRouteChange?.(null);
+  };
+
   const setExpandedState = (next: boolean) => {
     setIsExpanded(next);
     onExpandedChange?.(next);
-    if (!next) {
+    if (next) {
+      setIsCompactRoutePreview(false);
+    } else {
+      setIsCompactRoutePreview(false);
       setIsFavoritesManagerOpen(false);
       setSelectedDestination(null);
       setRouteOptions([]);
@@ -226,6 +244,7 @@ export const WazeDestinationBottomSheet: React.FC<
       setEditingItemId(null);
       setOpenRecentMenuId(null);
       onClearExternalSelectedDestination?.();
+      onPreviewRouteChange?.(null);
     }
   };
 
@@ -240,8 +259,9 @@ export const WazeDestinationBottomSheet: React.FC<
     if (!externalSelectedDestination) return;
     setSelectedDestination(externalSelectedDestination);
     setIsFavoritesManagerOpen(false);
-    setIsExpanded(true);
-    onExpandedChange?.(true);
+    setIsExpanded(false);
+    onExpandedChange?.(false);
+    setIsCompactRoutePreview(true);
   }, [externalSelectedDestination, onExpandedChange]);
 
   // Pesquisa automática fluida enquanto o utilizador escreve (debounce 350ms)
@@ -306,9 +326,23 @@ export const WazeDestinationBottomSheet: React.FC<
     };
   }, [selectedDestination, selectedProfile, riderMode]);
 
+  useEffect(() => {
+    if (!selectedDestination) {
+      onPreviewRouteChange?.(null);
+      return;
+    }
+    const chosen =
+      routeOptions.find((o) => o.optionId === selectedOptionId) ||
+      routeOptions[0] ||
+      null;
+    onPreviewRouteChange?.(chosen);
+  }, [selectedDestination, routeOptions, selectedOptionId, onPreviewRouteChange]);
+
   const handleExpandFromCollapsed = (openFavoritesDirectly = false) => {
+    setIsCompactRoutePreview(false);
     setSelectedDestination(null);
     setRouteOptions([]);
+    onPreviewRouteChange?.(null);
     setIsFavoritesManagerOpen(openFavoritesDirectly);
     setIsExpanded(true);
     onExpandedChange?.(true);
@@ -338,8 +372,9 @@ export const WazeDestinationBottomSheet: React.FC<
 
     setSelectedDestination(resolvedPlace);
     setIsFavoritesManagerOpen(false);
-    setIsExpanded(true);
-    onExpandedChange?.(true);
+    setIsExpanded(false);
+    onExpandedChange?.(false);
+    setIsCompactRoutePreview(true);
   };
 
   const executeExplicitSearch = async () => {
@@ -720,6 +755,138 @@ export const WazeDestinationBottomSheet: React.FC<
       </div>
     </div>
   );
+
+  // ============================================================================
+  // ESTADO 1B: PRÉ-VISUALIZAÇÃO COMPACTA DE ROTA NO MAPA (Atalhos / Recentes)
+  // ============================================================================
+  if (!isExpanded && isCompactRoutePreview && selectedDestination) {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-[#00E5FF]/60 shadow-[0_-12px_36px_rgba(0,0,0,0.88)] backdrop-blur-xl px-3.5 pt-3 pb-3.5 space-y-2.5 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-between landscape:py-3 landscape:overflow-y-auto`}
+      >
+        {/* Cabeçalho do Destino Selecionado + Botão Fechar/Voltar */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-[#00E5FF]">
+                ROTA PRONTA
+              </span>
+              {activeOption?.isOfflineFallback && (
+                <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-black">
+                  OFFLINE
+                </span>
+              )}
+            </div>
+            <p className="text-base landscape:text-sm font-black text-white truncate">
+              {selectedDestination.name}
+            </p>
+            <p className="text-[11px] font-semibold text-slate-400 truncate">
+              {selectedDestination.subtitle}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={closeCompactRoutePreview}
+            aria-label="Cancelar pré-visualização de rota"
+            className="min-w-[42px] min-h-[42px] rounded-xl bg-[#161F30] hover:bg-slate-800 border border-slate-700 text-xs font-black text-slate-200 flex items-center justify-center shrink-0 active:scale-95"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Seletor Rápido de Perfil de Trajeto */}
+        <div className="grid grid-cols-4 gap-1.5">
+          {MOTORCYCLE_ROUTING_PROFILES.map((prof) => {
+            const active = selectedProfile === prof.id;
+            return (
+              <button
+                key={prof.id}
+                type="button"
+                onClick={() => setSelectedProfile(prof.id)}
+                className={`min-h-[40px] px-1.5 rounded-xl border font-black text-[11px] truncate transition-all active:scale-95 ${
+                  active
+                    ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-cyan-200'
+                    : 'bg-[#131B2A] border-slate-800 text-slate-300'
+                }`}
+              >
+                {prof.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Resumo da Rota Calculada (ETA + Distância + Via Principal) */}
+        {isCalculatingRoutes ? (
+          <div className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#131B2A] border border-slate-800 flex items-center justify-center text-xs font-bold text-[#00E5FF]">
+            A traçar rota no mapa...
+          </div>
+        ) : errorMsg ? (
+          <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-500/60 text-xs font-bold text-rose-200">
+            {errorMsg}
+          </div>
+        ) : (
+          activeOption && (
+            <div className="space-y-1.5">
+              {routeOptions.slice(0, 2).map((opt) => {
+                const dist = formatHudDistance(opt.distanceMeters);
+                const eta = formatRemainingDuration(opt.durationSeconds);
+                const isChosen = activeOption.optionId === opt.optionId;
+                return (
+                  <button
+                    key={opt.optionId}
+                    type="button"
+                    onClick={() => setSelectedOptionId(opt.optionId)}
+                    className={`w-full min-h-[52px] px-3.5 py-2 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2.5 ${
+                      isChosen
+                        ? 'bg-emerald-500/15 border-emerald-400'
+                        : 'bg-[#131B2A] border-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-black uppercase tracking-wider text-emerald-300 truncate">
+                        {opt.profileLabel}
+                      </p>
+                      <p className="text-xs font-semibold text-slate-300 truncate">
+                        {opt.summaryText}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-sm font-black text-white tabular-nums">
+                        {eta}
+                      </p>
+                      <p className="text-[11px] font-bold text-[#00E5FF] tabular-nums">
+                        {dist.value} {dist.unit}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {/* Botão de Arranque Imediato */}
+        <button
+          type="button"
+          disabled={!activeOption || isCalculatingRoutes}
+          onClick={() => {
+            if (!activeOption) return;
+            const updatedRecents = persistRecentMovement(selectedDestination);
+            setRecentMovements(updatedRecents);
+            setIsCompactRoutePreview(false);
+            setSelectedDestination(null);
+            onPreviewRouteChange?.(null);
+            onStartRoute(activeOption);
+          }}
+          className="w-full min-h-[54px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0A0E14] font-black text-sm sm:text-base tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.4)] active:scale-[0.98] transition-all shrink-0"
+        >
+          INICIAR NAVEGAÇÃO →
+        </button>
+      </div>
+    );
+  }
 
   // ============================================================================
   // ESTADO 1: ABA COLAPSADA ("AO ABRIR")
