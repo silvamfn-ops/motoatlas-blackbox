@@ -118,6 +118,7 @@ export interface WazeDestinationBottomSheetProps {
   riderMode?: 'URBAN' | 'TOURING';
   landscapeSide?: 'LEFT' | 'RIGHT';
   onStartRoute: (option: CalculatedRouteOption) => void;
+  onStartFreeRide?: () => void;
 }
 
 export const WazeDestinationBottomSheet: React.FC<
@@ -131,6 +132,7 @@ export const WazeDestinationBottomSheet: React.FC<
   riderMode = 'URBAN',
   landscapeSide = 'RIGHT',
   onStartRoute,
+  onStartFreeRide,
 }) => {
   const originRef = useRef<RouteCoordinate>(currentOrigin);
   originRef.current = currentOrigin;
@@ -351,6 +353,28 @@ export const WazeDestinationBottomSheet: React.FC<
           </span>
         </button>
 
+        {/* Botão Direto Ride Free (Arranque imediato sem destino com telemetria BlackBox) */}
+        {onStartFreeRide && (
+          <button
+            type="button"
+            onClick={() => {
+              setExpandedState(false);
+              onStartFreeRide();
+            }}
+            className="w-full min-h-[48px] px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border-2 border-emerald-400/70 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-all"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-base leading-none">🏍️</span>
+              <span className="text-xs font-black uppercase tracking-wider text-emerald-300 truncate">
+                Ride Free
+              </span>
+            </div>
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200/90 shrink-0">
+              Cockpit + Gravar →
+            </span>
+          </button>
+        )}
+
         {/* Linha Horizontal de Atalhos Rápidos de Favoritos */}
         {quickFavorites.length > 0 && (
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
@@ -502,6 +526,28 @@ export const WazeDestinationBottomSheet: React.FC<
 
       {/* Corpo com Scroll Vertical: Resultados / Favoritos + Últimos Movimentos */}
       <div className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-3.5 space-y-4">
+        {!selectedDestination && onStartFreeRide && (
+          <button
+            type="button"
+            onClick={() => {
+              setExpandedState(false);
+              onStartFreeRide();
+            }}
+            className="w-full min-h-[54px] px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border-2 border-emerald-400/70 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-black uppercase tracking-wider text-emerald-300">
+                🏍️ Ride Free (Sem Destino)
+              </p>
+              <p className="text-xs font-semibold text-emerald-100/80 truncate">
+                Inicia Cockpit, nome da via atual e gravação BlackBox
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-xl bg-emerald-400 text-[#0A0E14] text-xs font-black uppercase shrink-0">
+              ARRANCAR
+            </span>
+          </button>
+        )}
         {selectedDestination ? (
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-[#00E5FF]/60 flex items-center justify-between gap-3">

@@ -32,6 +32,7 @@ import type {
 } from '../../services/routingService';
 import { WazeDestinationBottomSheet } from '../navigation/WazeDestinationBottomSheet';
 import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
+import { FreeRideHudBanner } from '../navigation/FreeRideHudBanner';
 import { MotorsportCockpitDock, type CriticalRadarBannerData } from '../cockpit';
 import {
   blackboxRecorderService,
@@ -256,6 +257,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [navSnapshot, setNavSnapshot] = useState<NavigationHudSnapshot>(() =>
     navigationEngine.getSnapshot()
   );
+  const [isFreeRideActive, setIsFreeRideActive] = useState<boolean>(false);
+  const [liveCurrentRoadName, setLiveCurrentRoadName] = useState<string>('');
+  const lastRoadLookupCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
   const [internalRouteCoords, setInternalRouteCoords] = useState<
     Array<[number, number]> | undefined
   >(undefined);
@@ -313,7 +317,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   useWakeLock({
     enabled:
       effectiveRecording ||
-      navSnapshot.status !== 'IDLE' ||
+      isCockpitActive ||
       displayedSpeed >= 5,
   });
 
@@ -707,6 +711,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           speedAtAlertKmh: effectiveSpeedKmh,
         });
 
+        resolveRoadNameAtPosition(
+          effectiveLat,
+          effectiveLon,
+          updatedNav.currentStep?.roadName ?? null
+        );
+
         blackboxRecorderService.pushLiveTelemetrySample({
           lat: effectiveLat,
           lon: effectiveLon,
@@ -726,7 +736,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             : leanPropRef.current,
           accelLongG: inertialRef.current.accelLongG,
           accelLatG: inertialRef.current.accelLatG,
-          roadName: updatedNav.currentStep?.roadName || 'Via sem nome',
+          roadName:
+            updatedNav.currentStep?.roadName ||
+            liveCurrentRoadName ||
+            'Via sem nome',
           speedLimitKmh: null,
           trafficLevel: 1,
         });
@@ -758,6 +771,138 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     };
   }, []);
 
+  const resolveRoadNameAtPosition = useCallback(
+    (lat: number, lon: number, navStepRoad?: string | null) => {
+      if (navStepRoad && navStepRoad.trim().length > 0) {
+        setLiveCurrentRoadName(navStepRoad.trim());
+        return;
+      }
+
+      // 1. Tenta extrair o nome da via diretamente das camadas vetoriais offline do mapa (.pmtiles)
+      const map = mapInstanceRef.current;
+      if (map && map.isStyleLoaded()) {
+        try {
+          const pt = map.project([lon, lat]);
+          const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
+            [pt.x - 28, pt.y - 28],
+            [pt.x + 28, pt.y + 28],
+          ];
+          const features = map.queryRenderedFeatures(bbox);
+          for (let i = 0; i < features.length; i += 1) {
+            const props = features[i]?.properties as Record<string, unknown> | undefined;
+            if (!props) continue;
+            const candidate =
+              (typeof props.ref === 'string' && props.ref.trim()) ||
+              (typeof props.name === 'string' && props.name.trim()) ||
+              (typeof props['name:pt'] === 'string' && props['name:pt'].trim()) ||
+              '';
+            if (candidate && candidate.length >= 2 && candidate.length <= 60) {
+              setLiveCurrentRoadName(candidate);
+              return;
+            }
+          }
+        } catch {
+          // ignora se o mapa ainda estiver em transição
+        }
+      }
+
+      // 2. Fallback online ligeiro (apenas se deslocou > 120m desde a última consulta)
+      const prevLookup = lastRoadLookupCoordsRef.current;
+      if (
+        prevLookup &&
+        haversineMeters(prevLookup.lat, prevLookup.lon, lat, lon) < 120
+      ) {
+        return;
+      }
+      lastRoadLookupCoordsRef.current = { lat, lon };
+
+      fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&zoom=17`,
+        { headers: { 'Accept-Language': 'pt-PT,pt' } }
+      )
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const addr = data?.address;
+          const road =
+            addr?.road ||
+            addr?.pedestrian ||
+            addr?.highway ||
+            addr?.suburb ||
+            addr?.town ||
+            addr?.city ||
+            '';
+          if (typeof road === 'string' && road.trim().length > 0) {
+            setLiveCurrentRoadName(road.trim());
+          }
+        })
+        .catch(() => {});
+    },
+    []
+  );
+
+  const startDefaultBlackboxRecording = async (params: {
+    initialEtaSeconds?: number | null;
+    plannedDistanceMeters?: number | null;
+  }) => {
+    if (blackboxRecorderService.getStatusSnapshot().isRecording || isRecording) {
+      return;
+    }
+    setSyncToast(null);
+    setPeakLeanLeftDeg(0);
+    setPeakLeanRightDeg(0);
+    await blackboxRecorderService.startRecording({
+      riderProfile: localSettings.motorcycle.riderProfileMode,
+      routeMode: localSettings.rider.preferredRouteProfile,
+      initialEtaSeconds: params.initialEtaSeconds ?? null,
+      plannedDistanceMeters: params.plannedDistanceMeters ?? null,
+    });
+    onToggleRecording?.(true);
+  };
+
+  const stopAndSyncBlackboxRecordingIfActive = async () => {
+    const currentlyRec =
+      blackboxRecorderService.getStatusSnapshot().isRecording || isRecording;
+    if (!currentlyRec) return;
+
+    onToggleRecording?.(false);
+    const result = await blackboxRecorderService.stopRecordingAndSync();
+    const latestSnap = blackboxRecorderService.getStatusSnapshot();
+
+    if (result?.syncStatus === 'VERIFIED') {
+      setSyncToast({
+        type: 'success',
+        message: 'Caixa Negra (JSON + GPX) enviada para MotoAtlas_Logs!',
+      });
+    } else {
+      setSyncToast({
+        type: 'error',
+        message:
+          latestSnap.lastError ||
+          'Gravação encerrada. Ficheiro guardado localmente.',
+      });
+    }
+  };
+
+  const handleStartFreeRide = () => {
+    intercomAudioService.unlockAudio();
+    void inertial.requestSensorPermission();
+    setIsFreeRideActive(true);
+    resolveRoadNameAtPosition(
+      currentCoordsRef.current[1],
+      currentCoordsRef.current[0],
+      null
+    );
+    void startDefaultBlackboxRecording({
+      initialEtaSeconds: null,
+      plannedDistanceMeters: null,
+    });
+  };
+
+  const handleExitFreeRide = () => {
+    setIsFreeRideActive(false);
+    void stopAndSyncBlackboxRecordingIfActive();
+  };
+
   const handleStartSelectedRoute = (option: CalculatedRouteOption) => {
     spokenThresholdsRef.current.clear();
     isRecalculatingRef.current = false;
@@ -769,8 +914,13 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       activeDestinationRef.current = { lat: destPt.lat, lon: destPt.lon };
     }
 
+    setIsFreeRideActive(false);
     const startedSnap = navigationEngine.startRoute(option.route);
     setNavSnapshot(startedSnap);
+    void startDefaultBlackboxRecording({
+      initialEtaSeconds: startedSnap.remainingRouteDurationSeconds,
+      plannedDistanceMeters: startedSnap.remainingRouteDistanceMeters,
+    });
 
     const routeCoords: Array<[number, number]> = option.route.geometry.map(
       (pt) => [pt.lon, pt.lat]
@@ -818,6 +968,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
     navigationEngine.stopRoute();
     setNavSnapshot(navigationEngine.getSnapshot());
+    setIsFreeRideActive(false);
+    void stopAndSyncBlackboxRecordingIfActive();
     setInternalRouteCoords(undefined);
     setPinnedMapCoords(null);
     routeSessionKeyRef.current += 1;
@@ -989,7 +1141,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     return resolved;
   }, [localSettings.rider.preferredRouteProfile]);
 
-  const isNavigating = navSnapshot.status !== 'IDLE';
+  const isRouteNavigating = navSnapshot.status !== 'IDLE';
+  const isCockpitActive = isRouteNavigating || isFreeRideActive;
   const isLeftSide = hudLandscapeSide === 'LEFT';
 
   return (
@@ -1113,13 +1266,22 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             </div>
           </div>
 
-          {/* Em PORTRAIT: Banner Turn-by-Turn no topo do ecrã (em Landscape vai para a coluna lateral!) */}
+          {/* Em PORTRAIT: Banner Turn-by-Turn ou Ride Free no topo do ecrã (em Landscape vai para a coluna lateral!) */}
           <div className="landscape:hidden">
-            <TurnByTurnHudBanner
-              snapshot={navSnapshot}
-              onRepeatVoice={handleRepeatCurrentManeuverVoice}
-              onStopNavigation={handleStopNavigation}
-            />
+            {isRouteNavigating && (
+              <TurnByTurnHudBanner
+                snapshot={navSnapshot}
+                onRepeatVoice={handleRepeatCurrentManeuverVoice}
+                onStopNavigation={handleStopNavigation}
+              />
+            )}
+            {isFreeRideActive && !isRouteNavigating && (
+              <FreeRideHudBanner
+                currentRoadName={liveCurrentRoadName}
+                isRecording={effectiveRecording}
+                onExitFreeRide={handleExitFreeRide}
+              />
+            )}
           </div>
 
           {/* Notificação explícita de sincronização Google Drive */}
@@ -1206,19 +1368,27 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           isLeftSide ? 'landscape:pl-1.5 landscape:pr-0' : 'landscape:pr-1.5 landscape:pl-0'
         }`}
       >
-        {/* Em LANDSCAPE: Cartão de Direções (Turn-by-Turn) alojado no topo da lateral por cima do velocímetro */}
-        {isNavigating && (
+        {/* Em LANDSCAPE: Cartão de Direções OU Via Atual (Ride Free) alojado no topo da lateral por cima do velocímetro */}
+        {isCockpitActive && (
           <div className="hidden landscape:block pointer-events-auto mb-1.5">
-            <TurnByTurnHudBanner
-              snapshot={navSnapshot}
-              onRepeatVoice={handleRepeatCurrentManeuverVoice}
-              onStopNavigation={handleStopNavigation}
-            />
+            {isRouteNavigating ? (
+              <TurnByTurnHudBanner
+                snapshot={navSnapshot}
+                onRepeatVoice={handleRepeatCurrentManeuverVoice}
+                onStopNavigation={handleStopNavigation}
+              />
+            ) : (
+              <FreeRideHudBanner
+                currentRoadName={liveCurrentRoadName}
+                isRecording={effectiveRecording}
+                onExitFreeRide={handleExitFreeRide}
+              />
+            )}
           </div>
         )}
 
-        {/* Estado Parado / Livre: Aba estilo Waze (no fundo em Portrait, na lateral em Landscape) */}
-        {!isNavigating && (
+        {/* Estado Inicial (Sem Rota nem Ride Free): Aba estilo Waze com opção Ride Free */}
+        {!isCockpitActive && (
           <div className="px-2 sm:px-3 landscape:px-0 landscape:h-full pointer-events-none">
             <WazeDestinationBottomSheet
               forceExpanded={isDestinationSheetExpanded}
@@ -1239,17 +1409,20 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               }
               landscapeSide={hudLandscapeSide}
               onStartRoute={handleStartSelectedRoute}
+              onStartFreeRide={handleStartFreeRide}
             />
           </div>
         )}
 
-        {/* Estado em Navegação: Cockpit Motorsport (no fundo em Portrait, abaixo das direções em Landscape) */}
-        {isNavigating && (
+        {/* Estado Ativo (Navegação ou Ride Free): Cockpit Motorsport */}
+        {isCockpitActive && (
           <div className="pointer-events-auto">
             <MotorsportCockpitDock
               speedKmh={displayedSpeed}
               speedLimitKmh={speedLimitKmh}
-              currentRoadName={navSnapshot.currentStep?.roadName ?? null}
+              currentRoadName={
+                navSnapshot.currentStep?.roadName || liveCurrentRoadName || null
+              }
               leanAngleDeg={effectiveLeanAngle}
               maxLeanLeftDeg={peakLeanLeftDeg}
               maxLeanRightDeg={peakLeanRightDeg}
