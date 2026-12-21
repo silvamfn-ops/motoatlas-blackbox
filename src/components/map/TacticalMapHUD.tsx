@@ -359,7 +359,7 @@ function deriveLaneGuidanceFromSnapshot(
   const step = snapshot.currentStep;
   if (!step) return null;
 
-  const rawText = `${step.instruction || ''} ${step.roadName || ''}`.toLowerCase();
+  const rawText = `${step.rawInstruction || ''} ${step.roadName || ''}`.toLowerCase();
   const maneuver = String(step.maneuverType || '').toUpperCase();
 
   // Determina número de vias típico da estrada atual (autoestrada/IC = 3 vias, urbana/nacional = 2 vias)
