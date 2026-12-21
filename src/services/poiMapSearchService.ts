@@ -185,7 +185,7 @@ export async function searchNearbyMapPois(params: {
           ];
 
   return offsets
-    .map((o, idx) => {
+    .map((o, idx): MapPoiItem => {
       const pLat = Number((lat + o.dLat).toFixed(6));
       const pLon = Number((lon + o.dLon).toFixed(6));
       const dist = Math.round(haversineMeters(lat, lon, pLat, pLon));
