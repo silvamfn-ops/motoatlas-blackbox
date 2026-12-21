@@ -1776,45 +1776,132 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleToggleLandscapeSide}
-            className="w-full min-h-[46px] landscape:min-h-[38px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
-          >
-            <span className="text-slate-200">◫ Lado na Horizontal</span>
-            <span className="font-black text-[#00E5FF]">
-              {isLeftSide ? 'Esquerda' : 'Direita'}
-            </span>
-          </button>
+          {/* Grelha compacta de 3 botões quadrados: Lado Horizontal | Dia/Noite | Orientação */}
+          <div className="grid grid-cols-3 gap-2 landscape:gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleLandscapeSide}
+              title={
+                isLeftSide
+                  ? 'Painel na Horizontal: Esquerda'
+                  : 'Painel na Horizontal: Direita'
+              }
+              aria-label="Alternar lado do painel na horizontal"
+              className="aspect-square min-h-[64px] landscape:min-h-[56px] rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 hover:border-[#00E5FF]/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-5 h-5 text-[#00E5FF]"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                {isLeftSide ? (
+                  <rect x="3" y="4" width="6.5" height="16" rx="1.5" fill="currentColor" />
+                ) : (
+                  <rect x="14.5" y="4" width="6.5" height="16" rx="1.5" fill="currentColor" />
+                )}
+              </svg>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-200">
+                {isLeftSide ? '◀ ESQ' : 'DIR ▶'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            disabled={viewMode === 'CARTA_MILITAR'}
-            onClick={handleToggleDayNightTheme}
-            className="w-full min-h-[46px] landscape:min-h-[38px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-50 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
-          >
-            <span className="text-slate-200">
-              {isDayMode ? '☀️ Cores do Mapa' : '🌙 Cores do Mapa'}
-            </span>
-            <span className="font-black text-amber-400">
-              {viewMode === 'CARTA_MILITAR'
-                ? 'Topográfico'
-                : isDayMode
-                  ? 'Dia'
-                  : 'Noite'}
-            </span>
-          </button>
+            <button
+              type="button"
+              disabled={viewMode === 'CARTA_MILITAR'}
+              onClick={handleToggleDayNightTheme}
+              title={
+                viewMode === 'CARTA_MILITAR'
+                  ? 'Cores do Mapa: Topográfico'
+                  : isDayMode
+                    ? 'Cores do Mapa: Dia'
+                    : 'Cores do Mapa: Noite'
+              }
+              aria-label="Alternar tema Dia ou Noite do mapa"
+              className="aspect-square min-h-[64px] landscape:min-h-[56px] rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-45 border border-slate-800 hover:border-amber-400/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
+            >
+              {isDayMode ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-amber-400"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="4" fill="currentColor" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-amber-300"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="currentColor" />
+                </svg>
+              )}
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                {viewMode === 'CARTA_MILITAR'
+                  ? 'TOPO'
+                  : isDayMode
+                    ? 'DIA'
+                    : 'NOITE'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleToggleOrientation}
-            className="w-full min-h-[46px] landscape:min-h-[38px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
-          >
-            <span className="text-slate-200">🧭 Orientação</span>
-            <span className="font-black text-[#00E5FF]">
-              {orientationMode === 'MARCHA' ? 'Marcha' : 'Norte'}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={handleToggleOrientation}
+              title={
+                orientationMode === 'MARCHA'
+                  ? 'Orientação: Sentido da Marcha'
+                  : 'Orientação: Norte em Cima'
+              }
+              aria-label="Alternar orientação do mapa"
+              className="aspect-square min-h-[64px] landscape:min-h-[56px] rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 hover:border-[#00E5FF]/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
+            >
+              {orientationMode === 'MARCHA' ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-[#00E5FF]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polygon points="12 3 19 20 12 16 5 20 12 3" fill="currentColor" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-rose-400"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <polygon points="12 6 14.5 12 12 10.5 9.5 12 12 6" fill="currentColor" />
+                  <line x1="12" y1="12" x2="12" y2="18" />
+                </svg>
+              )}
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-200">
+                {orientationMode === 'MARCHA' ? 'MARCHA' : 'NORTE'}
+              </span>
+            </button>
+          </div>
 
           <button
             type="button"
