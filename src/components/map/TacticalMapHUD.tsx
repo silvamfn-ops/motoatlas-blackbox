@@ -31,6 +31,13 @@ import type {
   MotorcycleRoutingProfileId,
 } from '../../services/routingService';
 import { WazeDestinationBottomSheet } from '../navigation/WazeDestinationBottomSheet';
+import {
+  getPoiCategoryMeta,
+  searchNearbyMapPois,
+  type MapPoiCategory,
+  type MapPoiItem,
+} from '../../services/poiMapSearchService';
+import type { DestinationPlace } from '../../services/routingService';
 import { TurnByTurnHudBanner } from '../navigation/TurnByTurnHudBanner';
 import { FreeRideHudBanner } from '../navigation/FreeRideHudBanner';
 import { MotorsportCockpitDock, type CriticalRadarBannerData } from '../cockpit';
@@ -191,6 +198,13 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
   const riderMarkerRef = useRef<maplibregl.Marker | null>(null);
   const destinationMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const poiMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const [activePoiCategory, setActivePoiCategory] =
+    useState<MapPoiCategory | null>(null);
+  const [mapPoiItems, setMapPoiItems] = useState<MapPoiItem[]>([]);
+  const [isLoadingPois, setIsLoadingPois] = useState<boolean>(false);
+  const [externalPoiDestination, setExternalPoiDestination] =
+    useState<DestinationPlace | null>(null);
   const activeStyleKeyRef = useRef<string>('');
   const latestRouteRef = useRef<Array<[number, number]> | undefined>(
     activeRouteCoordinates
@@ -554,7 +568,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       const preset = MAP_VIEW_PRESETS[viewMode];
 
-      if (mapInstanceRef.current) {
+      clearMapPoiOverlay();
+    if (mapInstanceRef.current) {
         if (activeStyleKeyRef.current !== nextStyleKey) {
           activeStyleKeyRef.current = nextStyleKey;
           mapInstanceRef.current.setStyle(resolved.style);
@@ -623,6 +638,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   useEffect(() => {
     return () => {
       routeAbortControllerRef.current?.abort();
+      poiMarkersRef.current.forEach((m) => m.remove());
+      poiMarkersRef.current = [];
       destinationMarkerRef.current?.remove();
       riderMarkerRef.current?.remove();
       mapInstanceRef.current?.remove();
@@ -937,7 +954,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     if (mapInstanceRef.current) {
       ensureCyanRouteLayers(mapInstanceRef.current, routeCoords);
       if (destPt) {
-        destinationMarkerRef.current?.remove();
+        poiMarkersRef.current.forEach((m) => m.remove());
+      poiMarkersRef.current = [];
+      destinationMarkerRef.current?.remove();
         const destEl = document.createElement('div');
         destEl.className =
           'w-7 h-7 rounded-full bg-emerald-400 border-2 border-white shadow-[0_0_20px_rgba(16,185,129,0.9)]';
@@ -962,6 +981,92 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         alertType: 'NAVIGATION_MANEUVER',
         spokenText: initialPhrase,
         ttlMs: 8000,
+      });
+    }
+  };
+
+  const clearMapPoiOverlay = () => {
+    poiMarkersRef.current.forEach((m) => m.remove());
+    poiMarkersRef.current = [];
+    setActivePoiCategory(null);
+    setMapPoiItems([]);
+    setIsLoadingPois(false);
+  };
+
+  const handleActivateMapPoiCategory = async (category: MapPoiCategory) => {
+    if (activePoiCategory === category) {
+      clearMapPoiOverlay();
+      return;
+    }
+
+    poiMarkersRef.current.forEach((m) => m.remove());
+    poiMarkersRef.current = [];
+    setActivePoiCategory(category);
+    setIsLoadingPois(true);
+
+    const [curLon, curLat] = currentCoordsRef.current;
+    const foundPois = await searchNearbyMapPois({
+      category,
+      lat: curLat,
+      lon: curLon,
+      radiusMeters: 6500,
+    });
+
+    setMapPoiItems(foundPois);
+    setIsLoadingPois(false);
+
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const meta = getPoiCategoryMeta(category);
+    const bounds = new maplibregl.LngLatBounds();
+    bounds.extend([curLon, curLat]);
+
+    foundPois.forEach((poi) => {
+      bounds.extend([poi.lon, poi.lat]);
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `${poi.name} (${poi.subtitle})`;
+      el.style.cssText = `
+        min-width: 40px;
+        height: 40px;
+        padding: 0 8px;
+        border-radius: 9999px;
+        background: #0A0E14;
+        border: 2.5px solid ${meta.accentHex};
+        color: #FFFFFF;
+        font-size: 16px;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.75);
+        cursor: pointer;
+      `;
+      el.textContent = meta.badgeText;
+
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setExternalPoiDestination({
+          id: poi.id,
+          name: poi.name,
+          subtitle: poi.subtitle,
+          lat: poi.lat,
+          lon: poi.lon,
+        });
+      });
+
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([poi.lon, poi.lat])
+        .addTo(map);
+      poiMarkersRef.current.push(marker);
+    });
+
+    if (foundPois.length > 0) {
+      map.fitBounds(bounds, {
+        padding: { top: 96, bottom: 260, left: 48, right: 48 },
+        maxZoom: 14.5,
+        duration: 550,
       });
     }
   };
@@ -1334,6 +1439,30 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </div>
 
           {/* Notificação explícita de sincronização Google Drive */}
+          {activePoiCategory && !isCockpitActive && (
+            <div className="mx-auto max-w-md pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-[#0D131E]/95 border-2 border-[#00E5FF]/60 shadow-2xl flex items-center justify-between gap-2.5 backdrop-blur-md">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-white truncate">
+                  {getPoiCategoryMeta(activePoiCategory).badgeText}{' '}
+                  {getPoiCategoryMeta(activePoiCategory).label}{' '}
+                  {!isLoadingPois && `(${mapPoiItems.length})`}
+                </p>
+                <p className="text-[11px] font-semibold text-cyan-300 truncate">
+                  {isLoadingPois
+                    ? 'A localizar pontos no mapa...'
+                    : 'Toca num ícone no mapa para traçar rota'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={clearMapPoiOverlay}
+                className="min-h-[38px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-black text-slate-100 shrink-0 active:scale-95"
+              >
+                Fechar ✕
+              </button>
+            </div>
+          )}
+
           {syncToast && (
             <div
               className={`mx-auto max-w-md pointer-events-auto px-4 py-2.5 rounded-2xl border-2 shadow-2xl flex items-center justify-between gap-3 ${
@@ -1450,6 +1579,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                 lon: currentCoordsRef.current[0],
               }}
               pinnedMapCoords={pinnedMapCoords}
+              externalSelectedDestination={externalPoiDestination}
+              onClearExternalSelectedDestination={() =>
+                setExternalPoiDestination(null)
+              }
+              activePoiCategory={activePoiCategory}
+              onActivateMapPoiCategory={(cat) =>
+                void handleActivateMapPoiCategory(cat)
+              }
               defaultProfile={defaultRoutingProfile}
               riderMode={
                 localSettings.motorcycle.riderProfileMode === 'TOURING'

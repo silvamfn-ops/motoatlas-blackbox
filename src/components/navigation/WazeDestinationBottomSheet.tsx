@@ -1,16 +1,22 @@
 /**
- * MotoAtlas 3 — Bottom Sheet Expansível de Destino Inspirado no Waze (Fase 8.1)
+ * MotoAtlas 3 — Menu Otimizado de Busca de Destino Inspirado no Waze (Fase 8.2)
  *
- * Correções iOS 15.8.8:
- * - Foco síncrono garantido no campo de texto ao tocar na barra de pesquisa,
- *   abrindo sempre o teclado virtual no Safari iOS 15.8.8;
- * - Pesquisa instantânea enquanto escreve (debounce 350ms) + botão Procurar;
- * - Isolamento total de eventos de toque (stopPropagation) para nunca ativar
- *   o mapa por trás nem saltar para o menu de seleção de rota por engano;
- * - Lista limpa de Favoritos e Últimos Movimentos (Recentes).
+ * Funcionalidades:
+ * - Campo de pesquisa com lupa clicável para executar a pesquisa (sem botão "PROCURAR");
+ * - Botões rápidos por baixo da pesquisa:
+ *     1. Favoritos (abre gestor completo com edição de nome/etiqueta e eliminação);
+ *     2. Combustível (abre o mapa com postos assinalados para clicar e traçar rota);
+ *     3. Parques (abre o mapa com parques de estacionamento assinalados);
+ *     4. Oficinas (abre o mapa com oficinas/serviços de mota assinalados);
+ * - Carrossel horizontal "Os Nossos Favoritos":
+ *     - Primeiro item fixo: Ride Free;
+ *     - Seguintes ordenados pelos mais usados (Casa, Trabalho e maior frequência de utilização);
+ * - Lista de Recentes com menu de opções por item para editar nome/etiqueta,
+ *   adicionar/remover dos Favoritos ou eliminar dos Recentes;
+ * - Totalmente compatível com Safari iOS 15.8.8 e Chrome Android PWA (Portrait e Landscape).
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   calculateMotorcycleRoutes,
   loadSavedDestinations,
@@ -23,14 +29,43 @@ import {
   type MotorcycleRoutingProfileId,
 } from '../../services/routingService';
 import type { RouteCoordinate } from '../../services/navigationEngine';
+import type { MapPoiCategory } from '../../services/poiMapSearchService';
 import { formatHudDistance, formatRemainingDuration } from './TurnByTurnHudBanner';
 
 const RECENT_MOVEMENTS_STORAGE_KEY = 'motoatlas3_recent_movements_v1';
-const MAX_RECENT_MOVEMENTS = 15;
+const FAVORITE_META_STORAGE_KEY = 'motoatlas3_favorite_meta_v1';
+const MAX_RECENT_MOVEMENTS = 18;
+
+export type FavoritePresetTag = 'CASA' | 'TRABALHO' | 'FAVORITO';
+
+export interface FavoritePlaceMeta {
+  tag?: FavoritePresetTag;
+  customLabel?: string;
+  usageCount?: number;
+}
 
 export interface RecentMovementPlace extends DestinationPlace {
   lastVisitedIso: string;
   visitCount: number;
+}
+
+function loadFavoriteMetaMap(): Record<string, FavoritePlaceMeta> {
+  try {
+    const raw = window.localStorage.getItem(FAVORITE_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveFavoriteMetaMap(map: Record<string, FavoritePlaceMeta>): void {
+  try {
+    window.localStorage.setItem(FAVORITE_META_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignora quota excedida
+  }
 }
 
 function loadRecentMovements(): RecentMovementPlace[] {
@@ -92,13 +127,13 @@ function formatRelativeTimePt(isoString: string): string {
   try {
     const diffMs = Date.now() - new Date(isoString).getTime();
     const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 2) return 'Agora mesmo';
-    if (diffMins < 60) return `Há ${diffMins} min`;
+    if (diffMins < 2) return 'Agora';
+    if (diffMins < 60) return `Há ${diffMins}m`;
     const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `Há ${diffHours} h`;
+    if (diffHours < 24) return `Há ${diffHours}h`;
     const diffDays = Math.floor(diffHours / 24);
     if (diffDays === 1) return 'Ontem';
-    if (diffDays < 7) return `Há ${diffDays} dias`;
+    if (diffDays < 7) return `Há ${diffDays}d`;
     return new Date(isoString).toLocaleDateString('pt-PT', {
       day: '2-digit',
       month: 'short',
@@ -114,6 +149,10 @@ export interface WazeDestinationBottomSheetProps {
   isNavigationActive?: boolean;
   currentOrigin: RouteCoordinate;
   pinnedMapCoords?: RouteCoordinate | null;
+  externalSelectedDestination?: DestinationPlace | null;
+  onClearExternalSelectedDestination?: () => void;
+  activePoiCategory?: MapPoiCategory | null;
+  onActivateMapPoiCategory?: (category: MapPoiCategory) => void;
   defaultProfile?: MotorcycleRoutingProfileId;
   riderMode?: 'URBAN' | 'TOURING';
   landscapeSide?: 'LEFT' | 'RIGHT';
@@ -128,6 +167,10 @@ export const WazeDestinationBottomSheet: React.FC<
   onExpandedChange,
   isNavigationActive = false,
   currentOrigin,
+  externalSelectedDestination = null,
+  onClearExternalSelectedDestination,
+  activePoiCategory = null,
+  onActivateMapPoiCategory,
   defaultProfile = 'FAST',
   riderMode = 'URBAN',
   landscapeSide = 'RIGHT',
@@ -140,10 +183,15 @@ export const WazeDestinationBottomSheet: React.FC<
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isExpanded, setIsExpanded] = useState<boolean>(forceExpanded);
+  const [isFavoritesManagerOpen, setIsFavoritesManagerOpen] =
+    useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [places, setPlaces] = useState<DestinationPlace[]>(() =>
     loadSavedDestinations()
   );
+  const [favoriteMetaMap, setFavoriteMetaMap] = useState<
+    Record<string, FavoritePlaceMeta>
+  >(() => loadFavoriteMetaMap());
   const [recentMovements, setRecentMovements] = useState<RecentMovementPlace[]>(
     () => loadRecentMovements()
   );
@@ -158,15 +206,26 @@ export const WazeDestinationBottomSheet: React.FC<
     useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Estado para edição inline de Favorito ou Recente
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editingNameDraft, setEditingNameDraft] = useState<string>('');
+  const [editingTagDraft, setEditingTagDraft] =
+    useState<FavoritePresetTag>('FAVORITO');
+  const [openRecentMenuId, setOpenRecentMenuId] = useState<string | null>(null);
+
   const setExpandedState = (next: boolean) => {
     setIsExpanded(next);
     onExpandedChange?.(next);
     if (!next) {
+      setIsFavoritesManagerOpen(false);
       setSelectedDestination(null);
       setRouteOptions([]);
       setSelectedOptionId(null);
       setIsCalculatingRoutes(false);
       setErrorMsg(null);
+      setEditingItemId(null);
+      setOpenRecentMenuId(null);
+      onClearExternalSelectedDestination?.();
     }
   };
 
@@ -175,6 +234,15 @@ export const WazeDestinationBottomSheet: React.FC<
       setIsExpanded(true);
     }
   }, [forceExpanded]);
+
+  // Recebe destino clicado diretamente no mapa (ex.: Posto de Combustível ou Parque)
+  useEffect(() => {
+    if (!externalSelectedDestination) return;
+    setSelectedDestination(externalSelectedDestination);
+    setIsFavoritesManagerOpen(false);
+    setIsExpanded(true);
+    onExpandedChange?.(true);
+  }, [externalSelectedDestination, onExpandedChange]);
 
   // Pesquisa automática fluida enquanto o utilizador escreve (debounce 350ms)
   useEffect(() => {
@@ -238,35 +306,65 @@ export const WazeDestinationBottomSheet: React.FC<
     };
   }, [selectedDestination, selectedProfile, riderMode]);
 
-  // Abre a aba expandida mantendo a cadeia de gesto do utilizador para o teclado iOS
-  const handleExpandFromCollapsed = () => {
+  const handleExpandFromCollapsed = (openFavoritesDirectly = false) => {
     setSelectedDestination(null);
     setRouteOptions([]);
+    setIsFavoritesManagerOpen(openFavoritesDirectly);
     setIsExpanded(true);
     onExpandedChange?.(true);
-    // Tenta foco imediato e também no próximo frame após montagem do input
-    searchInputRef.current?.focus();
-    window.requestAnimationFrame(() => {
+    if (!openFavoritesDirectly) {
       searchInputRef.current?.focus();
-    });
+      window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    }
   };
 
   const handleQuickSelectPlace = (place: DestinationPlace) => {
-    setSelectedDestination(place);
+    const meta = favoriteMetaMap[place.id];
+    const resolvedPlace: DestinationPlace = meta?.customLabel
+      ? { ...place, name: meta.customLabel }
+      : place;
+
+    const nextMeta: Record<string, FavoritePlaceMeta> = {
+      ...favoriteMetaMap,
+      [place.id]: {
+        ...meta,
+        usageCount: (meta?.usageCount ?? 0) + 1,
+      },
+    };
+    setFavoriteMetaMap(nextMeta);
+    saveFavoriteMetaMap(nextMeta);
+
+    setSelectedDestination(resolvedPlace);
+    setIsFavoritesManagerOpen(false);
     setIsExpanded(true);
     onExpandedChange?.(true);
   };
 
-  const handleSearchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeExplicitSearch = async () => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setIsExpanded(true);
+      onExpandedChange?.(true);
+      searchInputRef.current?.focus();
+      return;
+    }
     searchInputRef.current?.blur();
+    setSelectedDestination(null);
+    setIsFavoritesManagerOpen(false);
     setIsSearching(true);
     try {
-      const results = await searchDestinations(searchQuery, originRef.current);
+      const results = await searchDestinations(trimmed, originRef.current);
       setPlaces(results);
     } finally {
       setIsSearching(false);
     }
+  };
+
+  const handleSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeExplicitSearch();
   };
 
   const touchMoveFlagRef = useRef<boolean>(false);
@@ -279,28 +377,195 @@ export const WazeDestinationBottomSheet: React.FC<
 
   const handleSelectPlaceFromList = (place: DestinationPlace) => {
     searchInputRef.current?.blur();
-    setSelectedDestination(place);
+    const meta = favoriteMetaMap[place.id];
+    const resolvedPlace: DestinationPlace = meta?.customLabel
+      ? { ...place, name: meta.customLabel }
+      : place;
+
+    const nextMeta: Record<string, FavoritePlaceMeta> = {
+      ...favoriteMetaMap,
+      [place.id]: {
+        ...meta,
+        usageCount: (meta?.usageCount ?? 0) + 1,
+      },
+    };
+    setFavoriteMetaMap(nextMeta);
+    saveFavoriteMetaMap(nextMeta);
+
+    setSelectedDestination(resolvedPlace);
   };
 
-  const handleToggleFavorite = (place: DestinationPlace) => {
-    if (place.isFavorite) {
+  const handleToggleFavorite = (
+    place: DestinationPlace,
+    presetTag?: FavoritePresetTag
+  ) => {
+    const currentlyFav =
+      places.some((p) => p.id === place.id && p.isFavorite) ||
+      Boolean(place.isFavorite);
+    if (currentlyFav && !presetTag) {
       const updated = removeSavedDestination(place.id);
       setPlaces(updated);
+      const nextMeta = { ...favoriteMetaMap };
+      delete nextMeta[place.id];
+      setFavoriteMetaMap(nextMeta);
+      saveFavoriteMetaMap(nextMeta);
       if (selectedDestination?.id === place.id) {
         setSelectedDestination({ ...place, isFavorite: false });
       }
     } else {
-      const updated = saveFavoriteDestination(place);
+      const label =
+        presetTag === 'CASA'
+          ? 'Casa'
+          : presetTag === 'TRABALHO'
+            ? 'Trabalho'
+            : place.name;
+      const placeToSave: DestinationPlace = {
+        ...place,
+        name: label,
+        isFavorite: true,
+      };
+      const updated = saveFavoriteDestination(placeToSave);
       setPlaces(updated);
+
+      const nextMeta: Record<string, FavoritePlaceMeta> = {
+        ...favoriteMetaMap,
+        [place.id]: {
+          ...favoriteMetaMap[place.id],
+          tag: presetTag ?? favoriteMetaMap[place.id]?.tag ?? 'FAVORITO',
+          customLabel: label,
+          usageCount: (favoriteMetaMap[place.id]?.usageCount ?? 0) + 1,
+        },
+      };
+      setFavoriteMetaMap(nextMeta);
+      saveFavoriteMetaMap(nextMeta);
+
       if (selectedDestination?.id === place.id) {
-        setSelectedDestination({ ...place, isFavorite: true });
+        setSelectedDestination(placeToSave);
       }
     }
   };
 
-  const favoritePlaces = places.filter((p) => p.isFavorite);
-  const quickFavorites =
-    favoritePlaces.length > 0 ? favoritePlaces : places.slice(0, 4);
+  const handleStartEditPlace = (place: DestinationPlace) => {
+    const meta = favoriteMetaMap[place.id];
+    setEditingItemId(place.id);
+    setEditingNameDraft(meta?.customLabel || place.name);
+    setEditingTagDraft(
+      meta?.tag ||
+        (place.name.toLowerCase() === 'casa'
+          ? 'CASA'
+          : place.name.toLowerCase() === 'trabalho'
+            ? 'TRABALHO'
+            : 'FAVORITO')
+    );
+    setOpenRecentMenuId(null);
+  };
+
+  const handleSaveEditedPlace = (place: DestinationPlace) => {
+    const cleanName = editingNameDraft.trim() || place.name;
+    const finalName =
+      editingTagDraft === 'CASA' && cleanName === place.name
+        ? 'Casa'
+        : editingTagDraft === 'TRABALHO' && cleanName === place.name
+          ? 'Trabalho'
+          : cleanName;
+
+    const updatedPlace: DestinationPlace = {
+      ...place,
+      name: finalName,
+      isFavorite: true,
+    };
+
+    removeSavedDestination(place.id);
+    const updatedList = saveFavoriteDestination(updatedPlace);
+    setPlaces(updatedList);
+
+    const nextMeta: Record<string, FavoritePlaceMeta> = {
+      ...favoriteMetaMap,
+      [place.id]: {
+        ...favoriteMetaMap[place.id],
+        tag: editingTagDraft,
+        customLabel: finalName,
+      },
+    };
+    setFavoriteMetaMap(nextMeta);
+    saveFavoriteMetaMap(nextMeta);
+
+    const updatedRecents = recentMovements.map((r) =>
+      r.id === place.id ? { ...r, name: finalName, isFavorite: true } : r
+    );
+    setRecentMovements(updatedRecents);
+    try {
+      window.localStorage.setItem(
+        RECENT_MOVEMENTS_STORAGE_KEY,
+        JSON.stringify(updatedRecents)
+      );
+    } catch {
+      // ignora
+    }
+
+    setEditingItemId(null);
+  };
+
+  const handleDeleteFavoritePlace = (placeId: string) => {
+    const updated = removeSavedDestination(placeId);
+    setPlaces(updated);
+    const nextMeta = { ...favoriteMetaMap };
+    delete nextMeta[placeId];
+    setFavoriteMetaMap(nextMeta);
+    saveFavoriteMetaMap(nextMeta);
+    if (editingItemId === placeId) setEditingItemId(null);
+  };
+
+  const handleRemoveRecentItem = (recentId: string) => {
+    const updated = recentMovements.filter((r) => r.id !== recentId);
+    setRecentMovements(updated);
+    try {
+      window.localStorage.setItem(
+        RECENT_MOVEMENTS_STORAGE_KEY,
+        JSON.stringify(updated)
+      );
+    } catch {
+      // ignora
+    }
+    setOpenRecentMenuId(null);
+  };
+
+  // Ordena Favoritos por prioridade: Casa -> Trabalho -> Mais usados (usageCount / visitCount)
+  const orderedFavorites = useMemo(() => {
+    const baseFavs = places.filter((p) => p.isFavorite);
+    const sourceList = baseFavs.length > 0 ? baseFavs : places.slice(0, 4);
+
+    return sourceList
+      .map((item) => {
+        const meta = favoriteMetaMap[item.id];
+        const recentMatch = recentMovements.find((r) => r.id === item.id);
+        const displayName = meta?.customLabel || item.name;
+        const lower = displayName.toLowerCase();
+        const inferredTag: FavoritePresetTag =
+          meta?.tag ||
+          (lower.includes('casa')
+            ? 'CASA'
+            : lower.includes('trabalho')
+              ? 'TRABALHO'
+              : 'FAVORITO');
+        const usageScore =
+          (meta?.usageCount ?? 0) + (recentMatch?.visitCount ?? 0);
+
+        return {
+          ...item,
+          name: displayName,
+          tag: inferredTag,
+          usageScore,
+        };
+      })
+      .sort((a, b) => {
+        const rank = (t: FavoritePresetTag) =>
+          t === 'CASA' ? 0 : t === 'TRABALHO' ? 1 : 2;
+        const rDiff = rank(a.tag) - rank(b.tag);
+        if (rDiff !== 0) return rDiff;
+        return b.usageScore - a.usageScore;
+      });
+  }, [places, favoriteMetaMap, recentMovements]);
 
   const activeOption =
     routeOptions.find((o) => o.optionId === selectedOptionId) ||
@@ -311,13 +576,157 @@ export const WazeDestinationBottomSheet: React.FC<
     return null;
   }
 
+  // Botões de Ação Rápida: Favoritos | Combustível | Parques | Oficinas
+  const renderCategoryActionButtons = (compact = false) => (
+    <div
+      className={`grid grid-cols-4 gap-1.5 sm:gap-2 shrink-0 ${
+        compact ? '' : 'pt-0.5'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => handleExpandFromCollapsed(true)}
+        className={`${
+          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
+        } rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-amber-400/45 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all`}
+      >
+        <span className="text-base leading-none text-amber-400">★</span>
+        <span className="text-[11px] font-black text-slate-100 truncate max-w-full">
+          Favoritos
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setExpandedState(false);
+          onActivateMapPoiCategory?.('FUEL');
+        }}
+        className={`${
+          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
+        } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
+          activePoiCategory === 'FUEL'
+            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+            : 'bg-[#161F30] hover:bg-[#1E293B] border-emerald-500/40 text-slate-100'
+        }`}
+      >
+        <span className="text-base leading-none">⛽</span>
+        <span className="text-[11px] font-black truncate max-w-full">
+          Combustível
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setExpandedState(false);
+          onActivateMapPoiCategory?.('PARKING');
+        }}
+        className={`${
+          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
+        } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
+          activePoiCategory === 'PARKING'
+            ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+            : 'bg-[#161F30] hover:bg-[#1E293B] border-sky-400/40 text-slate-100'
+        }`}
+      >
+        <span className="text-base leading-none">🅿️</span>
+        <span className="text-[11px] font-black truncate max-w-full">
+          Parques
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setExpandedState(false);
+          onActivateMapPoiCategory?.('MOTORCYCLE_SERVICE');
+        }}
+        className={`${
+          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
+        } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
+          activePoiCategory === 'MOTORCYCLE_SERVICE'
+            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+            : 'bg-[#161F30] hover:bg-[#1E293B] border-slate-700/90 text-slate-100'
+        }`}
+      >
+        <span className="text-base leading-none">🔧</span>
+        <span className="text-[11px] font-black truncate max-w-full">
+          Oficinas
+        </span>
+      </button>
+    </div>
+  );
+
+  // Carrossel Horizontal "Os Nossos Favoritos" (Ride Free 1.º + Casa/Trabalho/Mais Usados)
+  const renderHorizontalFavoritesStrip = () => (
+    <div className="space-y-1.5 shrink-0">
+      <div className="flex items-center justify-between px-0.5">
+        <span className="text-[10px] font-black uppercase tracking-wider text-amber-300/90">
+          ★ Os Nossos Favoritos
+        </span>
+        <button
+          type="button"
+          onClick={() => handleExpandFromCollapsed(true)}
+          className="text-[10px] font-black text-slate-400 hover:text-amber-300 active:opacity-80"
+        >
+          Gerir ›
+        </button>
+      </div>
+
+      <div
+        className="flex items-stretch gap-2 overflow-x-auto pb-1 touch-pan-x"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
+        {onStartFreeRide && (
+          <button
+            type="button"
+            onClick={() => {
+              setExpandedState(false);
+              onStartFreeRide();
+            }}
+            className="min-w-[104px] min-h-[62px] px-3 py-2 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border-2 border-emerald-400/70 flex flex-col items-start justify-between shrink-0 active:scale-95 transition-all text-left"
+          >
+            <span className="text-base leading-none">🏍️</span>
+            <span className="text-xs font-black text-emerald-200 whitespace-nowrap">
+              Ride Free
+            </span>
+          </button>
+        )}
+
+        {orderedFavorites.map((fav) => {
+          const icon =
+            fav.tag === 'CASA' ? '🏠' : fav.tag === 'TRABALHO' ? '💼' : '★';
+          const borderClass =
+            fav.tag === 'CASA'
+              ? 'border-cyan-400/45'
+              : fav.tag === 'TRABALHO'
+                ? 'border-indigo-400/45'
+                : 'border-slate-700/90';
+          return (
+            <button
+              key={fav.id}
+              type="button"
+              onClick={() => handleQuickSelectPlace(fav)}
+              className={`min-w-[112px] max-w-[156px] min-h-[62px] px-3 py-2 rounded-2xl bg-[#131B2A] hover:bg-slate-800 border ${borderClass} flex flex-col items-start justify-between shrink-0 active:scale-95 transition-all text-left`}
+            >
+              <span className="text-sm leading-none text-amber-400">{icon}</span>
+              <span className="text-xs font-black text-white w-full truncate">
+                {fav.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   // ============================================================================
-  // ESTADO 1: ABA COLAPSADA ("AO ABRIR") — Inspirada no Waze
+  // ESTADO 1: ABA COLAPSADA ("AO ABRIR")
   // ============================================================================
   if (!isExpanded) {
-    const firstRecent = recentMovements[0] ?? places[0] ?? null;
-    const landscapeRecentList =
-      recentMovements.length > 0 ? recentMovements.slice(0, 3) : places.slice(0, 2);
+    const visibleRecents =
+      recentMovements.length > 0 ? recentMovements.slice(0, 4) : places.slice(0, 3);
 
     const handleCollapsedTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
       e.stopPropagation();
@@ -337,7 +746,6 @@ export const WazeDestinationBottomSheet: React.FC<
 
       const deltaY = touch.clientY - startY;
       const deltaX = Math.abs(touch.clientX - startX);
-      // Arrasto vertical para cima (deltaY < 0) com predominância vertical
       if (deltaY < -8 && Math.abs(deltaY) > deltaX) {
         setCollapsedDragOffsetY(Math.max(-90, deltaY));
       }
@@ -350,7 +758,7 @@ export const WazeDestinationBottomSheet: React.FC<
       collapsedTouchStartXRef.current = null;
       setCollapsedDragOffsetY(0);
       if (shouldExpand) {
-        handleExpandFromCollapsed();
+        handleExpandFromCollapsed(false);
       }
     };
 
@@ -368,125 +776,87 @@ export const WazeDestinationBottomSheet: React.FC<
           transition:
             collapsedDragOffsetY === 0 ? 'transform 180ms ease-out' : 'none',
         }}
-        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto overscroll-y-contain landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto landscape:touch-pan-y`}
+        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-3 space-y-2.5 pointer-events-auto overscroll-y-contain landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto landscape:touch-pan-y`}
       >
-        {/* Pega visual (arrastar para cima ou tocar para expandir) */}
+        {/* Pega visual superior */}
         <button
           type="button"
-          onClick={handleExpandFromCollapsed}
+          onClick={() => handleExpandFromCollapsed(false)}
           aria-label="Arrastar para cima ou tocar para expandir pesquisa de destino"
-          className="w-full min-h-[26px] flex flex-col items-center justify-center py-1 landscape:hidden touch-none active:opacity-80"
+          className="w-full min-h-[22px] flex flex-col items-center justify-center py-0.5 landscape:hidden touch-none active:opacity-80"
         >
           <span className="w-12 h-1.5 rounded-full bg-slate-400/90" />
         </button>
 
-        {/* 1. Barra de Pesquisa Estilo Waze ("Para onde vamos?") — Encostada ao topo em Landscape */}
+        {/* 1. Campo de Pesquisa com Lupa Clicável (Sem botão PROCURAR) */}
         <button
           type="button"
-          onClick={handleExpandFromCollapsed}
-          className="w-full min-h-[52px] px-4 rounded-2xl bg-[#161F30] hover:bg-[#1C273C] border-2 border-[#00E5FF]/60 flex items-center gap-3 text-left shadow-inner active:scale-[0.99] transition-all shrink-0"
+          onClick={() => handleExpandFromCollapsed(false)}
+          className="w-full min-h-[52px] px-4 rounded-2xl bg-[#161F30] hover:bg-[#1C273C] border-2 border-[#00E5FF]/65 flex items-center gap-3 text-left shadow-inner active:scale-[0.99] transition-all shrink-0"
         >
-          <svg
-            viewBox="0 0 24 24"
-            className="w-5 h-5 text-[#00E5FF] shrink-0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <span className="flex-1 text-base landscape:text-sm font-black text-slate-100 truncate">
-            Para onde vamos?
+          <span className="w-9 h-9 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/40 flex items-center justify-center shrink-0">
+            <svg
+              viewBox="0 0 24 24"
+              className="w-5 h-5 text-[#00E5FF]"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
           </span>
-          <span className="px-2 py-0.5 rounded-lg bg-[#00E5FF]/15 text-[#00E5FF] text-[10px] font-black uppercase tracking-wider shrink-0">
-            DESTINO
+          <span className="flex-1 text-base landscape:text-sm font-black text-slate-100 truncate">
+            Destino?
           </span>
         </button>
 
-        {/* 2. Favoritos (Ride Free em 1.º lugar fixo + Favoritos guardados) */}
-        {(onStartFreeRide || quickFavorites.length > 0) && (
-          <div className="space-y-1.5 shrink-0">
-            <div className="hidden landscape:flex items-center justify-between px-0.5">
-              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300/90">
-                ★ Favoritos
-              </span>
-            </div>
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 landscape:flex-wrap landscape:overflow-visible">
-              {onStartFreeRide && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExpandedState(false);
-                    onStartFreeRide();
-                  }}
-                  className="min-h-[48px] landscape:min-h-[42px] px-3.5 landscape:px-3 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-emerald-500/45 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
-                >
-                  <span className="text-emerald-400 text-sm leading-none">🏍️</span>
-                  <span className="text-xs font-black text-emerald-200 whitespace-nowrap">
-                    Ride Free
-                  </span>
-                </button>
-              )}
-              {quickFavorites.map((fav) => (
-                <button
-                  key={fav.id}
-                  type="button"
-                  onClick={() => handleQuickSelectPlace(fav)}
-                  className="min-h-[48px] landscape:min-h-[42px] px-3.5 landscape:px-3 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-slate-700/90 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
-                >
-                  <span className="text-amber-400 text-sm">★</span>
-                  <span className="text-xs font-black text-white whitespace-nowrap max-w-[140px] truncate">
-                    {fav.name}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* 2. Botões Rápidos: Favoritos | Combustível | Parques | Oficinas */}
+        {renderCategoryActionButtons(true)}
 
-        {/* 3. Recentes: Compacto em Portrait | Lista direta logo abaixo dos Favoritos em Landscape */}
-        {firstRecent && (
-          <button
-            type="button"
-            onClick={() => handleQuickSelectPlace(firstRecent)}
-            className="w-full pt-1.5 border-t border-slate-800/90 flex landscape:hidden items-center justify-between gap-2 text-left active:opacity-80"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0">
-                Recentes:
-              </span>
-              <span className="text-xs font-bold text-slate-200 truncate">
-                {firstRecent.name}
-              </span>
-            </div>
-            <span className="text-[11px] font-black text-[#00E5FF] shrink-0">
-              Ver todos ↑
-            </span>
-          </button>
-        )}
+        {/* 3. Os Nossos Favoritos (Scroll Horizontal: Ride Free 1.º + Casa/Trabalho/Mais Usados) */}
+        {renderHorizontalFavoritesStrip()}
 
-        {landscapeRecentList.length > 0 && (
-          <div className="hidden landscape:flex landscape:flex-col landscape:gap-1.5 pt-2 border-t border-slate-800/90 flex-1 min-h-0">
+        {/* 4. Recentes */}
+        {visibleRecents.length > 0 && (
+          <div className="pt-2 border-t border-slate-800/90 space-y-1.5 flex-1 min-h-0">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
                 🕒 Recentes
               </span>
               <button
                 type="button"
-                onClick={handleExpandFromCollapsed}
-                className="text-[10px] font-black text-[#00E5FF] active:opacity-80"
+                onClick={() => handleExpandFromCollapsed(false)}
+                className="text-[11px] font-black text-[#00E5FF] active:opacity-80"
               >
-                Ver todos ↑
+                Ver todos / Editar ↑
               </button>
             </div>
 
-            <div className="flex flex-col gap-1.5 overflow-y-auto touch-pan-y overscroll-y-contain">
-              {landscapeRecentList.map((item) => (
+            <div className="flex flex-col gap-1.5 landscape:hidden">
+              {visibleRecents.slice(0, 2).map((item) => (
                 <button
-                  key={`land_${item.id}`}
+                  key={`port_rec_${item.id}`}
+                  type="button"
+                  onClick={() => handleQuickSelectPlace(item)}
+                  className="w-full min-h-[44px] px-3 py-1.5 rounded-xl bg-[#131B2A]/90 hover:bg-slate-800 border border-slate-800 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-all"
+                >
+                  <span className="text-xs font-bold text-slate-100 truncate">
+                    {item.name}
+                  </span>
+                  <span className="text-[10px] font-black text-cyan-300 shrink-0">
+                    Ir →
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="hidden landscape:flex landscape:flex-col landscape:gap-1.5 overflow-y-auto touch-pan-y overscroll-y-contain">
+              {visibleRecents.map((item) => (
+                <button
+                  key={`land_rec_${item.id}`}
                   type="button"
                   onClick={() => handleQuickSelectPlace(item)}
                   className="w-full min-h-[42px] px-3 py-1.5 rounded-xl bg-[#131B2A]/90 hover:bg-slate-800 border border-slate-800 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-all"
@@ -507,11 +877,12 @@ export const WazeDestinationBottomSheet: React.FC<
   }
 
   // ============================================================================
-  // ESTADO 2: ABA EXPANDIDA ("AO CLICAR") — Sobe até ao topo com teclado nativo
+  // ESTADO 2: ABA EXPANDIDA (Pesquisa, Gestor de Favoritos, Recentes Editáveis e Rotas)
   // ============================================================================
   const handleExpandedHeaderTouchStart = (
     e: React.TouchEvent<HTMLDivElement>
   ) => {
+    e.stopPropagation();
     const touch = e.touches[0];
     if (!touch) return;
     expandedHeaderTouchStartYRef.current = touch.clientY;
@@ -521,27 +892,29 @@ export const WazeDestinationBottomSheet: React.FC<
   const handleExpandedHeaderTouchMove = (
     e: React.TouchEvent<HTMLDivElement>
   ) => {
+    e.stopPropagation();
     const startY = expandedHeaderTouchStartYRef.current;
     const touch = e.touches[0];
     if (startY === null || !touch) return;
     const deltaY = touch.clientY - startY;
-    if (deltaY > 6) {
+    if (deltaY > 0) {
       setExpandedDragOffsetY(Math.min(180, deltaY));
     }
   };
 
-  const handleExpandedHeaderTouchEnd = () => {
-    const shouldCollapse = expandedDragOffsetY >= 52;
+  const handleExpandedHeaderTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const shouldCollapse = expandedDragOffsetY >= 64;
     expandedHeaderTouchStartYRef.current = null;
     setExpandedDragOffsetY(0);
     if (shouldCollapse) {
-      searchInputRef.current?.blur();
       setExpandedState(false);
     }
   };
 
   return (
     <div
+      onClick={(e) => e.stopPropagation()}
       style={{
         transform:
           expandedDragOffsetY > 0
@@ -551,29 +924,40 @@ export const WazeDestinationBottomSheet: React.FC<
           expandedDragOffsetY === 0 ? 'transform 180ms ease-out' : 'none',
         WebkitOverflowScrolling: 'touch',
       }}
-      className="fixed inset-0 z-50 w-full h-[100dvh] max-h-[100dvh] bg-[#0A0E14] text-white flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain select-auto pointer-events-auto"
+      className="fixed inset-x-0 bottom-0 top-[max(env(safe-area-inset-top),8px)] z-50 mx-auto w-full max-w-2xl rounded-t-[28px] bg-[#0D131E] border-t-2 border-x border-slate-700 shadow-[0_-16px_48px_rgba(0,0,0,0.92)] flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain pointer-events-auto"
     >
-      {/* Topo Fixo Sticky (arrastar para baixo fecha a aba): Botão Voltar ao Mapa + Campo de Escrita Direto */}
+      {/* Cabeçalho Sticky */}
       <div
         onTouchStart={handleExpandedHeaderTouchStart}
         onTouchMove={handleExpandedHeaderTouchMove}
         onTouchEnd={handleExpandedHeaderTouchEnd}
-        className="sticky top-0 z-20 px-3.5 sm:px-5 pt-2 pb-3 bg-[#111722]/98 backdrop-blur-md border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg"
+        className="sticky top-0 z-20 px-3.5 sm:px-5 pt-2 pb-3 border-b border-slate-800 space-y-2.5 bg-[#0D131E]/95 backdrop-blur-md shrink-0"
       >
-        <div className="w-full flex justify-center pb-0.5">
+        <div className="w-full flex justify-center py-0.5 touch-none">
           <span className="w-12 h-1.5 rounded-full bg-slate-500/80" />
         </div>
+
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setExpandedState(false)}
-            className="min-h-[48px] px-3.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-xs font-black uppercase tracking-wider text-slate-200 flex items-center gap-1.5 active:scale-95 transition-all"
+            onClick={() => {
+              if (isFavoritesManagerOpen) {
+                setIsFavoritesManagerOpen(false);
+              } else {
+                setExpandedState(false);
+              }
+            }}
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#161F30] hover:bg-slate-800 border border-slate-700 text-xs font-black text-slate-200 active:scale-95"
           >
-            <span>↓ Mapa</span>
+            {isFavoritesManagerOpen ? '← VOLTAR' : '↓ MAPA'}
           </button>
 
-          <span className="text-xs font-black uppercase tracking-[0.18em] text-[#00E5FF]">
-            DEFINIR DESTINO
+          <span className="text-xs font-black uppercase tracking-widest text-[#00E5FF]">
+            {isFavoritesManagerOpen
+              ? '★ GERIR FAVORITOS'
+              : selectedDestination
+                ? 'ESCOLHER PERCURSO'
+                : 'DESTINO?'}
           </span>
 
           {selectedDestination ? (
@@ -582,9 +966,8 @@ export const WazeDestinationBottomSheet: React.FC<
               onClick={() => {
                 setSelectedDestination(null);
                 setRouteOptions([]);
-                window.setTimeout(() => searchInputRef.current?.focus(), 60);
               }}
-              className="min-h-[48px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-black uppercase tracking-wider text-amber-300 active:scale-95 transition-all"
+              className="min-h-[42px] px-3 rounded-xl bg-[#161F30] border border-slate-700 text-xs font-black text-slate-200 active:scale-95"
             >
               Alterar
             </button>
@@ -593,19 +976,35 @@ export const WazeDestinationBottomSheet: React.FC<
           )}
         </div>
 
-        {/* Input Nativo iOS 15.8.8 (text-[16px] evita zoom automático do Safari!) */}
-        <form onSubmit={handleSearchSubmit} className="flex gap-2">
-          <div className="relative flex-1 flex items-center">
-            <svg
-              viewBox="0 0 24 24"
-              className="w-5 h-5 text-[#00E5FF] absolute left-3.5 pointer-events-none"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
+        {/* Campo de Pesquisa com Lupa Clicável (Sem botão "PROCURAR") */}
+        {!isFavoritesManagerOpen && (
+          <form onSubmit={handleSearchSubmit} className="relative flex items-center">
+            <button
+              type="button"
+              onClick={() => void executeExplicitSearch()}
+              disabled={isSearching}
+              aria-label="Pesquisar destino"
+              title="Pesquisar"
+              className="absolute left-2 w-10 h-10 rounded-xl bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/50 text-[#00E5FF] flex items-center justify-center active:scale-90 transition-all z-10"
             >
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
+              {isSearching ? (
+                <span className="text-xs font-black animate-pulse">...</span>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              )}
+            </button>
+
             <input
               ref={searchInputRef}
               type="search"
@@ -617,8 +1016,6 @@ export const WazeDestinationBottomSheet: React.FC<
               spellCheck={false}
               value={searchQuery}
               onFocus={() => {
-                // Se estava na prévia de rota e o utilizador tocou na caixa para escrever nova morada,
-                // volta automaticamente para a lista de pesquisa/resultados!
                 if (selectedDestination) {
                   setSelectedDestination(null);
                   setRouteOptions([]);
@@ -631,9 +1028,10 @@ export const WazeDestinationBottomSheet: React.FC<
                 }
                 setSearchQuery(e.target.value);
               }}
-              placeholder="Escreve morada, rua ou local..."
-              className="w-full min-h-[54px] pl-11 pr-10 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF] text-[16px] font-bold text-white placeholder-slate-400 outline-none"
+              placeholder="Destino? Escreve morada, rua ou local..."
+              className="w-full min-h-[54px] pl-14 pr-11 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF] text-[16px] font-bold text-white placeholder-slate-400 outline-none"
             />
+
             {searchQuery && (
               <button
                 type="button"
@@ -648,22 +1046,12 @@ export const WazeDestinationBottomSheet: React.FC<
                 ✕
               </button>
             )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={isSearching}
-            className="min-w-[88px] min-h-[54px] px-4 rounded-2xl bg-[#00E5FF] hover:bg-cyan-300 text-[#0A0E14] font-black text-xs uppercase tracking-wider active:scale-95 transition-all shrink-0"
-          >
-            {isSearching ? '...' : 'PROCURAR'}
-          </button>
-        </form>
+          </form>
+        )}
       </div>
 
-      {/* Corpo com Scroll Vertical Nativo (Android + iOS): Resultados / Favoritos + Últimos Movimentos */}
-      <div
-        className="flex-1 px-3.5 sm:px-5 pt-3.5 pb-24 space-y-4"
-      >
+      {/* Corpo com Scroll Vertical Nativo */}
+      <div className="flex-1 px-3.5 sm:px-5 pt-3.5 pb-28 space-y-4">
         {selectedDestination ? (
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-[#00E5FF]/60 flex items-center justify-between gap-3">
@@ -684,11 +1072,12 @@ export const WazeDestinationBottomSheet: React.FC<
                 aria-label="Guardar favorito"
                 className="min-w-[52px] min-h-[52px] rounded-2xl bg-[#0A0E14] border border-slate-700 text-xl text-amber-400 flex items-center justify-center active:scale-90 transition-transform"
               >
-                {selectedDestination.isFavorite ? '★' : '☆'}
+                {places.some((p) => p.id === selectedDestination.id && p.isFavorite)
+                  ? '★'
+                  : '☆'}
               </button>
             </div>
 
-            {/* Perfis Explícitos de Motociclo */}
             <div className="space-y-2">
               <span className="block text-xs font-extrabold uppercase tracking-wider text-slate-400">
                 Perfil de Trajeto
@@ -714,7 +1103,6 @@ export const WazeDestinationBottomSheet: React.FC<
               </div>
             </div>
 
-            {/* Rotas Calculadas */}
             <div className="space-y-2">
               <span className="block text-xs font-extrabold uppercase tracking-wider text-slate-400">
                 Rotas Disponíveis
@@ -777,113 +1165,216 @@ export const WazeDestinationBottomSheet: React.FC<
                 })}
             </div>
           </div>
+        ) : isFavoritesManagerOpen ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                ★ Destinos Favoritos ({orderedFavorites.length})
+              </span>
+              <span className="text-[11px] font-semibold text-slate-400">
+                Edita etiquetas (Casa/Trabalho) ou elimina
+              </span>
+            </div>
+
+            {orderedFavorites.length === 0 ? (
+              <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800 text-xs font-semibold text-slate-300">
+                Ainda não tens destinos marcados como favoritos. Pesquisa uma morada ou adiciona a partir dos Recentes.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {orderedFavorites.map((fav) => {
+                  const isEditing = editingItemId === fav.id;
+                  const badgeIcon =
+                    fav.tag === 'CASA'
+                      ? '🏠'
+                      : fav.tag === 'TRABALHO'
+                        ? '💼'
+                        : '★';
+
+                  return (
+                    <div
+                      key={fav.id}
+                      className="rounded-2xl bg-[#111722] border border-slate-800 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectPlaceFromList(fav)}
+                          className="flex-1 min-w-0 text-left flex items-center gap-2.5"
+                        >
+                          <span className="w-9 h-9 rounded-xl bg-slate-800/90 flex items-center justify-center text-base shrink-0">
+                            {badgeIcon}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-black text-white truncate">
+                              {fav.name}
+                            </p>
+                            <p className="text-xs font-semibold text-slate-400 truncate">
+                              {fav.subtitle}
+                            </p>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isEditing
+                                ? setEditingItemId(null)
+                                : handleStartEditPlace(fav)
+                            }
+                            aria-label="Editar favorito"
+                            className="min-h-[42px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-black text-cyan-300 active:scale-95"
+                          >
+                            {isEditing ? 'Cancelar' : 'Editar'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFavoritePlace(fav.id)}
+                            aria-label="Eliminar favorito"
+                            className="min-h-[42px] px-3 rounded-xl bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/40 text-xs font-black text-rose-300 active:scale-95"
+                          >
+                            Eliminar
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className="pt-2.5 border-t border-slate-800 space-y-2.5">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                { id: 'CASA', label: '🏠 Casa' },
+                                { id: 'TRABALHO', label: '💼 Trabalho' },
+                                { id: 'FAVORITO', label: '★ Favorito' },
+                              ] as Array<{ id: FavoritePresetTag; label: string }>
+                            ).map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => {
+                                  setEditingTagDraft(t.id);
+                                  if (t.id === 'CASA') setEditingNameDraft('Casa');
+                                  else if (t.id === 'TRABALHO')
+                                    setEditingNameDraft('Trabalho');
+                                }}
+                                className={`min-h-[40px] rounded-xl border text-xs font-black ${
+                                  editingTagDraft === t.id
+                                    ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-cyan-200'
+                                    : 'bg-[#0A0E14] border-slate-700 text-slate-300'
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={editingNameDraft}
+                              onChange={(e) => setEditingNameDraft(e.target.value)}
+                              placeholder="Nome personalizado..."
+                              className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-sm font-bold text-white outline-none focus:border-[#00E5FF]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditedPlace(fav)}
+                              className="min-h-[44px] px-4 rounded-xl bg-emerald-500 text-[#0A0E14] font-black text-xs uppercase active:scale-95"
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         ) : (
           <>
-            {/* Secção 1: Resultados da Pesquisa ou Favoritos */}
-            <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                  {searchQuery.trim()
-                    ? `🔍 Resultados para "${searchQuery.trim()}"`
-                    : '★ Favoritos'}
-                </span>
-                {isSearching && (
-                  <span className="text-[11px] font-bold text-[#00E5FF]">
-                    A procurar...
+            {!searchQuery.trim() && (
+              <>
+                {renderCategoryActionButtons(false)}
+                {renderHorizontalFavoritesStrip()}
+              </>
+            )}
+
+            {searchQuery.trim() && (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    🔍 Resultados para "{searchQuery.trim()}"
                   </span>
-                )}
-              </div>
-
-              {places.length === 0 && !isSearching ? (
-                <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800 text-xs font-semibold text-slate-300">
-                  Nenhum resultado encontrado para "{searchQuery}". Tenta outra
-                  morada ou localidade.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {!searchQuery.trim() && onStartFreeRide && (
-                    <div className="rounded-2xl bg-[#111722] border border-emerald-500/40 hover:border-emerald-400/70 flex items-center justify-between gap-2 overflow-hidden">
-                      <button
-                        type="button"
-                        onTouchStart={() => {
-                          touchMoveFlagRef.current = false;
-                        }}
-                        onTouchMove={() => {
-                          touchMoveFlagRef.current = true;
-                        }}
-                        onTouchEnd={() => {
-                          if (!touchMoveFlagRef.current) {
-                            setExpandedState(false);
-                            onStartFreeRide();
-                          }
-                        }}
-                        onClick={() => {
-                          setExpandedState(false);
-                          onStartFreeRide();
-                        }}
-                        className="flex-1 min-h-[56px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/80 cursor-pointer touch-manipulation"
-                      >
-                        <p className="text-sm font-black text-emerald-300 truncate">
-                          Ride Free
-                        </p>
-                        <p className="text-xs font-semibold text-slate-400 truncate">
-                          Condução livre · Cockpit + BlackBox
-                        </p>
-                      </button>
-                      <span className="min-w-[50px] min-h-[54px] flex items-center justify-center text-base text-emerald-400 select-none">
-                        🏍️
-                      </span>
-                    </div>
+                  {isSearching && (
+                    <span className="text-[11px] font-bold text-[#00E5FF]">
+                      A procurar...
+                    </span>
                   )}
-                  {places.map((place) => (
-                    <div
-                      key={place.id}
-                      className="rounded-2xl bg-[#111722] border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2 overflow-hidden"
-                    >
-                      <button
-                        type="button"
-                        onTouchStart={() => {
-                          touchMoveFlagRef.current = false;
-                        }}
-                        onTouchMove={() => {
-                          touchMoveFlagRef.current = true;
-                        }}
-                        onTouchEnd={() => {
-                          if (!touchMoveFlagRef.current) {
-                            handleSelectPlaceFromList(place);
-                          }
-                        }}
-                        onClick={() => handleSelectPlaceFromList(place)}
-                        className="flex-1 min-h-[56px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/80 cursor-pointer touch-manipulation"
-                      >
-                        <p className="text-sm font-black text-white truncate">
-                          {place.name}
-                        </p>
-                        <p className="text-xs font-semibold text-slate-400 truncate">
-                          {place.subtitle}
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFavorite(place)}
-                        aria-label="Guardar favorito"
-                        className="min-w-[50px] min-h-[54px] flex items-center justify-center text-lg text-amber-400 active:scale-90 transition-transform"
-                      >
-                        {place.isFavorite ? '★' : '☆'}
-                      </button>
-                    </div>
-                  ))}
                 </div>
-              )}
-            </section>
 
-            {/* Secção 2: Recentes / Últimos Movimentos */}
+                {places.length === 0 && !isSearching ? (
+                  <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800 text-xs font-semibold text-slate-300">
+                    Nenhum resultado encontrado para "{searchQuery}". Tenta outra
+                    morada ou localidade.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {places.map((place) => {
+                      const isFav = Boolean(place.isFavorite);
+                      return (
+                        <div
+                          key={place.id}
+                          className="rounded-2xl bg-[#111722] border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-2 overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onTouchStart={() => {
+                              touchMoveFlagRef.current = false;
+                            }}
+                            onTouchMove={() => {
+                              touchMoveFlagRef.current = true;
+                            }}
+                            onTouchEnd={() => {
+                              if (!touchMoveFlagRef.current) {
+                                handleSelectPlaceFromList(place);
+                              }
+                            }}
+                            onClick={() => handleSelectPlaceFromList(place)}
+                            className="flex-1 min-h-[56px] px-3.5 py-2 text-left min-w-0 active:bg-slate-800/80 cursor-pointer touch-manipulation"
+                          >
+                            <p className="text-sm font-black text-white truncate">
+                              {place.name}
+                            </p>
+                            <p className="text-xs font-semibold text-slate-400 truncate">
+                              {place.subtitle}
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFavorite(place)}
+                            aria-label="Guardar favorito"
+                            className="min-w-[50px] min-h-[54px] flex items-center justify-center text-lg text-amber-400 active:scale-90 transition-transform"
+                          >
+                            {isFav ? '★' : '☆'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
             {!searchQuery.trim() && (
               <section className="space-y-2 pt-2 border-t border-slate-800/90">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black uppercase tracking-wider text-slate-300">
-                    🕒 Recentes · Últimos Movimentos
+                    🕒 Recentes
                   </span>
                   <span className="text-[11px] font-bold text-slate-500">
                     {recentMovements.length} registos
@@ -892,42 +1383,158 @@ export const WazeDestinationBottomSheet: React.FC<
 
                 {recentMovements.length === 0 ? (
                   <div className="p-4 rounded-2xl bg-[#111722]/70 border border-slate-800/80 text-xs font-semibold text-slate-400">
-                    Os teus últimos destinos e viagens aparecerão aqui
-                    automaticamente assim que iniciares uma rota.
+                    Os teus últimos destinos aparecerão aqui automaticamente assim que iniciares uma rota.
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {recentMovements.map((recent) => (
-                      <button
-                        key={`${recent.id}_${recent.lastVisitedIso}`}
-                        type="button"
-                        onTouchStart={() => {
-                          touchMoveFlagRef.current = false;
-                        }}
-                        onTouchMove={() => {
-                          touchMoveFlagRef.current = true;
-                        }}
-                        onTouchEnd={() => {
-                          if (!touchMoveFlagRef.current) {
-                            handleSelectPlaceFromList(recent);
-                          }
-                        }}
-                        onClick={() => handleSelectPlaceFromList(recent)}
-                        className="w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl bg-[#111722] hover:bg-slate-800/80 border border-slate-800 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-all cursor-pointer touch-manipulation"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-black text-white truncate">
-                            {recent.name}
-                          </p>
-                          <p className="text-xs font-semibold text-slate-400 truncate">
-                            {recent.subtitle}
-                          </p>
+                    {recentMovements.map((recent) => {
+                      const isFav = places.some(
+                        (p) => p.id === recent.id && p.isFavorite
+                      );
+                      const isMenuOpen = openRecentMenuId === recent.id;
+                      const isEditing = editingItemId === recent.id;
+
+                      return (
+                        <div
+                          key={`${recent.id}_${recent.lastVisitedIso}`}
+                          className="rounded-2xl bg-[#111722] border border-slate-800 overflow-hidden"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onTouchStart={() => {
+                                touchMoveFlagRef.current = false;
+                              }}
+                              onTouchMove={() => {
+                                touchMoveFlagRef.current = true;
+                              }}
+                              onTouchEnd={() => {
+                                if (!touchMoveFlagRef.current) {
+                                  handleSelectPlaceFromList(recent);
+                                }
+                              }}
+                              onClick={() => handleSelectPlaceFromList(recent)}
+                              className="flex-1 min-h-[56px] px-3.5 py-2.5 text-left min-w-0 active:bg-slate-800/80 cursor-pointer touch-manipulation"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                {isFav && (
+                                  <span className="text-amber-400 text-xs shrink-0">
+                                    ★
+                                  </span>
+                                )}
+                                <p className="text-sm font-black text-white truncate">
+                                  {recent.name}
+                                </p>
+                              </div>
+                              <p className="text-xs font-semibold text-slate-400 truncate">
+                                {recent.subtitle} ·{' '}
+                                <span className="text-cyan-300">
+                                  {formatRelativeTimePt(recent.lastVisitedIso)}
+                                </span>
+                              </p>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenRecentMenuId(isMenuOpen ? null : recent.id)
+                              }
+                              aria-label="Opções do destino recente"
+                              className={`min-w-[52px] min-h-[56px] px-2 flex flex-col items-center justify-center gap-0.5 border-l border-slate-800 transition-colors ${
+                                isMenuOpen
+                                  ? 'bg-[#00E5FF] text-[#0A0E14]'
+                                  : 'bg-[#161F30]/70 text-cyan-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              <span className="text-base font-black leading-none">
+                                ⋮
+                              </span>
+                              <span className="text-[9px] font-black uppercase">
+                                Opções
+                              </span>
+                            </button>
+                          </div>
+
+                          {isMenuOpen && (
+                            <div className="px-3 py-2.5 bg-[#0A0E14] border-t border-slate-800 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleToggleFavorite(recent);
+                                  setOpenRecentMenuId(null);
+                                }}
+                                className="min-h-[40px] px-3 rounded-xl bg-amber-500/20 border border-amber-400/50 text-xs font-black text-amber-200 active:scale-95"
+                              >
+                                {isFav
+                                  ? '★ Remover dos Favoritos'
+                                  : '★ Juntar aos Favoritos'}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleToggleFavorite(recent, 'CASA');
+                                  setOpenRecentMenuId(null);
+                                }}
+                                className="min-h-[40px] px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-xs font-black text-cyan-200 active:scale-95"
+                              >
+                                🏠 Definir Casa
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleToggleFavorite(recent, 'TRABALHO');
+                                  setOpenRecentMenuId(null);
+                                }}
+                                className="min-h-[40px] px-3 rounded-xl bg-indigo-500/15 border border-indigo-400/40 text-xs font-black text-indigo-200 active:scale-95"
+                              >
+                                💼 Definir Trabalho
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditPlace(recent)}
+                                className="min-h-[40px] px-3 rounded-xl bg-slate-800 text-xs font-black text-white active:scale-95"
+                              >
+                                ✏️ Editar Nome
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveRecentItem(recent.id)}
+                                className="min-h-[40px] px-3 rounded-xl bg-rose-950/70 border border-rose-500/40 text-xs font-black text-rose-300 active:scale-95"
+                              >
+                                Apagar
+                              </button>
+                            </div>
+                          )}
+
+                          {isEditing && (
+                            <div className="px-3 py-2.5 bg-[#0A0E14] border-t border-slate-800 space-y-2">
+                              <div className="flex gap-2">
+                                <input
+                                  type="text"
+                                  value={editingNameDraft}
+                                  onChange={(e) =>
+                                    setEditingNameDraft(e.target.value)
+                                  }
+                                  placeholder="Novo nome para este destino..."
+                                  className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#111722] border border-slate-700 text-sm font-bold text-white outline-none focus:border-[#00E5FF]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditedPlace(recent)}
+                                  className="min-h-[42px] px-4 rounded-xl bg-emerald-500 text-[#0A0E14] font-black text-xs uppercase active:scale-95"
+                                >
+                                  Guardar
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        <span className="text-[11px] font-extrabold text-cyan-300 shrink-0">
-                          {formatRelativeTimePt(recent.lastVisitedIso)}
-                        </span>
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -938,21 +1545,20 @@ export const WazeDestinationBottomSheet: React.FC<
 
       {/* Rodapé Sticky de Arranque quando há destino selecionado */}
       {selectedDestination && (
-        <div className="sticky bottom-0 z-20 p-3.5 sm:p-4 bg-[#111722]/98 backdrop-blur-md border-t border-slate-800 shrink-0">
+        <div className="sticky bottom-0 z-20 p-3.5 sm:px-5 border-t border-slate-800 bg-[#0A0E14]/95 backdrop-blur-md shrink-0">
           <button
             type="button"
             disabled={!activeOption || isCalculatingRoutes}
             onClick={() => {
-              if (activeOption && selectedDestination) {
-                const updatedRecents = persistRecentMovement(selectedDestination);
-                setRecentMovements(updatedRecents);
-                onStartRoute(activeOption);
-                setExpandedState(false);
-              }
+              if (!activeOption) return;
+              const updatedRecents = persistRecentMovement(selectedDestination);
+              setRecentMovements(updatedRecents);
+              setExpandedState(false);
+              onStartRoute(activeOption);
             }}
-            className="w-full min-h-[58px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-[#0A0E14] font-black text-base uppercase tracking-wider shadow-[0_0_25px_rgba(16,185,129,0.35)] active:scale-[0.99] transition-all"
+            className="w-full min-h-[58px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0A0E14] font-black text-base tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.4)] active:scale-[0.98] transition-all"
           >
-            🧭 ARRANCAR NAVEGAÇÃO
+            INICIAR NAVEGAÇÃO →
           </button>
         </div>
       )}
