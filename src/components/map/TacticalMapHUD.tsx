@@ -1493,19 +1493,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         {/* HUD SUPERIOR DO MAPA */}
         <header className="p-2.5 sm:p-4 space-y-2 pointer-events-none">
           <div className="flex items-start justify-end gap-2">
-            {/* Direita: Botão Lado Horizontal (ESQ/DIR) + Vista + Áudio + Definições + Sair */}
+            {/* Direita: Vista + Áudio + Definições + Sair */}
             <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-              <button
-                type="button"
-                onClick={handleToggleLandscapeSide}
-                aria-label="Alternar lado do painel na horizontal"
-                title="Alternar painel lateral Esquerda / Direita"
-                className="hidden landscape:flex min-w-[56px] min-h-[48px] px-2.5 rounded-2xl bg-[#0D131D]/95 hover:bg-slate-800 border-2 border-slate-700 text-cyan-300 font-black text-[10px] uppercase tracking-wider flex-col items-center justify-center leading-tight active:scale-95 transition-all shadow-lg"
-              >
-                <span className="text-[8px] text-slate-400">PAINEL</span>
-                <span>{isLeftSide ? '◀ ESQ' : 'DIR ▶'}</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => setIsViewMenuOpen((prev) => !prev)}
