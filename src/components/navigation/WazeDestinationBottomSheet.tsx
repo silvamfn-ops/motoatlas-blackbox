@@ -549,15 +549,16 @@ export const WazeDestinationBottomSheet: React.FC<
             : undefined,
         transition:
           expandedDragOffsetY === 0 ? 'transform 180ms ease-out' : 'none',
+        WebkitOverflowScrolling: 'touch',
       }}
-      className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col overflow-hidden overscroll-none select-auto pointer-events-auto"
+      className="fixed inset-0 z-50 w-full h-[100dvh] max-h-[100dvh] bg-[#0A0E14] text-white flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain select-auto pointer-events-auto"
     >
-      {/* Topo Fixo (arrastar para baixo fecha a aba): Botão Voltar ao Mapa + Campo de Escrita Direto */}
+      {/* Topo Fixo Sticky (arrastar para baixo fecha a aba): Botão Voltar ao Mapa + Campo de Escrita Direto */}
       <div
         onTouchStart={handleExpandedHeaderTouchStart}
         onTouchMove={handleExpandedHeaderTouchMove}
         onTouchEnd={handleExpandedHeaderTouchEnd}
-        className="px-3.5 sm:px-5 pt-2 pb-3 bg-[#111722] border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg touch-none"
+        className="sticky top-0 z-20 px-3.5 sm:px-5 pt-2 pb-3 bg-[#111722]/98 backdrop-blur-md border-b border-slate-800 space-y-2.5 shrink-0 shadow-lg"
       >
         <div className="w-full flex justify-center pb-0.5">
           <span className="w-12 h-1.5 rounded-full bg-slate-500/80" />
@@ -659,10 +660,9 @@ export const WazeDestinationBottomSheet: React.FC<
         </form>
       </div>
 
-      {/* Corpo com Scroll Vertical: Resultados / Favoritos + Últimos Movimentos */}
+      {/* Corpo com Scroll Vertical Nativo (Android + iOS): Resultados / Favoritos + Últimos Movimentos */}
       <div
-        style={{ WebkitOverflowScrolling: 'touch' }}
-        className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-y-contain px-3.5 sm:px-5 py-3.5 space-y-4"
+        className="flex-1 px-3.5 sm:px-5 pt-3.5 pb-24 space-y-4"
       >
         {selectedDestination ? (
           <div className="space-y-4">
@@ -936,9 +936,9 @@ export const WazeDestinationBottomSheet: React.FC<
         )}
       </div>
 
-      {/* Rodapé Fixo de Arranque quando há destino selecionado */}
+      {/* Rodapé Sticky de Arranque quando há destino selecionado */}
       {selectedDestination && (
-        <div className="p-3.5 sm:p-4 bg-[#111722] border-t border-slate-800 shrink-0">
+        <div className="sticky bottom-0 z-20 p-3.5 sm:p-4 bg-[#111722]/98 backdrop-blur-md border-t border-slate-800 shrink-0">
           <button
             type="button"
             disabled={!activeOption || isCalculatingRoutes}

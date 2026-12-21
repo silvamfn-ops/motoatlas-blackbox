@@ -94,11 +94,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   return (
     <div
-      className="min-h-screen w-full flex flex-col text-white select-none"
-      style={{ backgroundColor: '#0A0E14' }}
+      className="fixed inset-0 z-40 h-[100dvh] max-h-[100dvh] w-full flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain text-white select-auto"
+      style={{ backgroundColor: '#0A0E14', WebkitOverflowScrolling: 'touch' }}
     >
       {/* Cabeçalho Fixo de Alto Contraste */}
-      <header className="sticky top-0 z-30 px-4 pt-4 pb-3 bg-[#0A0E14]/95 backdrop-blur border-b border-slate-800">
+      <header className="sticky top-0 z-30 px-4 pt-4 pb-3 bg-[#0A0E14]/95 backdrop-blur border-b border-slate-800 shrink-0">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {onBack && (
@@ -159,7 +159,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </header>
 
       {/* Conteúdo do Separador Ativo */}
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-5 pb-12">
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-5 pb-28">
         {loading ? (
           <div className="py-16 text-center text-sm font-bold text-slate-400">
             A carregar configurações do IndexedDB...

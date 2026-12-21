@@ -1193,7 +1193,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   return (
     <div
-      className={`relative w-full h-[100dvh] overflow-hidden overscroll-none text-white select-none flex flex-col justify-between ${
+      className={`relative w-full h-[100dvh] overflow-hidden text-white flex flex-col justify-between ${
         isLeftSide ? 'landscape:flex-row-reverse' : 'landscape:flex-row'
       } landscape:items-stretch`}
       style={{
