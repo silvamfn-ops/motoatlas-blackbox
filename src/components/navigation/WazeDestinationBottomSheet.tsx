@@ -310,28 +310,30 @@ export const WazeDestinationBottomSheet: React.FC<
   // ============================================================================
   if (!isExpanded) {
     const firstRecent = recentMovements[0] ?? places[0] ?? null;
+    const landscapeRecentList =
+      recentMovements.length > 0 ? recentMovements.slice(0, 3) : places.slice(0, 2);
 
     return (
       <div
         onClick={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
-        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-between landscape:py-3.5`}
+        className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-2.5 space-y-2 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto`}
       >
-        {/* Pega visual */}
+        {/* Pega visual (visível em Portrait; discreta em Landscape) */}
         <button
           type="button"
           onClick={handleExpandFromCollapsed}
           aria-label="Expandir pesquisa de destino"
-          className="w-full flex flex-col items-center justify-center py-0.5 active:opacity-80"
+          className="w-full flex flex-col items-center justify-center py-0.5 landscape:hidden active:opacity-80"
         >
           <span className="w-11 h-1.5 rounded-full bg-slate-500/80" />
         </button>
 
-        {/* Barra de Pesquisa Estilo Waze ("Para onde vamos?") */}
+        {/* 1. Barra de Pesquisa Estilo Waze ("Para onde vamos?") — Encostada ao topo em Landscape */}
         <button
           type="button"
           onClick={handleExpandFromCollapsed}
-          className="w-full min-h-[52px] px-4 rounded-2xl bg-[#161F30] hover:bg-[#1C273C] border-2 border-[#00E5FF]/60 flex items-center gap-3 text-left shadow-inner active:scale-[0.99] transition-all"
+          className="w-full min-h-[52px] px-4 rounded-2xl bg-[#161F30] hover:bg-[#1C273C] border-2 border-[#00E5FF]/60 flex items-center gap-3 text-left shadow-inner active:scale-[0.99] transition-all shrink-0"
         >
           <svg
             viewBox="0 0 24 24"
@@ -345,7 +347,7 @@ export const WazeDestinationBottomSheet: React.FC<
             <circle cx="11" cy="11" r="8" />
             <line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
-          <span className="flex-1 text-base font-black text-slate-100 truncate">
+          <span className="flex-1 text-base landscape:text-sm font-black text-slate-100 truncate">
             Para onde vamos?
           </span>
           <span className="px-2 py-0.5 rounded-lg bg-[#00E5FF]/15 text-[#00E5FF] text-[10px] font-black uppercase tracking-wider shrink-0">
@@ -353,46 +355,53 @@ export const WazeDestinationBottomSheet: React.FC<
           </span>
         </button>
 
-        {/* Linha Horizontal de Atalhos Rápidos de Favoritos (Ride Free em 1.º lugar fixo) */}
+        {/* 2. Favoritos (Ride Free em 1.º lugar fixo + Favoritos guardados) */}
         {(onStartFreeRide || quickFavorites.length > 0) && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-            {onStartFreeRide && (
-              <button
-                type="button"
-                onClick={() => {
-                  setExpandedState(false);
-                  onStartFreeRide();
-                }}
-                className="min-h-[48px] px-3.5 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-emerald-500/45 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
-              >
-                <span className="text-emerald-400 text-sm leading-none">🏍️</span>
-                <span className="text-xs font-black text-emerald-200 whitespace-nowrap">
-                  Ride Free
-                </span>
-              </button>
-            )}
-            {quickFavorites.map((fav) => (
-              <button
-                key={fav.id}
-                type="button"
-                onClick={() => handleQuickSelectPlace(fav)}
-                className="min-h-[48px] px-3.5 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-slate-700/90 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
-              >
-                <span className="text-amber-400 text-sm">★</span>
-                <span className="text-xs font-black text-white whitespace-nowrap max-w-[140px] truncate">
-                  {fav.name}
-                </span>
-              </button>
-            ))}
+          <div className="space-y-1.5 shrink-0">
+            <div className="hidden landscape:flex items-center justify-between px-0.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300/90">
+                ★ Favoritos
+              </span>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 landscape:flex-wrap landscape:overflow-visible">
+              {onStartFreeRide && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandedState(false);
+                    onStartFreeRide();
+                  }}
+                  className="min-h-[48px] landscape:min-h-[42px] px-3.5 landscape:px-3 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-emerald-500/45 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
+                >
+                  <span className="text-emerald-400 text-sm leading-none">🏍️</span>
+                  <span className="text-xs font-black text-emerald-200 whitespace-nowrap">
+                    Ride Free
+                  </span>
+                </button>
+              )}
+              {quickFavorites.map((fav) => (
+                <button
+                  key={fav.id}
+                  type="button"
+                  onClick={() => handleQuickSelectPlace(fav)}
+                  className="min-h-[48px] landscape:min-h-[42px] px-3.5 landscape:px-3 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-slate-700/90 flex items-center gap-2 shrink-0 active:scale-95 transition-all"
+                >
+                  <span className="text-amber-400 text-sm">★</span>
+                  <span className="text-xs font-black text-white whitespace-nowrap max-w-[140px] truncate">
+                    {fav.name}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
-        {/* Prévia da Secção "Recentes" na margem inferior da aba */}
+        {/* 3. Recentes: Compacto em Portrait | Lista direta logo abaixo dos Favoritos em Landscape */}
         {firstRecent && (
           <button
             type="button"
             onClick={() => handleQuickSelectPlace(firstRecent)}
-            className="w-full pt-1.5 border-t border-slate-800/90 flex items-center justify-between gap-2 text-left active:opacity-80"
+            className="w-full pt-1.5 border-t border-slate-800/90 flex landscape:hidden items-center justify-between gap-2 text-left active:opacity-80"
           >
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0">
@@ -406,6 +415,41 @@ export const WazeDestinationBottomSheet: React.FC<
               Ver todos ↑
             </span>
           </button>
+        )}
+
+        {landscapeRecentList.length > 0 && (
+          <div className="hidden landscape:flex landscape:flex-col landscape:gap-1.5 pt-2 border-t border-slate-800/90 flex-1 min-h-0">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                🕒 Recentes
+              </span>
+              <button
+                type="button"
+                onClick={handleExpandFromCollapsed}
+                className="text-[10px] font-black text-[#00E5FF] active:opacity-80"
+              >
+                Ver todos ↑
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1.5 overflow-y-auto">
+              {landscapeRecentList.map((item) => (
+                <button
+                  key={`land_${item.id}`}
+                  type="button"
+                  onClick={() => handleQuickSelectPlace(item)}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-xl bg-[#131B2A]/90 hover:bg-slate-800 border border-slate-800 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-all"
+                >
+                  <span className="text-xs font-bold text-slate-100 truncate">
+                    {item.name}
+                  </span>
+                  <span className="text-[10px] font-black text-cyan-300 shrink-0">
+                    Ir →
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     );

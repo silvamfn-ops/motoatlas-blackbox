@@ -1207,26 +1207,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       <div className="relative z-20 flex-1 flex flex-col justify-between pointer-events-none min-w-0">
         {/* HUD SUPERIOR DO MAPA */}
         <header className="p-2.5 sm:p-4 space-y-2 pointer-events-none">
-          <div className="flex items-start justify-between gap-2">
-            {/* Esquerda: Telemetria compacta + Radares/ANSR */}
-            <div className="flex flex-col gap-1 pointer-events-auto">
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#0D131D]/90 border border-slate-700/90 backdrop-blur text-[11px] font-extrabold">
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    displayedAccuracy !== null && displayedAccuracy <= 25
-                      ? 'bg-emerald-400'
-                      : 'bg-amber-400'
-                  }`}
-                />
-                <span className="text-amber-300">{activePreset.shortLabel}</span>
-                <span className="text-slate-600">|</span>
-                <span className="text-cyan-300">
-                  {radarsCount} Radares · {ansrCount} ANSR
-                </span>
-              </div>
-            </div>
-
-            {/* Direita: Botão Lado Horizontal (ESQ/DIR) + Vista + Áudio + Definições */}
+          <div className="flex items-start justify-end gap-2">
+            {/* Direita: Botão Lado Horizontal (ESQ/DIR) + Vista + Áudio + Definições + Sair */}
             <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
               <button
                 type="button"
