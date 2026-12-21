@@ -72,8 +72,50 @@ const DEFAULT_LISBON_COORDS: [number, number] = [-9.3389, 38.7812]; // Rinchoa /
 const MAP_VIEW_MODE_STORAGE_KEY = 'motoatlas3_map_view_mode_v1';
 const MAP_ORIENTATION_STORAGE_KEY = 'motoatlas3_map_orientation_v1';
 const HUD_LANDSCAPE_SIDE_STORAGE_KEY = 'motoatlas3_hud_landscape_side_v1';
+const SCREEN_LAYOUT_ORIENTATION_STORAGE_KEY = 'motoatlas3_screen_layout_orientation_v1';
 
 export type HudLandscapeSide = 'LEFT' | 'RIGHT';
+export type SavedScreenOrientation = 'LANDSCAPE' | 'PORTRAIT';
+
+function detectCurrentScreenOrientation(): SavedScreenOrientation {
+  if (typeof window === 'undefined') return 'LANDSCAPE';
+  return window.innerWidth > window.innerHeight ? 'LANDSCAPE' : 'PORTRAIT';
+}
+
+function loadSavedScreenOrientation(): SavedScreenOrientation {
+  try {
+    const raw = window.localStorage.getItem(SCREEN_LAYOUT_ORIENTATION_STORAGE_KEY);
+    if (raw === 'LANDSCAPE' || raw === 'PORTRAIT') return raw;
+  } catch {
+    // ignora
+  }
+  return detectCurrentScreenOrientation();
+}
+
+function persistScreenOrientation(orientation: SavedScreenOrientation): void {
+  try {
+    window.localStorage.setItem(SCREEN_LAYOUT_ORIENTATION_STORAGE_KEY, orientation);
+  } catch {
+    // ignora
+  }
+}
+
+async function tryApplyNativeOrientationLock(
+  target: SavedScreenOrientation
+): Promise<boolean> {
+  try {
+    const orientApi = (window.screen as unknown as {
+      orientation?: { lock?: (mode: string) => Promise<void> };
+    })?.orientation;
+    if (orientApi && typeof orientApi.lock === 'function') {
+      await orientApi.lock(target === 'LANDSCAPE' ? 'landscape' : 'portrait');
+      return true;
+    }
+  } catch {
+    // Safari iOS 15.8.8 não suporta screen.orientation.lock()
+  }
+  return false;
+}
 
 function loadSavedLandscapeSide(): HudLandscapeSide {
   try {
@@ -244,6 +286,34 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const [hudLandscapeSide, setHudLandscapeSide] = useState<HudLandscapeSide>(() =>
     loadSavedLandscapeSide()
   );
+  const [preferredScreenOrientation, setPreferredScreenOrientation] =
+    useState<SavedScreenOrientation>(() => loadSavedScreenOrientation());
+  const [physicalOrientation, setPhysicalOrientation] =
+    useState<SavedScreenOrientation>(() => detectCurrentScreenOrientation());
+
+  // Ao iniciar a app, recupera a última orientação (Vertical/Horizontal) em que foi encerrada
+  useEffect(() => {
+    const saved = loadSavedScreenOrientation();
+    setPreferredScreenOrientation(saved);
+    void tryApplyNativeOrientationLock(saved);
+
+    const handleViewportChange = () => {
+      const current = detectCurrentScreenOrientation();
+      setPhysicalOrientation(current);
+      persistScreenOrientation(current);
+      setPreferredScreenOrientation(current);
+      window.setTimeout(() => {
+        mapInstanceRef.current?.resize();
+      }, 120);
+    };
+
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('orientationchange', handleViewportChange);
+    return () => {
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('orientationchange', handleViewportChange);
+    };
+  }, []);
   const hudLandscapeSideRef = useRef<HudLandscapeSide>(hudLandscapeSide);
   hudLandscapeSideRef.current = hudLandscapeSide;
 
@@ -1203,6 +1273,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   };
 
   const performAppExit = async () => {
+    persistScreenOrientation(detectCurrentScreenOrientation());
     setIsExitConfirmOpen(false);
     routeAbortControllerRef.current?.abort();
     navigationEngine.stopRoute();
@@ -1383,16 +1454,37 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   }, [localSettings.rider.preferredRouteProfile]);
 
   const isLeftSide = hudLandscapeSide === 'LEFT';
+  const needsHighContrastHud = isDayMode || viewMode === 'CARTA_MILITAR';
+  const isOrientationMismatchOnIos =
+    preferredScreenOrientation === 'LANDSCAPE' &&
+    physicalOrientation === 'PORTRAIT';
 
   return (
     <div
       className={`relative w-full h-[100dvh] overflow-hidden text-white flex flex-col justify-between ${
         isLeftSide ? 'landscape:flex-row-reverse' : 'landscape:flex-row'
-      } landscape:items-stretch`}
+      } landscape:items-stretch ${
+        needsHighContrastHud ? 'motoatlas-day-high-contrast' : ''
+      }`}
       style={{
         backgroundColor: '#0A0E14',
       }}
     >
+      {/* CSS de alto contraste para Modo Dia / Carta Militar: garante leitura nítida sob sol direto */}
+      {needsHighContrastHud && (
+        <style>{`
+          .motoatlas-day-high-contrast aside > div > div,
+          .motoatlas-day-high-contrast aside > div > section,
+          .motoatlas-day-high-contrast aside [class*="bg-[#"],
+          .motoatlas-day-high-contrast header [class*="bg-[#"],
+          .motoatlas-day-high-contrast [class*="backdrop-blur"] {
+            background-color: rgba(9, 13, 22, 0.96) !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65) !important;
+          }
+        `}</style>
+      )}
       {/* Canvas MapLibre GL Vetorial (.pmtiles offline) */}
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
@@ -1547,6 +1639,24 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                 className="min-h-[38px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-black text-slate-100 shrink-0 active:scale-95"
               >
                 Fechar ✕
+              </button>
+            </div>
+          )}
+
+          {isOrientationMismatchOnIos && (
+            <div className="mx-auto max-w-md pointer-events-auto px-3.5 py-2 rounded-2xl bg-[#090D16]/95 border border-amber-400/70 text-amber-200 shadow-xl flex items-center justify-between gap-2.5">
+              <span className="text-[11px] font-bold leading-snug">
+                Última sessão em Horizontal — roda o iPhone ou desbloqueia a rotação.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  persistScreenOrientation('PORTRAIT');
+                  setPreferredScreenOrientation('PORTRAIT');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-400/20 text-amber-300 text-[10px] font-black uppercase shrink-0"
+              >
+                Usar Vertical
               </button>
             </div>
           )}
@@ -1727,7 +1837,11 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         <div
           className={`absolute top-16 landscape:top-14 right-3 sm:right-4 ${
             isLeftSide ? 'landscape:right-4' : 'landscape:right-[322px]'
-          } z-30 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-74px)] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5 landscape:space-y-1.5`}
+          } z-30 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-74px)] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl ${
+            needsHighContrastHud
+              ? 'bg-[#090D16] border-2 border-slate-600'
+              : 'bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl'
+          } p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5 landscape:space-y-1.5`}
         >
           <button
             type="button"
