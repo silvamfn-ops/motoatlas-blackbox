@@ -813,10 +813,7 @@ export const WazeDestinationBottomSheet: React.FC<
           </span>
         </button>
 
-        {/* 2. Botões Rápidos: Favoritos | Combustível | Parques | Oficinas */}
-        {renderCategoryActionButtons(true)}
-
-        {/* 3. Os Nossos Favoritos (Scroll Horizontal: Ride Free 1.º + Casa/Trabalho/Mais Usados) */}
+        {/* 2. Os Nossos Favoritos (Scroll Horizontal: Ride Free 1.º + Casa/Trabalho/Mais Usados) */}
         {renderHorizontalFavoritesStrip()}
 
         {/* 4. Recentes */}
@@ -924,14 +921,14 @@ export const WazeDestinationBottomSheet: React.FC<
           expandedDragOffsetY === 0 ? 'transform 180ms ease-out' : 'none',
         WebkitOverflowScrolling: 'touch',
       }}
-      className="fixed inset-x-0 bottom-0 top-[max(env(safe-area-inset-top),8px)] z-50 mx-auto w-full max-w-2xl rounded-t-[28px] bg-[#0D131E] border-t-2 border-x border-slate-700 shadow-[0_-16px_48px_rgba(0,0,0,0.92)] flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain pointer-events-auto"
+      className="fixed inset-0 z-50 w-full h-full bg-[#0D131E] flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain pointer-events-auto"
     >
       {/* Cabeçalho Sticky */}
       <div
         onTouchStart={handleExpandedHeaderTouchStart}
         onTouchMove={handleExpandedHeaderTouchMove}
         onTouchEnd={handleExpandedHeaderTouchEnd}
-        className="sticky top-0 z-20 px-3.5 sm:px-5 pt-2 pb-3 border-b border-slate-800 space-y-2.5 bg-[#0D131E]/95 backdrop-blur-md shrink-0"
+        className="sticky top-0 z-20 px-3.5 sm:px-5 pt-[max(env(safe-area-inset-top),10px)] pb-3 border-b border-slate-800 space-y-2.5 bg-[#0D131E]/95 backdrop-blur-md shrink-0"
       >
         <div className="w-full flex justify-center py-0.5 touch-none">
           <span className="w-12 h-1.5 rounded-full bg-slate-500/80" />
@@ -1051,7 +1048,7 @@ export const WazeDestinationBottomSheet: React.FC<
       </div>
 
       {/* Corpo com Scroll Vertical Nativo */}
-      <div className="flex-1 px-3.5 sm:px-5 pt-3.5 pb-28 space-y-4">
+      <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-5 pt-3.5 pb-28 space-y-4">
         {selectedDestination ? (
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-[#00E5FF]/60 flex items-center justify-between gap-3">
