@@ -330,6 +330,31 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     }
   }, [effectiveLeanAngle]);
 
+  // Sincroniza volume 3D e inclinação lateral da seta com a Vista do Mapa e o Lean Angle
+  useEffect(() => {
+    const markerEl = riderMarkerRef.current?.getElement();
+    if (!markerEl) return;
+
+    const baseEl = markerEl.querySelector('[data-puck-base]') as HTMLElement | null;
+    const arrowEl = markerEl.querySelector('[data-puck-arrow]') as HTMLElement | null;
+    if (!baseEl || !arrowEl) return;
+
+    const is3dView = viewMode === '3D_SIMPLES' || viewMode === 'BIRD_VIEW';
+    if (!is3dView) {
+      // Em 2D e Carta Militar mantém a seta plana
+      baseEl.style.transform = 'scale(1)';
+      arrowEl.style.transform = 'translateZ(0px) rotateX(0deg) rotateY(0deg)';
+      return;
+    }
+
+    const clampedLean = Math.max(-45, Math.min(45, effectiveLeanAngle || 0));
+    const tiltX = viewMode === 'BIRD_VIEW' ? -24 : -16;
+    const liftZ = viewMode === 'BIRD_VIEW' ? 10 : 6;
+
+    baseEl.style.transform = 'scale(1.06)';
+    arrowEl.style.transform = `translateZ(${liftZ}px) rotateX(${tiltX}deg) rotateY(${clampedLean}deg)`;
+  }, [viewMode, effectiveLeanAngle]);
+
   const isRouteNavigating = navSnapshot.status !== 'IDLE';
   const isCockpitActive = isRouteNavigating || isFreeRideActive;
 
@@ -631,15 +656,53 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       mapInstanceRef.current = map;
 
       const markerEl = document.createElement('div');
-      markerEl.className =
-        'w-12 h-12 rounded-full bg-cyan-400/20 border-2 border-[#00E5FF] flex items-center justify-center shadow-[0_0_28px_rgba(0,229,255,0.75)]';
+      markerEl.style.width = '54px';
+      markerEl.style.height = '54px';
+      markerEl.style.display = 'flex';
+      markerEl.style.alignItems = 'center';
+      markerEl.style.justifyContent = 'center';
+      markerEl.style.perspective = '260px';
       markerEl.innerHTML = `
-        <svg viewBox="0 0 24 24" class="w-6 h-6 text-[#00E5FF]" fill="currentColor">
-          <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
-        </svg>
+        <div data-puck-base style="
+          width: 48px;
+          height: 48px;
+          border-radius: 9999px;
+          background: radial-gradient(circle, rgba(0,229,255,0.28) 0%, rgba(0,229,255,0.06) 72%);
+          border: 2px solid #00E5FF;
+          box-shadow: 0 0 24px rgba(0,229,255,0.65);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          transform-style: preserve-3d;
+          transition: transform 140ms ease-out;
+        ">
+          <div data-puck-arrow style="
+            width: 30px;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transform-style: preserve-3d;
+            transition: transform 110ms ease-out;
+            filter: drop-shadow(0 4px 5px rgba(0,0,0,0.85));
+          ">
+            <svg viewBox="0 0 32 32" class="w-7 h-7" fill="none">
+              <!-- Asa esquerda -->
+              <path d="M16 3L5.5 26.5L16 21.5V3Z" fill="#00E5FF" />
+              <!-- Asa direita (ligeiramente sombreada para volume 3D) -->
+              <path d="M16 3L26.5 26.5L16 21.5V3Z" fill="#0284C7" />
+              <!-- Contorno nítido -->
+              <path d="M16 3L26.5 26.5L16 21.5L5.5 26.5L16 3Z" stroke="#E0F2FE" stroke-width="1.6" stroke-linejoin="round" />
+            </svg>
+          </div>
+        </div>
       `;
 
-      riderMarkerRef.current = new maplibregl.Marker({ element: markerEl })
+      riderMarkerRef.current = new maplibregl.Marker({
+        element: markerEl,
+        pitchAlignment: 'map',
+        rotationAlignment: 'map',
+      })
         .setLngLat(currentCoordsRef.current)
         .addTo(map);
     }
@@ -795,6 +858,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           : nextLngLat;
 
         riderMarkerRef.current?.setLngLat(markerLngLat);
+        riderMarkerRef.current?.setRotation(
+          orientationModeRef.current === 'NORTE' ? validHeading : 0
+        );
         if (effectiveSpeedKmh >= GPS_DRIFT_MIN_SPEED_KMH || !prevAccepted) {
           mapInstanceRef.current?.easeTo({
             center: markerLngLat,
@@ -1659,19 +1725,19 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       {/* PAINEL RÁPIDO DE VISTA DO MAPA */}
       {isViewMenuOpen && (
         <div
-          className={`absolute top-16 right-3 sm:right-4 ${
+          className={`absolute top-16 landscape:top-14 right-3 sm:right-4 ${
             isLeftSide ? 'landscape:right-4' : 'landscape:right-[322px]'
-          } z-30 w-[300px] rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5`}
+          } z-30 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-74px)] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#111722]/96 border-2 border-slate-700/90 backdrop-blur-xl p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.85)] space-y-2.5 landscape:space-y-1.5`}
         >
           <button
             type="button"
             onClick={() => setIsViewMenuOpen(false)}
-            className="w-full min-h-[44px] px-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
+            className="w-full min-h-[44px] landscape:min-h-[36px] px-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
           >
             <span>↙ Voltar ao Cockpit</span>
           </button>
 
-          <div className="p-2.5 rounded-2xl bg-[#0A0E14] border border-slate-800 space-y-2">
+          <div className="p-2.5 landscape:p-2 rounded-2xl bg-[#0A0E14] border border-slate-800 space-y-2 landscape:space-y-1.5">
             <div className="flex items-center justify-between px-1">
               <span className="text-xs font-extrabold text-slate-200">
                 🗺️ Vista do Mapa
@@ -1681,7 +1747,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 landscape:gap-1.5">
               {(
                 [
                   '2D',
@@ -1697,7 +1763,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                     key={modeKey}
                     type="button"
                     onClick={() => handleSelectViewMode(modeKey)}
-                    className={`min-h-[46px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
+                    className={`min-h-[46px] landscape:min-h-[38px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
                       selected
                         ? 'bg-amber-400 border-amber-200 text-[#0A0E14] shadow-[0_0_18px_rgba(251,191,36,0.4)]'
                         : 'bg-[#151d2b] border-slate-800 text-slate-200 hover:border-slate-600'
@@ -1713,7 +1779,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           <button
             type="button"
             onClick={handleToggleLandscapeSide}
-            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
+            className="w-full min-h-[46px] landscape:min-h-[38px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
           >
             <span className="text-slate-200">◫ Lado na Horizontal</span>
             <span className="font-black text-[#00E5FF]">
@@ -1725,7 +1791,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             type="button"
             disabled={viewMode === 'CARTA_MILITAR'}
             onClick={handleToggleDayNightTheme}
-            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-50 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
+            className="w-full min-h-[46px] landscape:min-h-[38px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-50 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
           >
             <span className="text-slate-200">
               {isDayMode ? '☀️ Cores do Mapa' : '🌙 Cores do Mapa'}
@@ -1742,7 +1808,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           <button
             type="button"
             onClick={handleToggleOrientation}
-            className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
+            className="w-full min-h-[46px] landscape:min-h-[38px] px-3.5 rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 flex items-center justify-between text-xs font-extrabold active:scale-[0.99] transition-all"
           >
             <span className="text-slate-200">🧭 Orientação</span>
             <span className="font-black text-[#00E5FF]">
@@ -1753,7 +1819,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           <button
             type="button"
             onClick={recenterOnRider}
-            className="w-full min-h-[48px] px-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border-2 border-emerald-400/60 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
+            className="w-full min-h-[48px] landscape:min-h-[40px] px-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border-2 border-emerald-400/60 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
           >
             <span>◎ Recentrar na Mota</span>
           </button>
