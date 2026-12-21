@@ -45,6 +45,7 @@ export interface TacticalMapHUDProps {
   settings?: MotoAtlasSettings;
   onSettingsUpdated?: (next: MotoAtlasSettings) => void;
   onOpenSettings: () => void;
+  onExitApp?: () => void;
   onToggleRecording?: (nextRecording: boolean) => void;
   onQuickReportRadar?: (coords: { lat: number; lon: number }) => void;
   isRecording?: boolean;
@@ -171,6 +172,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   settings: externalSettings,
   onSettingsUpdated,
   onOpenSettings,
+  onExitApp,
   onToggleRecording,
   onQuickReportRadar,
   isRecording = false,
@@ -246,6 +248,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       duration: 320,
     });
   };
+  const [isExitConfirmOpen, setIsExitConfirmOpen] = useState<boolean>(false);
+  const [hasExitedApp, setHasExitedApp] = useState<boolean>(false);
   const [isDestinationSheetExpanded, setIsDestinationSheetExpanded] = useState<boolean>(false);
   const [pinnedMapCoords, setPinnedMapCoords] =
     useState<RouteCoordinate | null>(null);
@@ -1005,6 +1009,47 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     });
   };
 
+  const performAppExit = async () => {
+    setIsExitConfirmOpen(false);
+    routeAbortControllerRef.current?.abort();
+    navigationEngine.stopRoute();
+    setNavSnapshot(navigationEngine.getSnapshot());
+    setIsFreeRideActive(false);
+
+    if (blackboxRecorderService.getStatusSnapshot().isRecording || isRecording) {
+      onToggleRecording?.(false);
+      try {
+        await blackboxRecorderService.stopRecordingAndSync();
+      } catch {
+        // ignora erro de rede ao sair
+      }
+    }
+
+    if (onExitApp) {
+      onExitApp();
+      return;
+    }
+
+    setHasExitedApp(true);
+    try {
+      window.close();
+    } catch {
+      // PWA standalone em iOS/Android pode bloquear window.close()
+    }
+  };
+
+  const handleExitAppClick = () => {
+    if (
+      effectiveRecording ||
+      isRouteNavigating ||
+      isFreeRideActive
+    ) {
+      setIsExitConfirmOpen(true);
+      return;
+    }
+    void performAppExit();
+  };
+
   const handleToggleAudioClick = () => {
     intercomAudioService.unlockAudio();
     const nextMuted = !localAudioMuted;
@@ -1263,6 +1308,27 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                 <span className="hidden md:inline text-xs font-black tracking-wider uppercase text-slate-100">
                   DEFINIÇÕES
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExitAppClick}
+                aria-label="Sair da aplicação"
+                title="Sair da aplicação"
+                className="min-w-[48px] min-h-[48px] rounded-2xl bg-[#1A1016]/95 hover:bg-[#2B141E] border-2 border-[#FF2A4B]/75 text-[#FF2A4B] flex items-center justify-center active:scale-95 transition-all shadow-[0_0_18px_rgba(255,42,75,0.22)]"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
               </button>
             </div>
           </div>
@@ -1545,6 +1611,67 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             className="w-full min-h-[48px] px-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border-2 border-emerald-400/60 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
           >
             <span>◎ Recentrar na Mota</span>
+          </button>
+        </div>
+      )}
+      {/* MODAL DE CONFIRMAÇÃO AO SAIR DA APLICAÇÃO COM SESSÃO/GRAVAÇÃO ATIVA */}
+      {isExitConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 pointer-events-auto">
+          <div className="w-full max-w-sm rounded-3xl bg-[#111722] border-2 border-slate-700 p-5 shadow-2xl space-y-4">
+            <div className="space-y-1">
+              <p className="text-xs font-black uppercase tracking-wider text-[#FF2A4B]">
+                SAIR DO MOTOATLAS 3
+              </p>
+              <h3 className="text-lg font-black text-white">
+                Encerrar sessão e gravação?
+              </h3>
+              <p className="text-xs font-semibold text-slate-300 leading-relaxed">
+                A navegação ou gravação BlackBox em curso será encerrada e os
+                ficheiros guardados antes de sair.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsExitConfirmOpen(false)}
+                className="min-h-[50px] rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-black uppercase tracking-wider text-slate-200 active:scale-95 transition-all"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void performAppExit()}
+                className="min-h-[50px] rounded-2xl bg-[#FF2A4B] hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider shadow-[0_0_20px_rgba(255,42,75,0.4)] active:scale-95 transition-all"
+              >
+                Sair Agora
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ECRÃ DE SESSÃO ENCERRADA (Para PWA em ecrã inteiro no iOS/Android) */}
+      {hasExitedApp && (
+        <div className="fixed inset-0 z-50 bg-[#0A0E14] text-white flex flex-col items-center justify-center p-6 text-center space-y-5 pointer-events-auto">
+          <div className="w-16 h-16 rounded-3xl bg-emerald-500/15 border-2 border-emerald-400/60 flex items-center justify-center text-emerald-300 text-2xl font-black">
+            ✓
+          </div>
+          <div className="space-y-1.5 max-w-xs">
+            <h2 className="text-xl font-black tracking-tight">
+              MotoAtlas 3 Encerrado
+            </h2>
+            <p className="text-xs font-semibold text-slate-400 leading-relaxed">
+              Telemetria parada e ecrã libertado. Podes fechar a aplicação ou
+              reabrir quando quiseres.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHasExitedApp(false)}
+            className="min-h-[52px] px-6 rounded-2xl bg-[#00E5FF] text-[#0A0E14] font-black text-xs uppercase tracking-wider active:scale-95 transition-all"
+          >
+            Reabrir Painel
           </button>
         </div>
       )}
