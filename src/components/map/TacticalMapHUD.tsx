@@ -8,6 +8,10 @@ import {
   type OfflineMapTheme,
 } from '../../types/settings';
 import {
+  cancelRoutePreview,
+  previewRouteSmart,
+} from '../../services/routePreviewCamera';
+import {
   ensureCyanRouteLayers,
   ensurePmtilesProtocol,
   MAP_VIEW_PRESETS,
@@ -637,6 +641,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   useEffect(() => {
     return () => {
+      cancelRoutePreview();
       routeAbortControllerRef.current?.abort();
       poiMarkersRef.current.forEach((m) => m.remove());
       poiMarkersRef.current = [];
@@ -928,6 +933,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   };
 
   const handleStartSelectedRoute = (option: CalculatedRouteOption) => {
+    cancelRoutePreview();
     spokenThresholdsRef.current.clear();
     isRecalculatingRef.current = false;
     intercomAudioService.unlockAudio();
@@ -1072,6 +1078,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   };
 
   const handleStopNavigation = () => {
+    cancelRoutePreview();
     routeAbortControllerRef.current?.abort();
     routeAbortControllerRef.current = null;
     isRecalculatingRef.current = false;
@@ -1590,6 +1597,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               onPreviewRouteChange={(previewOpt) => {
                 if (navigationEngine.getSnapshot().status !== 'IDLE') return;
                 if (!previewOpt) {
+                  cancelRoutePreview();
                   setInternalRouteCoords(undefined);
                   destinationMarkerRef.current?.remove();
                   destinationMarkerRef.current = null;
@@ -1620,14 +1628,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
                   }
                   const bounds = new maplibregl.LngLatBounds();
                   coords.forEach((c) => bounds.extend(c));
-                  map.fitBounds(bounds, {
-                    padding:
-                      hudLandscapeSideRef.current === 'LEFT'
-                        ? { top: 88, bottom: 88, left: 340, right: 48 }
-                        : { top: 88, bottom: 300, left: 48, right: 48 },
-                    maxZoom: 15,
-                    duration: 500,
-                  });
+                  previewRouteSmart(
+                    map,
+                    coords,
+                    bounds,
+                    hudLandscapeSideRef.current
+                  );
                 }
               }}
               defaultProfile={defaultRoutingProfile}
