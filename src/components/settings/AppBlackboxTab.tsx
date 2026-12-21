@@ -35,6 +35,11 @@ import {
   blackboxRecorderService,
   getAllStoredBlackBoxSessions,
 } from '../../services/blackboxRecorderService';
+import {
+  getGoogleDriveAuthSession,
+  getNormalizedGoogleRedirectUri,
+  startGoogleDriveOAuthRedirect,
+} from '../../services/googleDriveAuthService';
 import type { StoredBlackBoxSessionRecord } from '../../types/blackbox';
 
 export interface AppBlackboxTabProps {
@@ -49,15 +54,7 @@ const DEFAULT_GDRIVE_CLIENT_ID =
   '1053211044254-nuutp0khauag9f8trpmhe4.apps.googleusercontent.com';
 
 function resolveDeterministicRedirectUri(): string {
-  if (typeof window === 'undefined') {
-    return 'https://silvamfn-ops.github.io/motoatlas-blackbox/';
-  }
-  const cleanOrigin = window.location.origin;
-  const cleanPath = window.location.pathname || '/';
-  if (cleanOrigin.includes('github.io')) {
-    return `${cleanOrigin}${cleanPath.endsWith('/') ? cleanPath : `${cleanPath}/`}`;
-  }
-  return `${cleanOrigin}${cleanPath}`;
+  return getNormalizedGoogleRedirectUri();
 }
 
 export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
@@ -143,24 +140,17 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
   };
 
   const handleConnectGoogleDrive = () => {
+    const session = getGoogleDriveAuthSession();
     const clientId =
-      activeApp.googleDriveSync.clientId?.trim() || DEFAULT_GDRIVE_CLIENT_ID;
-    const scope = encodeURIComponent(
-      'https://www.googleapis.com/auth/drive.file'
-    );
-    const encodedRedirect = encodeURIComponent(redirectUri);
-    const state = encodeURIComponent(`motoatlas3_${Date.now()}`);
-    const authUrl =
-      `https://accounts.google.com/o/oauth2/v2/auth` +
-      `?client_id=${encodeURIComponent(clientId)}` +
-      `&redirect_uri=${encodedRedirect}` +
-      `&response_type=token` +
-      `&scope=${scope}` +
-      `&include_granted_scopes=true` +
-      `&state=${state}`;
-
-    // Redirecionamento na mesma janela (compatível com Safari iOS 15.8.8 PWA)
-    window.location.assign(authUrl);
+      session.clientId ||
+      activeApp.googleDriveSync?.clientId?.trim() ||
+      (activeApp as unknown as Record<string, string>).googleDriveClientId?.trim() ||
+      DEFAULT_GDRIVE_CLIENT_ID;
+    startGoogleDriveOAuthRedirect({
+      clientId,
+      returnTab: 'blackbox',
+      promptMode: 'consent',
+    });
   };
 
   const handleSyncAllPending = async () => {
@@ -360,6 +350,12 @@ export const AppBlackboxTab: React.FC<AppBlackboxTabProps> = ({
             <span>{isSyncing ? 'A SINCRONIZAR...' : 'SINCRONIZAR PENDENTES'}</span>
           </button>
         </div>
+
+        {feedbackBanner && (
+          <div className="mt-3 rounded-xl border border-cyan-400/50 bg-cyan-950/50 px-3.5 py-2.5 text-xs font-semibold text-cyan-200">
+            {feedbackBanner}
+          </div>
+        )}
       </section>
 
       {/* Secção 3: Sensores Inerciais & Intercomunicador Bluetooth */}

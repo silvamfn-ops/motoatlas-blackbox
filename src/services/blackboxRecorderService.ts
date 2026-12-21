@@ -25,6 +25,10 @@ import {
 import * as habitLearningModule from './habitLearningService';
 import * as soloDriveSyncModule from './soloDriveAutoSync';
 import {
+  getGoogleDriveAuthSession,
+  googleDriveTokenProvider,
+} from './googleDriveAuthService';
+import {
   normalizeRiderProfileForBlackBox,
   normalizeRouteModeForBlackBox,
   type BlackBoxRouteMode,
@@ -46,6 +50,7 @@ const STORE_CORRIDORS = 'corridor_history';
 
 const ACTIVE_SESSION_STORAGE_KEY = 'motoatlas3_active_blackbox_session_v3';
 const DRIVE_TOKEN_STORAGE_KEYS = [
+  'motoatlas3_google_oauth_access_token',
   'motoatlas3_gdrive_access_token',
   'motoatlas_gdrive_access_token',
   'gdrive_access_token',
@@ -339,7 +344,22 @@ async function persistCorridorDurationSample(
   }
 }
 
-function readStoredGoogleDriveToken(): string | null {
+async function resolveValidGoogleDriveToken(): Promise<string | null> {
+  // 1. Consulta primeiro o serviço oficial de autenticação OAuth2 (`googleDriveAuthService.ts`)
+  try {
+    const session = getGoogleDriveAuthSession();
+    if (session.isConnected && session.accessToken) {
+      return session.accessToken;
+    }
+    const provided = await googleDriveTokenProvider.getValidAccessToken(false);
+    if (provided && provided.trim().length > 10) {
+      return provided.trim();
+    }
+  } catch {
+    // fallback para leitura direta do localStorage
+  }
+
+  // 2. Fallback para chaves legadas de token no localStorage
   if (typeof window === 'undefined') return null;
   try {
     for (const key of DRIVE_TOKEN_STORAGE_KEYS) {
@@ -452,39 +472,53 @@ async function uploadMultipartToGoogleDriveVerified(
   log: MotoAtlasBlackBoxLog,
   folderName = 'MotoAtlas_Logs'
 ): Promise<{ fileId: string; sizeBytes: number }> {
-  const token = readStoredGoogleDriveToken();
+  const token = await resolveValidGoogleDriveToken();
   if (!token) {
     throw new Error(
-      'Token OAuth2 do Google Drive ausente. Liga a conta nas Definições → Blackbox.'
+      'Token OAuth2 do Google Drive ausente ou expirado. Clica em "Reautorizar Google Drive" nesta aba.'
     );
   }
 
   // 1. Valida o token antes de iniciar qualquer operação
   await validateGoogleDriveAccessToken(token);
 
-  // 2. Localiza ou cria pasta `MotoAtlas_Logs`
-  const query = encodeURIComponent(
-    `name='${folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
-  );
-  const searchRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&spaces=drive`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }
-  );
-
-  if (!searchRes.ok) {
-    throw new Error(
-      `Falha ao consultar pasta ${folderName} no Google Drive (HTTP ${searchRes.status}).`
+  // 2. Reutiliza o ID da pasta `MotoAtlas_Logs` já validado ou localiza/cria no Drive
+  let folderId: string | undefined;
+  try {
+    const cachedFolderId = window.localStorage.getItem(
+      'motoatlas3_google_drive_folder_id'
     );
+    if (cachedFolderId && cachedFolderId.trim().length > 5) {
+      folderId = cachedFolderId.trim();
+    }
+  } catch {
+    // ignora
   }
 
-  const searchJson = (await searchRes.json()) as {
-    files?: Array<{ id?: string; name?: string }>;
-  };
-  let folderId = searchJson.files?.[0]?.id;
+  if (!folderId) {
+    const query = encodeURIComponent(
+      `name='${folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+    );
+    const searchRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&spaces=drive`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!searchRes.ok) {
+      throw new Error(
+        `Falha ao consultar pasta ${folderName} no Google Drive (HTTP ${searchRes.status}).`
+      );
+    }
+
+    const searchJson = (await searchRes.json()) as {
+      files?: Array<{ id?: string; name?: string }>;
+    };
+    folderId = searchJson.files?.[0]?.id;
+  }
 
   if (!folderId) {
     const createFolderRes = await fetch(
@@ -513,6 +547,12 @@ async function uploadMultipartToGoogleDriveVerified(
 
   if (!folderId) {
     throw new Error(`ID inválido para a pasta ${folderName} no Google Drive.`);
+  }
+
+  try {
+    window.localStorage.setItem('motoatlas3_google_drive_folder_id', folderId);
+  } catch {
+    // ignora
   }
 
   const safeDate = log.summary.startTime.replace(/[:.]/g, '-');
