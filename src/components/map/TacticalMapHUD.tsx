@@ -562,28 +562,45 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         currentCoordsRef.current,
         viewMode
       );
+      // Ignora o viewMode na chave de estilo exceto quando entra/sai de CARTA_MILITAR,
+      // evitando destruir o estilo WebGL e as camadas de rota ao alternar 2D / 3D / BIRD.
+      const effectiveVisualVariant =
+        viewMode === 'CARTA_MILITAR' ? 'CARTA_MILITAR' : 'VECTOR_STANDARD';
       const nextStyleKey = `${resolved.mode}:${
         resolved.activePmtilesFileName ?? 'none'
-      }:${localSettings.cartography.mapTheme}:${viewMode}`;
+      }:${localSettings.cartography.mapTheme}:${effectiveVisualVariant}`;
 
       const preset = MAP_VIEW_PRESETS[viewMode];
 
       clearMapPoiOverlay();
-    if (mapInstanceRef.current) {
+      if (mapInstanceRef.current) {
+        const existingMap = mapInstanceRef.current;
         if (activeStyleKeyRef.current !== nextStyleKey) {
           activeStyleKeyRef.current = nextStyleKey;
-          mapInstanceRef.current.setStyle(resolved.style);
-          mapInstanceRef.current.once('style.load', () => {
-            if (mapInstanceRef.current) {
+          existingMap.setStyle(resolved.style);
+
+          const restoreRouteAfterStyleChange = () => {
+            if (!mapInstanceRef.current) return;
+            if (mapInstanceRef.current.isStyleLoaded()) {
               ensureCyanRouteLayers(
                 mapInstanceRef.current,
                 latestRouteRef.current
               );
             }
-          });
+          };
+
+          existingMap.once('style.load', restoreRouteAfterStyleChange);
+          existingMap.once('idle', restoreRouteAfterStyleChange);
+          window.setTimeout(restoreRouteAfterStyleChange, 250);
+        } else {
+          // Mesmo quando o estilo base não muda, garante que a rota permanece visível
+          if (existingMap.isStyleLoaded()) {
+            ensureCyanRouteLayers(existingMap, latestRouteRef.current);
+          }
         }
-        mapInstanceRef.current.easeTo({
+        existingMap.easeTo({
           pitch: preset.pitch,
+          zoom: 14.8 + preset.zoomDelta,
           duration: 420,
         });
         return;
@@ -600,9 +617,14 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         attributionControl: false,
       });
 
-      map.on('load', () => {
-        ensureCyanRouteLayers(map, latestRouteRef.current);
-      });
+      const syncRouteLayers = () => {
+        if (map.isStyleLoaded()) {
+          ensureCyanRouteLayers(map, latestRouteRef.current);
+        }
+      };
+
+      map.on('load', syncRouteLayers);
+      map.on('style.load', syncRouteLayers);
 
       // Toque simples no mapa serve apenas para explorar o mapa (não abre menu de destino)
 
