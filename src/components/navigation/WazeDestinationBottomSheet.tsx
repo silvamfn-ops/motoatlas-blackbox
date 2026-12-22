@@ -5,9 +5,10 @@
  * - Campo de pesquisa com lupa clicável para executar a pesquisa (sem botão "PROCURAR");
  * - Botões rápidos por baixo da pesquisa:
  *     1. Favoritos (abre gestor completo com edição de nome/etiqueta e eliminação);
- *     2. Combustível (abre o mapa com postos assinalados para clicar e traçar rota);
- *     3. Parques (abre o mapa com parques de estacionamento assinalados);
- *     4. Oficinas (abre o mapa com oficinas/serviços de mota assinalados);
+ *     2. Importar GPX (importa rotas .gpx criadas no Google My Maps, Kurviger, Calimoto, etc.);
+ *     3. Combustível (abre o mapa com postos assinalados para clicar e traçar rota);
+ *     4. Parques (abre o mapa com parques de estacionamento assinalados);
+ *     5. Oficinas (abre o mapa com oficinas/serviços de mota assinalados);
  * - Carrossel horizontal "Os Nossos Favoritos":
  *     - Primeiro item fixo: Ride Free;
  *     - Seguintes ordenados pelos mais usados (Casa, Trabalho e maior frequência de utilização);
@@ -30,6 +31,7 @@ import {
 } from '../../services/routingService';
 import type { RouteCoordinate } from '../../services/navigationEngine';
 import type { MapPoiCategory } from '../../services/poiMapSearchService';
+import { importGpxFileAsRouteOption } from '../../services/gpxImportService';
 import { formatHudDistance, formatRemainingDuration } from './TurnByTurnHudBanner';
 
 const RECENT_MOVEMENTS_STORAGE_KEY = 'motoatlas3_recent_movements_v1';
@@ -159,6 +161,7 @@ export interface WazeDestinationBottomSheetProps {
   landscapeSide?: 'LEFT' | 'RIGHT';
   onStartRoute: (option: CalculatedRouteOption) => void;
   onStartFreeRide?: () => void;
+  onImportGpxRoute?: (option: CalculatedRouteOption) => void;
 }
 
 export const WazeDestinationBottomSheet: React.FC<
@@ -178,11 +181,15 @@ export const WazeDestinationBottomSheet: React.FC<
   landscapeSide = 'RIGHT',
   onStartRoute,
   onStartFreeRide,
+  onImportGpxRoute,
 }) => {
   const originRef = useRef<RouteCoordinate>(currentOrigin);
   originRef.current = currentOrigin;
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const gpxFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isImportingGpx, setIsImportingGpx] = useState<boolean>(false);
+  const [gpxImportError, setGpxImportError] = useState<string | null>(null);
 
   const [isExpanded, setIsExpanded] = useState<boolean>(forceExpanded);
   const [isCompactRoutePreview, setIsCompactRoutePreview] =
@@ -296,6 +303,7 @@ export const WazeDestinationBottomSheet: React.FC<
   // Calcula alternativas sempre que um destino é escolhido ou o perfil muda
   useEffect(() => {
     if (!selectedDestination) return;
+    if (selectedDestination.id.startsWith('gpx_import_')) return;
     let cancelled = false;
 
     setIsCalculatingRoutes(true);
@@ -607,49 +615,126 @@ export const WazeDestinationBottomSheet: React.FC<
     routeOptions[0] ||
     null;
 
+  const renderHiddenGpxInput = () => (
+    <input
+      ref={gpxFileInputRef}
+      type="file"
+      accept=".gpx,application/gpx+xml,text/xml"
+      onChange={(e) => void handleGpxFileSelected(e)}
+      className="hidden"
+    />
+  );
+
   if (isNavigationActive && !isExpanded) {
     return null;
   }
 
-  // Botões de Ação Rápida: Favoritos | Combustível | Parques | Oficinas
-  const renderCategoryActionButtons = (compact = false) => (
-    <div
-      className={`grid grid-cols-4 gap-1.5 sm:gap-2 shrink-0 ${
-        compact ? '' : 'pt-0.5'
-      }`}
-    >
-      <button
-        type="button"
-        onClick={() => handleExpandFromCollapsed(true)}
-        className={`${
-          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
-        } rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-amber-400/45 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all`}
-      >
-        <span className="text-base leading-none text-amber-400">★</span>
-        <span className="text-[11px] font-black text-slate-100 truncate max-w-full">
-          Favoritos
-        </span>
-      </button>
+  const handleTriggerGpxPicker = () => {
+    setGpxImportError(null);
+    if (gpxFileInputRef.current) {
+      gpxFileInputRef.current.value = '';
+      gpxFileInputRef.current.click();
+    }
+  };
 
-      <button
-        type="button"
-        onClick={() => {
-          setExpandedState(false);
-          onActivateMapPoiCategory?.('FUEL');
-        }}
-        className={`${
-          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
-        } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
-          activePoiCategory === 'FUEL'
-            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-            : 'bg-[#161F30] hover:bg-[#1E293B] border-emerald-500/40 text-slate-100'
+  const handleGpxFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsImportingGpx(true);
+    setGpxImportError(null);
+    setErrorMsg(null);
+
+    try {
+      const gpxOption = await importGpxFileAsRouteOption(file);
+      const lastCoord =
+        gpxOption.route.geometry[gpxOption.route.geometry.length - 1];
+      const gpxDestinationPlace: DestinationPlace = {
+        id: gpxOption.optionId,
+        name: gpxOption.profileLabel.replace(/^GPX\s*·\s*/, ''),
+        subtitle: gpxOption.summaryText,
+        lat: lastCoord?.lat ?? originRef.current.lat,
+        lon: lastCoord?.lon ?? originRef.current.lon,
+        category: 'MAP_PIN',
+      };
+
+      setSelectedDestination(gpxDestinationPlace);
+      setRouteOptions([gpxOption]);
+      setSelectedOptionId(gpxOption.optionId);
+      setIsFavoritesManagerOpen(false);
+      setIsExpanded(false);
+      onExpandedChange?.(false);
+      setIsCompactRoutePreview(true);
+      onPreviewRouteChange?.(gpxOption);
+      onImportGpxRoute?.(gpxOption);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Erro ao importar o ficheiro GPX.';
+      setGpxImportError(msg);
+    } finally {
+      setIsImportingGpx(false);
+    }
+  };
+
+  // Botões de Ação Rápida: Favoritos | Importar GPX | Combustível | Parques | Oficinas
+  const renderCategoryActionButtons = (compact = false) => (
+    <div className="space-y-1.5 shrink-0">
+      <div
+        className={`grid grid-cols-5 gap-1 sm:gap-1.5 ${
+          compact ? '' : 'pt-0.5'
         }`}
       >
-        <span className="text-base leading-none">⛽</span>
-        <span className="text-[11px] font-black truncate max-w-full">
-          Combustível
-        </span>
-      </button>
+        <button
+          type="button"
+          onClick={() => handleExpandFromCollapsed(true)}
+          className={`${
+            compact ? 'min-h-[54px] py-1.5 px-0.5' : 'min-h-[60px] py-2 px-1'
+          } rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-amber-400/45 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all`}
+        >
+          <span className="text-base leading-none text-amber-400">★</span>
+          <span className="text-[10px] sm:text-[11px] font-black text-slate-100 truncate max-w-full">
+            Favoritos
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isImportingGpx}
+          onClick={handleTriggerGpxPicker}
+          title="Importar rota .GPX (Google My Maps, Kurviger, Calimoto)"
+          className={`${
+            compact ? 'min-h-[54px] py-1.5 px-0.5' : 'min-h-[60px] py-2 px-1'
+          } rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-[#00E5FF]/55 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all text-cyan-200`}
+        >
+          <span className="text-base leading-none text-[#00E5FF]">🗺️</span>
+          <span className="text-[10px] sm:text-[11px] font-black text-cyan-100 truncate max-w-full">
+            {isImportingGpx ? 'A ler...' : 'Importar GPX'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setExpandedState(false);
+            onActivateMapPoiCategory?.('FUEL');
+          }}
+          className={`${
+            compact ? 'min-h-[54px] py-1.5 px-0.5' : 'min-h-[60px] py-2 px-1'
+          } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
+            activePoiCategory === 'FUEL'
+              ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+              : 'bg-[#161F30] hover:bg-[#1E293B] border-emerald-500/40 text-slate-100'
+          }`}
+        >
+          <span className="text-base leading-none">⛽</span>
+          <span className="text-[10px] sm:text-[11px] font-black truncate max-w-full">
+            Combustível
+          </span>
+        </button>
 
       <button
         type="button"
@@ -671,25 +756,32 @@ export const WazeDestinationBottomSheet: React.FC<
         </span>
       </button>
 
-      <button
-        type="button"
-        onClick={() => {
-          setExpandedState(false);
-          onActivateMapPoiCategory?.('MOTORCYCLE_SERVICE');
-        }}
-        className={`${
-          compact ? 'min-h-[54px] py-1.5 px-1' : 'min-h-[60px] py-2 px-1.5'
-        } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
-          activePoiCategory === 'MOTORCYCLE_SERVICE'
-            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-            : 'bg-[#161F30] hover:bg-[#1E293B] border-slate-700/90 text-slate-100'
-        }`}
-      >
-        <span className="text-base leading-none">🔧</span>
-        <span className="text-[11px] font-black truncate max-w-full">
-          Oficinas
-        </span>
-      </button>
+        <button
+          type="button"
+          onClick={() => {
+            setExpandedState(false);
+            onActivateMapPoiCategory?.('MOTORCYCLE_SERVICE');
+          }}
+          className={`${
+            compact ? 'min-h-[54px] py-1.5 px-0.5' : 'min-h-[60px] py-2 px-1'
+          } rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
+            activePoiCategory === 'MOTORCYCLE_SERVICE'
+              ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+              : 'bg-[#161F30] hover:bg-[#1E293B] border-slate-700/90 text-slate-100'
+          }`}
+        >
+          <span className="text-base leading-none">🔧</span>
+          <span className="text-[10px] sm:text-[11px] font-black truncate max-w-full">
+            Oficinas
+          </span>
+        </button>
+      </div>
+
+      {gpxImportError && (
+        <div className="px-3 py-2 rounded-xl bg-rose-950/75 border border-rose-500/60 text-[11px] font-bold text-rose-200">
+          {gpxImportError}
+        </div>
+      )}
     </div>
   );
 
@@ -765,6 +857,7 @@ export const WazeDestinationBottomSheet: React.FC<
         onClick={(e) => e.stopPropagation()}
         className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-[#00E5FF]/60 shadow-[0_-12px_36px_rgba(0,0,0,0.88)] backdrop-blur-xl px-3.5 pt-3 pb-3.5 space-y-2.5 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-between landscape:py-3 landscape:overflow-y-auto`}
       >
+        {renderHiddenGpxInput()}
         {/* Cabeçalho do Destino Selecionado + Botão Fechar/Voltar */}
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -796,7 +889,8 @@ export const WazeDestinationBottomSheet: React.FC<
           </button>
         </div>
 
-        {/* Seletor Rápido de Perfil de Trajeto */}
+        {/* Seletor Rápido de Perfil de Trajeto (oculto em rotas GPX importadas) */}
+        {!selectedDestination.id.startsWith('gpx_import_') && (
         <div className="grid grid-cols-4 gap-1.5">
           {MOTORCYCLE_ROUTING_PROFILES.map((prof) => {
             const active = selectedProfile === prof.id;
@@ -816,6 +910,7 @@ export const WazeDestinationBottomSheet: React.FC<
             );
           })}
         </div>
+        )}
 
         {/* Resumo da Rota Calculada (ETA + Distância + Via Principal) */}
         {isCalculatingRoutes ? (
@@ -945,6 +1040,7 @@ export const WazeDestinationBottomSheet: React.FC<
         }}
         className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E]/95 border-t-2 border-x border-slate-700/90 shadow-[0_-10px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl px-3.5 pt-2 pb-3 space-y-2.5 pointer-events-auto overscroll-y-contain landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${landscapeSide === 'LEFT' ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0' : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'} landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto landscape:touch-pan-y`}
       >
+        {renderHiddenGpxInput()}
         {/* Pega visual superior */}
         <button
           type="button"
@@ -1090,6 +1186,7 @@ export const WazeDestinationBottomSheet: React.FC<
       }}
       className="fixed inset-0 z-50 w-full h-full bg-[#0D131E] flex flex-col overflow-y-auto overflow-x-hidden touch-pan-y overscroll-y-contain pointer-events-auto"
     >
+      {renderHiddenGpxInput()}
       {/* Cabeçalho Sticky */}
       <div
         onTouchStart={handleExpandedHeaderTouchStart}

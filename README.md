@@ -1,42 +1,17 @@
-# MotoAtlas — Motor de Map-Matching, Estabilização GPS e Filtragem de Radares
+# MotoAtlas 3 — Remoção do Alerta de Orientação & Importação de Rotas GPX
 
-Módulos JavaScript puros (ES6, compatíveis com Safari iOS 12/15+ sem dependências externas) para projeção geodésica na rota ativa, filtragem anti-drift de GPS e deteção de radares sem falsos positivos.
+## 1. Remoção do Alerta de Orientação Horizontal/Vertical
+No ficheiro principal da vista de mapa/cockpit (ex.: `src/App.tsx` ou `src/components/navigation/CockpitMapView.tsx`), remove o bloco de estado e banner correspondente ao aviso:
+> *"Última sessão em Horizontal — roda o iPhone ou desbloqueia a rotação."* (`USAR VERTICAL`)
 
-## Módulos Incluídos
+Como o `WazeDestinationBottomSheet.tsx` já adapta automaticamente o layout entre modo retrato (`portrait`) e paisagem (`landscape:`) via CSS nativo, a app não precisa de bloquear nem alertar o utilizador sobre a última orientação usada.
 
-1. **`src/MotoGeoUtils.js`**
-   - Cálculo de distância Haversine, azimute geodésico (`computeBearing`) e diferença angular mínima (`angularDifference`).
-   - Projeção ortogonal ponto-segmento e *Route-Snapping* sobre polilinhas pré-indexadas (`snapToPolyline`).
+## 2. Botão "Importar GPX" entre "Favoritos" e "Combustível"
+- **`src/components/navigation/WazeDestinationBottomSheet.tsx`**
+  - Atualizada a grelha de ações rápidas para 5 colunas: **Favoritos** | **Importar GPX** | **Combustível** | **Parques** | **Oficinas**.
+  - Compatível com Safari iOS 15.8.8 (abre diretamente o seletor de ficheiros do iPhone — iCloud Drive / Ficheiros — filtrando `.gpx`).
+  - Abre imediatamente a pré-visualização da rota GPX no mapa e permite clicar em **INICIAR NAVEGAÇÃO →**.
 
-2. **`src/MotoRadarAndMapMatcher.js`**
-   - **Filtragem Estrita por Projeção (< 18m):** Projeta os radares sobre a polilinha da rota ativa, eliminando radares de vias paralelas (ex: A5 vs EN117 ou vias locais junto à IC19).
-   - **Validação de Sentido (< 45°):** Compara o azimute do segmento da rota com a direção de fiscalização do radar e o `heading` do motociclo.
-   - **Deduplicação e Fusão (< 80m):** Gera IDs determinísticos e funde nós próximos de velocidade média e radar fixo num único alerta prioritário, com *cooldown* mínimo de 20 segundos.
-   - **Antecedência Dinâmica:** Calcula o raio de aviso com base na velocidade (`max(400m, v * 18s)`) e filtra limites de velocidade incoerentes com o tipo de via.
-   - **Anti-Drift GPS:** Suavização exponencial ponderada pela `accuracy` e congelamento de coordenadas/`heading` abaixo de `7 km/h` ou com imprecisão `> 25m`.
-
-## Integração Rápida
-
-```html
-<script src="src/MotoGeoUtils.js"></script>
-<script src="src/MotoRadarAndMapMatcher.js"></script>
-<script>
-  const radarEngine = new MotoRadarAndMapMatcher((texto) => {
-    const utter = new SpeechSynthesisUtterance(texto);
-    utter.lang = 'pt-PT';
-    window.speechSynthesis.speak(utter);
-  });
-
-  // Ao carregar ou recalcular uma rota:
-  radarEngine.loadRouteAndRadars(routePoints, radarsList);
-
-  // A cada atualização GPS:
-  const matchedState = radarEngine.updateGpsTelemetry({
-    lat: pos.coords.latitude,
-    lng: pos.coords.longitude,
-    speedKmh: (pos.coords.speed || 0) * 3.6,
-    rawHeading: pos.coords.heading,
-    accuracy: pos.coords.accuracy
-  });
-</script>
-```
+- **`src/services/gpxImportService.ts`**
+  - Faz o *parse* XML de ficheiros `.gpx` exportados do **Google My Maps**, **Kurviger**, **Calimoto**, **BaseCamp** ou **Wikiloc** (`<trkpt>`, `<rtept>` e `<wpt>`).
+  - Simplifica polilinhas densas mantendo a precisão das curvas e sintetiza automaticamente os passos de manobra *turn-by-turn* para o HUD e voz PT-PT, mesmo 100% offline.
