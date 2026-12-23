@@ -1,0 +1,76 @@
+/* Contêiner base do marcador - não bloqueia gestos de toque/zoom no mapa */
+.motoatlas-radar-marker {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Núcleo sólido cor de laranja de alto contraste (Dark Cockpit) */
+.motoatlas-radar-core {
+  position: relative;
+  z-index: 2;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background-color: #ff6b00;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 8px rgba(255, 107, 0, 0.85), 0 1px 4px rgba(0, 0, 0, 0.8);
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+/* Anel pulsante concêntrico (Radar Ping) */
+.motoatlas-radar-pulse {
+  position: absolute;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: rgba(255, 107, 0, 0.55);
+  box-shadow: 0 0 6px rgba(255, 107, 0, 0.4);
+  pointer-events: none;
+  will-change: transform, opacity;
+  -webkit-animation: motoatlas-radar-ping 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: motoatlas-radar-ping 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Estado de Excesso de Velocidade (isSpeeding === true): pulso mais rápido e intenso */
+.motoatlas-radar-marker.is-speeding .motoatlas-radar-core {
+  background-color: #ff4500;
+  transform: scale(1.15);
+  box-shadow: 0 0 12px rgba(255, 69, 0, 0.95), 0 0 2px #ffffff;
+}
+
+.motoatlas-radar-marker.is-speeding .motoatlas-radar-pulse {
+  background-color: rgba(255, 69, 0, 0.7);
+  -webkit-animation-duration: 0.85s;
+  animation-duration: 0.85s;
+}
+
+@-webkit-keyframes motoatlas-radar-ping {
+  0% {
+    -webkit-transform: scale(0.9);
+    transform: scale(0.9);
+    opacity: 0.9;
+  }
+  100% {
+    -webkit-transform: scale(2.8);
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes motoatlas-radar-ping {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
