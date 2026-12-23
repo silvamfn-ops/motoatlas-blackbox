@@ -1213,9 +1213,9 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
         pitch: preset.pitch,
         bearing: 0,
-        padding: getViewportMapPadding(hudLandscapeSideRef.current, viewMode),
         attributionControl: false,
       });
+      map.setPadding(getViewportMapPadding(hudLandscapeSideRef.current, viewMode));
 
       const ensureSafetyOverlayLayers = (targetMap: maplibregl.Map) => {
         if (!targetMap.isStyleLoaded()) return;
