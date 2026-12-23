@@ -714,23 +714,16 @@ class BlackboxRecorderService {
 
         const extensionsXml =
           extLines.length > 0
-            ? `
-        <extensions>
-          <gpxtpx:TrackPointExtension>
-            ${extLines.join(
-                '
-            '
-              )}
-          </gpxtpx:TrackPointExtension>
-        </extensions>`
+            ? `\n        <extensions>\n          <gpxtpx:TrackPointExtension>\n            ${extLines.join(
+                '\n            '
+              )}\n          </gpxtpx:TrackPointExtension>\n        </extensions>`
             : '';
 
         return `      <trkpt lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}">${eleXml}
         <time>${ptTimeIso}</time>${extensionsXml}
       </trkpt>`;
       })
-      .join('
-');
+      .join('\n');
 
     return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="MotoAtlas 3 BlackBox"
