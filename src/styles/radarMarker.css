@@ -1,4 +1,4 @@
-/* Contêiner base do marcador - não bloqueia gestos de toque/zoom no mapa */
+/* Contêiner base do marcador pulsante de radar */
 .motoatlas-radar-marker {
   position: relative;
   width: 34px;
@@ -10,7 +10,6 @@
   will-change: transform;
 }
 
-/* Núcleo sólido cor de laranja de alto contraste (Dark Cockpit) */
 .motoatlas-radar-core {
   position: relative;
   z-index: 2;
@@ -23,7 +22,6 @@
   transition: background-color 0.2s ease, transform 0.2s ease;
 }
 
-/* Anel pulsante concêntrico (Radar Ping) */
 .motoatlas-radar-pulse {
   position: absolute;
   z-index: 1;
@@ -38,7 +36,6 @@
   animation: motoatlas-radar-ping 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-/* Estado de Excesso de Velocidade (isSpeeding === true): pulso mais rápido e intenso */
 .motoatlas-radar-marker.is-speeding .motoatlas-radar-core {
   background-color: #ff4500;
   transform: scale(1.15);

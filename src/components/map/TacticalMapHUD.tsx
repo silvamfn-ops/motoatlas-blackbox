@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import '../../styles/radarMarker.css';
 import { getAppSettings, saveAppSettings } from '../../db/localDatabase';
 import {
   DEFAULT_MOTOATLAS_SETTINGS,
@@ -339,7 +340,10 @@ function minDistanceToPolylineMeters(
   return minDist;
 }
 
-function getViewportMapPadding(side: HudLandscapeSide = 'RIGHT'): {
+function getViewportMapPadding(
+  side: HudLandscapeSide = 'RIGHT',
+  mode: MapViewMode = '2D'
+): {
   top: number;
   bottom: number;
   left: number;
@@ -348,13 +352,24 @@ function getViewportMapPadding(side: HudLandscapeSide = 'RIGHT'): {
   if (typeof window === 'undefined') {
     return { top: 48, bottom: 150, left: 0, right: 0 };
   }
+  const h = window.innerHeight || 720;
   const isLandscape = window.innerWidth > window.innerHeight;
+
+  // Em BIRD_VIEW (e 3D_SIMPLES), aumenta o padding superior para deslocar a seta da mota
+  // para o quarto inferior do ecrã (~25% da base), libertando campo de visão à frente.
+  const birdExtraTop =
+    mode === 'BIRD_VIEW'
+      ? Math.round(h * (isLandscape ? 0.44 : 0.46))
+      : mode === '3D_SIMPLES'
+        ? Math.round(h * (isLandscape ? 0.28 : 0.30))
+        : 0;
+
   if (isLandscape) {
     return side === 'LEFT'
-      ? { top: 32, bottom: 24, left: 315, right: 16 }
-      : { top: 32, bottom: 24, left: 16, right: 315 };
+      ? { top: 32 + birdExtraTop, bottom: 24, left: 315, right: 16 }
+      : { top: 32 + birdExtraTop, bottom: 24, left: 16, right: 315 };
   }
-  return { top: 56, bottom: 165, left: 0, right: 0 };
+  return { top: 56 + birdExtraTop, bottom: 165, left: 0, right: 0 };
 }
 
 function loadSavedViewMode(): MapViewMode {
@@ -613,6 +628,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const lastAcceptedGpsRef = useRef<{ lat: number; lon: number } | null>(null);
   const lastHeadingRef = useRef<number>(0);
   const orientationModeRef = useRef<'MARCHA' | 'NORTE'>(loadSavedOrientation());
+  const viewModeRef = useRef<MapViewMode>(loadSavedViewMode());
+  const activeRadarPulseMarkerRef = useRef<maplibregl.Marker | null>(null);
   const speedPropRef = useRef<number>(speedKmh);
   const leanPropRef = useRef<number>(leanAngleDeg);
   const inertialRef = useRef({
@@ -680,7 +697,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       // ignora
     }
     mapInstanceRef.current?.easeTo({
-      padding: getViewportMapPadding(nextSide),
+      padding: getViewportMapPadding(nextSide, viewModeRef.current),
       duration: 320,
     });
   };
@@ -741,6 +758,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   // Mantém refs sincronizadas sem reiniciar efeitos
   orientationModeRef.current = orientationMode;
+  viewModeRef.current = viewMode;
   speedPropRef.current = speedKmh;
   leanPropRef.current = leanAngleDeg;
   inertialRef.current = {
@@ -818,6 +836,72 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     setLocalAudioMuted(audioMuted);
     intercomAudioService.setMuted(audioMuted);
   }, [audioMuted]);
+
+  // Renderiza ponto pulsante cor de laranja no mapa quando surge um aviso de radar ativo
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const banner = activeCriticalAlert ?? liveSafetyBanner;
+
+    if (!map || !banner) {
+      activeRadarPulseMarkerRef.current?.remove();
+      activeRadarPulseMarkerRef.current = null;
+      return;
+    }
+
+    const bannerRecord = banner as unknown as Record<string, unknown>;
+    let targetLat =
+      typeof bannerRecord.lat === 'number' ? bannerRecord.lat : null;
+    let targetLng =
+      typeof bannerRecord.lng === 'number'
+        ? bannerRecord.lng
+        : typeof bannerRecord.lon === 'number'
+          ? bannerRecord.lon
+          : null;
+
+    // Fallback: procura o radar SINCRO mais próximo à frente caso o banner não traga lat/lng explícitos
+    if (targetLat === null || targetLng === null) {
+      const [curLon, curLat] = currentCoordsRef.current;
+      let bestDist = Infinity;
+      for (let i = 0; i < RADARES_SINCRO_PT.length; i += 1) {
+        const r = RADARES_SINCRO_PT[i];
+        const d = haversineMeters(curLat, curLon, r.lat, r.lng);
+        if (d < bestDist && d <= 1000) {
+          bestDist = d;
+          targetLat = r.lat;
+          targetLng = r.lng;
+        }
+      }
+    }
+
+    if (targetLat === null || targetLng === null) {
+      activeRadarPulseMarkerRef.current?.remove();
+      activeRadarPulseMarkerRef.current = null;
+      return;
+    }
+
+    const isSpeeding =
+      typeof banner.speedLimitKmh === 'number' &&
+      displayedSpeed > banner.speedLimitKmh + 3;
+
+    if (!activeRadarPulseMarkerRef.current) {
+      const el = document.createElement('div');
+      el.className = `motoatlas-radar-marker${isSpeeding ? ' is-speeding' : ''}`;
+      el.innerHTML =
+        '<span class="motoatlas-radar-pulse"></span><span class="motoatlas-radar-core"></span>';
+
+      activeRadarPulseMarkerRef.current = new maplibregl.Marker({
+        element: el,
+        anchor: 'center',
+      })
+        .setLngLat([targetLng, targetLat])
+        .addTo(map);
+    } else {
+      activeRadarPulseMarkerRef.current.setLngLat([targetLng, targetLat]);
+      activeRadarPulseMarkerRef.current
+        .getElement()
+        .classList.toggle('is-speeding', isSpeeding);
+    }
+  }, [activeCriticalAlert, liveSafetyBanner, displayedSpeed]);
 
   // Atualização meteorológica inicial e periódica (respeita cache inteligente de 3 min / 5 km)
   useEffect(() => {
@@ -1115,6 +1199,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         existingMap.easeTo({
           pitch: preset.pitch,
           zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
+          padding: getViewportMapPadding(hudLandscapeSideRef.current, viewMode),
           duration: 420,
         });
         return;
@@ -1128,6 +1213,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
         pitch: preset.pitch,
         bearing: 0,
+        padding: getViewportMapPadding(hudLandscapeSideRef.current, viewMode),
         attributionControl: false,
       });
 
@@ -1338,6 +1424,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       routeAbortControllerRef.current?.abort();
       poiMarkersRef.current.forEach((m) => m.remove());
       poiMarkersRef.current = [];
+      activeRadarPulseMarkerRef.current?.remove();
       destinationMarkerRef.current?.remove();
       riderMarkerRef.current?.remove();
       mapInstanceRef.current?.remove();
@@ -1568,7 +1655,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           mapInstanceRef.current?.easeTo({
             center: markerLngLat,
             bearing: orientationModeRef.current === 'MARCHA' ? validHeading : 0,
-            padding: getViewportMapPadding(hudLandscapeSideRef.current),
+            padding: getViewportMapPadding(
+              hudLandscapeSideRef.current,
+              viewModeRef.current
+            ),
             duration: 650,
           });
         }
@@ -2017,6 +2107,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
   const handleSelectViewMode = (nextMode: MapViewMode) => {
     setViewMode(nextMode);
+    viewModeRef.current = nextMode;
     try {
       window.localStorage.setItem(MAP_VIEW_MODE_STORAGE_KEY, nextMode);
     } catch {
@@ -2025,8 +2116,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
     const preset = MAP_VIEW_PRESETS[nextMode];
     mapInstanceRef.current?.easeTo({
+      center: currentCoordsRef.current,
       pitch: preset.pitch,
       zoom: 14.8 + preset.zoomDelta + userZoomOffsetRef.current,
+      padding: getViewportMapPadding(hudLandscapeSideRef.current, nextMode),
       duration: 420,
     });
   };
@@ -2095,7 +2188,10 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       zoom: 15.2 + preset.zoomDelta + userZoomOffsetRef.current,
       pitch: preset.pitch,
       bearing: orientationModeRef.current === 'MARCHA' ? lastHeadingRef.current : 0,
-      padding: getViewportMapPadding(hudLandscapeSideRef.current),
+      padding: getViewportMapPadding(
+        hudLandscapeSideRef.current,
+        viewModeRef.current
+      ),
       duration: 450,
     });
     setIsViewMenuOpen(false);
