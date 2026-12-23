@@ -824,7 +824,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     let active = true;
     const syncWeather = () => {
       const [lon, lat] = currentCoordsRef.current;
-      void weatherService.fetchLiveWeather(lat, lon).then((snap) => {
+      void weatherService.getWeatherForCoords(lat, lon).then((snap) => {
         if (!active || !snap) return;
         liveWeatherRef.current = snap;
         setLiveWeatherSnapshot(snap);
