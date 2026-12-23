@@ -13,6 +13,9 @@
 import { getAppSettings } from '../db/localDatabase';
 import { calcularDistanciaMetros } from '../data/pontosNegrosPT';
 import { weatherService, type WeatherTelemetrySnapshot } from './weatherService';
+import type { StoredBlackBoxSessionRecord } from '../types/blackbox';
+
+export type { StoredBlackBoxSessionRecord };
 
 export type BlackBoxSyncStatus =
   | 'IDLE'
@@ -972,7 +975,7 @@ ${trkptsXml}
     }
   }
 
-  public async syncAllPendingSessions(): Promise<{ syncedCount: number; totalPending: number }> {
+  public async syncAllPendingSessions(): Promise<number> {
     const all = getAllStoredBlackBoxSessions();
     const pending = all.filter((s) => s.syncStatus !== 'VERIFIED');
     let syncedCount = 0;
@@ -990,7 +993,7 @@ ${trkptsXml}
 
     this.syncStatus = syncedCount > 0 ? 'VERIFIED' : this.syncStatus;
     this.emitStatus();
-    return { syncedCount, totalPending: pending.length };
+    return syncedCount;
   }
 
   public exportSessionJsonFile(rideId?: string): boolean {
@@ -1016,23 +1019,6 @@ ${trkptsXml}
     );
     return true;
   }
-}
-
-export interface StoredBlackBoxSessionRecord {
-  rideId: string;
-  createdAt: string;
-  startTime: string;
-  endTime: string;
-  durationSeconds: number;
-  distanceMeters: number;
-  avgSpeedKmh: number;
-  maxSpeedKmh: number;
-  samplesCount: number;
-  syncStatus: BlackBoxSyncStatus;
-  jsonFileName: string;
-  gpxFileName: string;
-  log: MotoAtlasBlackBoxLog;
-  gpxContent: string;
 }
 
 function triggerBrowserDownload(
@@ -1078,10 +1064,13 @@ export function getAllStoredBlackBoxSessions(): StoredBlackBoxSessionRecord[] {
           item.syncStatus === 'VERIFIED' || item.synced === true
             ? 'VERIFIED'
             : 'LOCAL_SAVED';
+        const isoDate = String(item.createdAt ?? summary.endTime ?? new Date().toISOString());
 
-        return {
+        const record: Record<string, unknown> = {
           rideId: String(item.rideId),
-          createdAt: String(item.createdAt ?? summary.endTime),
+          createdAt: isoDate,
+          createdAtISO: isoDate,
+          updatedAtISO: isoDate,
           startTime: summary.startTime,
           endTime: summary.endTime,
           durationSeconds: summary.durationSeconds ?? 0,
@@ -1104,6 +1093,7 @@ export function getAllStoredBlackBoxSessions(): StoredBlackBoxSessionRecord[] {
               ? item.gpxContent
               : blackboxRecorderService.buildGpxFromLog(log),
         };
+        return record as unknown as StoredBlackBoxSessionRecord;
       });
   } catch {
     return [];
