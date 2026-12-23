@@ -976,17 +976,33 @@ ${trkptsXml}
   }
 
   public async syncAllPendingSessions(): Promise<number> {
-    const all = getAllStoredBlackBoxSessions();
+    const all = getAllStoredBlackBoxSessions() as unknown as Array<
+      Record<string, unknown>
+    >;
     const pending = all.filter((s) => s.syncStatus !== 'VERIFIED');
     let syncedCount = 0;
 
     for (const item of pending) {
+      const rideId = String(item.rideId ?? '');
+      const logObj = item.log as MotoAtlasBlackBoxLog | undefined;
+      if (!rideId || !logObj) continue;
+      const jsonFileName = String(
+        item.jsonFileName ?? `MotoAtlas_BlackBox_${rideId}.json`
+      );
+      const gpxFileName = String(
+        item.gpxFileName ?? `MotoAtlas_BlackBox_${rideId}.gpx`
+      );
+      const gpxContent =
+        typeof item.gpxContent === 'string'
+          ? item.gpxContent
+          : this.buildGpxFromLog(logObj);
+
       const ok = await this.tryUploadToGoogleDrive(
-        item.rideId,
-        item.jsonFileName,
-        JSON.stringify(item.log, null, 2),
-        item.gpxFileName,
-        item.gpxContent
+        rideId,
+        jsonFileName,
+        JSON.stringify(logObj, null, 2),
+        gpxFileName,
+        gpxContent
       );
       if (ok) syncedCount += 1;
     }
@@ -997,11 +1013,17 @@ ${trkptsXml}
   }
 
   public exportSessionJsonFile(rideId?: string): boolean {
-    const all = getAllStoredBlackBoxSessions();
+    const all = getAllStoredBlackBoxSessions() as unknown as Array<
+      Record<string, unknown>
+    >;
     const target = rideId ? all.find((s) => s.rideId === rideId) : all[0];
-    if (!target) return false;
+    if (!target || !target.log) return false;
+    const tRideId = String(target.rideId ?? 'session');
+    const jsonFileName = String(
+      target.jsonFileName ?? `MotoAtlas_BlackBox_${tRideId}.json`
+    );
     triggerBrowserDownload(
-      target.jsonFileName,
+      jsonFileName,
       JSON.stringify(target.log, null, 2),
       'application/json'
     );
@@ -1009,12 +1031,22 @@ ${trkptsXml}
   }
 
   public exportSessionGpxFile(rideId?: string): boolean {
-    const all = getAllStoredBlackBoxSessions();
+    const all = getAllStoredBlackBoxSessions() as unknown as Array<
+      Record<string, unknown>
+    >;
     const target = rideId ? all.find((s) => s.rideId === rideId) : all[0];
-    if (!target) return false;
+    if (!target || !target.log) return false;
+    const tRideId = String(target.rideId ?? 'session');
+    const gpxFileName = String(
+      target.gpxFileName ?? `MotoAtlas_BlackBox_${tRideId}.gpx`
+    );
+    const gpxContent =
+      typeof target.gpxContent === 'string'
+        ? target.gpxContent
+        : this.buildGpxFromLog(target.log as MotoAtlasBlackBoxLog);
     triggerBrowserDownload(
-      target.gpxFileName,
-      target.gpxContent,
+      gpxFileName,
+      gpxContent,
       'application/gpx+xml'
     );
     return true;
