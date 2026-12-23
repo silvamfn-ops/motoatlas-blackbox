@@ -1435,7 +1435,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
         // Atualização meteorológica não bloqueante (cache 3 min / 5 km)
         void weatherService
-          .fetchLiveWeather(effectiveLat, effectiveLon)
+          .getWeatherForCoords(effectiveLat, effectiveLon)
           .then((wxSnap) => {
             if (!wxSnap) return;
             const prev = liveWeatherRef.current;
