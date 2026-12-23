@@ -346,46 +346,80 @@ class TacticalSafetyMonitor {
       }
     }
 
-    // 4. Avaliar Incidentes de Trânsito TomTom Live (se ativos)
+    // 4. Avaliar Incidentes de Trânsito TomTom Live (Engarrafamentos, Acidentes, Obstáculos e Cortes)
     let activeTrafficLevel: 1 | 2 | 3 | 4 = 1;
     for (const inc of this.trafficIncidents) {
       const dist = calcularDistanciaMetros(lat, lon, inc.lat, inc.lng);
-      if (dist > 900) {
+      if (dist > 950) {
         this.announcedIds.delete(inc.id);
         continue;
       }
 
-      if (inc.severidade === 'critica') activeTrafficLevel = 4;
-      else if (inc.severidade === 'alta' && activeTrafficLevel < 3)
-        activeTrafficLevel = 3;
-      else if (activeTrafficLevel < 2) activeTrafficLevel = 2;
+      const incLevel =
+        inc.nivelTransito ??
+        (inc.severidade === 'critica'
+          ? 4
+          : inc.severidade === 'alta'
+            ? 3
+            : 2);
+      if (incLevel > activeTrafficLevel) {
+        activeTrafficLevel = incLevel;
+      }
 
       const bearingToInc = calcularBearingGraus(lat, lon, inc.lat, inc.lng);
       const isAhead =
         !hasReliableHeading ||
         angularDifferenceDeg(headingDeg as number, bearingToInc) <= 55;
 
-      if (!isAhead) continue;
+      if (!isAhead || dist > 800) continue;
+
+      const bannerPrefix =
+        inc.tipo === 'acidente'
+          ? 'ACIDENTE NA VIA'
+          : inc.tipo === 'corte_estrada'
+            ? 'VIA CORTADA'
+            : inc.tipo === 'engarrafamento'
+              ? incLevel >= 4
+                ? 'ENGARRAFAMENTO PARADO'
+                : 'TRÂNSITO LENTO'
+              : inc.tipo === 'obras'
+                ? 'OBRAS NA VIA'
+                : 'OBSTÁCULO NA VIA';
 
       if (bestBannerPriority > 3 && dist < bestBannerDistance) {
         bestBannerPriority = 3;
         bestBannerDistance = dist;
         bestBanner = {
-          title: `${inc.titulo.toUpperCase()} • ${inc.via}`,
+          title: `${bannerPrefix} • ${inc.via}`,
           distanceMeters: dist,
           speedLimitKmh: zoneSpeedLimit ?? 80,
         };
       }
 
-      if (!this.announcedIds.has(inc.id) && !voiceTrigger && dist <= 750) {
+      if (!this.announcedIds.has(inc.id) && !voiceTrigger && dist <= 800) {
         this.announcedIds.add(inc.id);
         const roundedDist = Math.max(50, Math.round(dist / 50) * 50);
+        let spokenPhrase = `Atenção, trânsito congestionado a ${roundedDist} metros.`;
+
+        if (inc.tipo === 'acidente') {
+          spokenPhrase = `Perigo, acidente reportado na via a ${roundedDist} metros.`;
+        } else if (inc.tipo === 'corte_estrada') {
+          spokenPhrase = `Atenção, estrada cortada à frente a ${roundedDist} metros.`;
+        } else if (inc.tipo === 'obras' || inc.tipo === 'perigo_via') {
+          spokenPhrase = `Atenção, obstáculo na faixa de rodagem a ${roundedDist} metros.`;
+        } else if (inc.tipo === 'engarrafamento') {
+          spokenPhrase =
+            incLevel >= 4
+              ? `Atenção, engarrafamento parado a ${roundedDist} metros.`
+              : `Atenção, trânsito congestionado a ${roundedDist} metros.`;
+        }
+
         voiceTrigger = {
           id: inc.id,
           alertType: 'TRAFFIC_HAZARD',
-          title: inc.titulo,
+          title: `${bannerPrefix} • ${inc.via}`,
           distanceMeters: dist,
-          spokenText: `Atenção, ${inc.titulo.toLowerCase()} a ${roundedDist} metros.`,
+          spokenText: spokenPhrase,
         };
       }
     }

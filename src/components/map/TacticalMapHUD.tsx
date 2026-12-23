@@ -54,7 +54,10 @@ import {
 import { PONTOS_NEGROS_ANSR } from '../../data/pontosNegrosPT';
 import {
   avaliarTransitoNaRota,
+  construirGeoJsonMarcadoresIncidentes,
+  construirGeoJsonRotaComTransito,
   consultarIncidentesEmRaio,
+  type IncidenteTransito,
 } from '../../services/trafficService';
 import { useInertialSensors } from '../../hooks/useInertialSensors';
 import { useWakeLock } from '../../hooks/useWakeLock';
@@ -118,34 +121,28 @@ function persistZoomOffset(offset: number): void {
  */
 function ensureEnhancedRouteCoreAndHalo(
   map: maplibregl.Map,
-  coords?: Array<[number, number]>
+  coords?: Array<[number, number]>,
+  trafficIncidents: IncidenteTransito[] = []
 ): void {
   ensureCyanRouteLayers(map, coords);
   if (!map.isStyleLoaded()) return;
 
-  const hasCoords = Array.isArray(coords) && coords.length >= 2;
-  const geojson: GeoJSON.FeatureCollection = {
-    type: 'FeatureCollection',
-    features: hasCoords
-      ? [
-          {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: coords,
-            },
-          },
-        ]
-      : [],
-  };
+  const geojson = construirGeoJsonRotaComTransito(coords, trafficIncidents);
+  const incidentsGeoJson = construirGeoJsonMarcadoresIncidentes(trafficIncidents);
 
   const existingCoreSource = map.getSource(
     'motoatlas-route-bright-core-src'
   ) as maplibregl.GeoJSONSource | undefined;
 
+  const existingIncidentsSource = map.getSource(
+    'motoatlas-traffic-incidents-src'
+  ) as maplibregl.GeoJSONSource | undefined;
+
   if (existingCoreSource) {
     existingCoreSource.setData(geojson);
+    if (existingIncidentsSource) {
+      existingIncidentsSource.setData(incidentsGeoJson);
+    }
     return;
   }
 
@@ -154,7 +151,7 @@ function ensureEnhancedRouteCoreAndHalo(
     data: geojson,
   });
 
-  // Halo ciano exterior largo
+  // Halo exterior largo colorido conforme intensidade do trânsito na borda da rota
   map.addLayer({
     id: 'motoatlas-route-outer-glow',
     type: 'line',
@@ -164,14 +161,21 @@ function ensureEnhancedRouteCoreAndHalo(
       'line-cap': 'round',
     },
     paint: {
-      'line-color': '#00E5FF',
-      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 12, 15, 22, 18, 30],
-      'line-opacity': 0.34,
+      'line-color': [
+        'match',
+        ['get', 'trafficLevel'],
+        4, '#EF4444', // Engarrafamento / Parado (Vermelho)
+        3, '#F97316', // Congestionado (Laranja)
+        2, '#FACC15', // Trânsito Lento (Amarelo)
+        '#00E5FF',    // Livre (Ciano padrão)
+      ],
+      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 14, 15, 25, 18, 34],
+      'line-opacity': 0.42,
       'line-blur': 5,
     },
   });
 
-  // Borda ciano intensa
+  // Borda exterior da rota assinalando engarrafamentos/trânsito lento por cor
   map.addLayer({
     id: 'motoatlas-route-cyan-casing',
     type: 'line',
@@ -181,13 +185,20 @@ function ensureEnhancedRouteCoreAndHalo(
       'line-cap': 'round',
     },
     paint: {
-      'line-color': '#00E5FF',
-      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 15, 13, 18, 18],
-      'line-opacity': 0.95,
+      'line-color': [
+        'match',
+        ['get', 'trafficLevel'],
+        4, '#EF4444', // Engarrafamento / Parado (Vermelho)
+        3, '#F97316', // Congestionado (Laranja)
+        2, '#FACC15', // Trânsito Lento (Amarelo)
+        '#00E5FF',    // Livre (Ciano)
+      ],
+      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 9, 15, 16, 18, 22],
+      'line-opacity': 0.98,
     },
   });
 
-  // Núcleo branco brilhante central
+  // Núcleo azul/ciano da linha da rota (preservado no interior da borda de trânsito)
   map.addLayer({
     id: 'motoatlas-route-white-core',
     type: 'line',
@@ -197,9 +208,36 @@ function ensureEnhancedRouteCoreAndHalo(
       'line-cap': 'round',
     },
     paint: {
-      'line-color': '#F8FAFC',
-      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.6, 15, 5.2, 18, 7.5],
+      'line-color': '#0284C7',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3.6, 15, 6.8, 18, 9.5],
       'line-opacity': 0.98,
+    },
+  });
+
+  // Fonte e camada para marcadores táticos de acidentes, cortes e obstáculos na via
+  map.addSource('motoatlas-traffic-incidents-src', {
+    type: 'geojson',
+    data: incidentsGeoJson,
+  });
+
+  map.addLayer({
+    id: 'motoatlas-traffic-incidents-circle',
+    type: 'circle',
+    source: 'motoatlas-traffic-incidents-src',
+    minzoom: 10,
+    paint: {
+      'circle-radius': 10,
+      'circle-color': [
+        'match',
+        ['get', 'tipo'],
+        'acidente', '#EF4444',
+        'corte_estrada', '#DC2626',
+        'obras', '#F97316',
+        'engarrafamento', '#EAB308',
+        '#F59E0B',
+      ],
+      'circle-stroke-width': 2.5,
+      'circle-stroke-color': '#FFFFFF',
     },
   });
 }
@@ -563,6 +601,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const latestRouteRef = useRef<Array<[number, number]> | undefined>(
     activeRouteCoordinates
   );
+  const activeTrafficIncidentsRef = useRef<IncidenteTransito[]>([]);
   const spokenThresholdsRef = useRef<Set<string>>(new Set());
 
   // Refs mutáveis para desacoplar o loop GPS 1Hz dos re-renders da UI
@@ -840,7 +879,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             setInternalRouteCoords(newCoords);
 
             if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
-              ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, newCoords);
+              ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, newCoords, activeTrafficIncidentsRef.current);
             }
           }
         }
@@ -997,7 +1036,8 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             if (mapInstanceRef.current.isStyleLoaded()) {
               ensureEnhancedRouteCoreAndHalo(
                 mapInstanceRef.current,
-                latestRouteRef.current
+                latestRouteRef.current,
+                activeTrafficIncidentsRef.current
               );
               const radarsGeoJson: GeoJSON.FeatureCollection = {
                 type: 'FeatureCollection',
@@ -1039,7 +1079,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
         } else {
           // Mesmo quando o estilo base não muda, garante que a rota permanece visível
           if (existingMap.isStyleLoaded()) {
-            ensureEnhancedRouteCoreAndHalo(existingMap, latestRouteRef.current);
+            ensureEnhancedRouteCoreAndHalo(existingMap, latestRouteRef.current, activeTrafficIncidentsRef.current);
           }
         }
         existingMap.easeTo({
@@ -1148,7 +1188,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
 
       const syncRouteLayers = () => {
         if (map.isStyleLoaded()) {
-          ensureEnhancedRouteCoreAndHalo(map, latestRouteRef.current);
+          ensureEnhancedRouteCoreAndHalo(map, latestRouteRef.current, activeTrafficIncidentsRef.current);
           ensureSafetyOverlayLayers(map);
         }
       };
@@ -1226,8 +1266,42 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !map.isStyleLoaded()) return;
-    ensureEnhancedRouteCoreAndHalo(map, effectiveRouteCoords);
+    ensureEnhancedRouteCoreAndHalo(map, effectiveRouteCoords, activeTrafficIncidentsRef.current);
   }, [effectiveRouteCoords]);
+
+  // Atualização periódica (3 min) do trânsito e incidentes ao longo da rota ativa
+  useEffect(() => {
+    if (!isRouteNavigating || !effectiveRouteCoords || effectiveRouteCoords.length < 2) {
+      return;
+    }
+    const tomtomKey =
+      (
+        localSettings as unknown as {
+          integrations?: { tomtomApiKey?: string };
+        }
+      )?.integrations?.tomtomApiKey ?? '';
+    if (!tomtomKey.trim()) return;
+
+    const refreshRouteTraffic = () => {
+      const latLonCoords: Array<[number, number]> = effectiveRouteCoords.map(
+        ([lon, lat]) => [lat, lon]
+      );
+      void avaliarTransitoNaRota(tomtomKey, latLonCoords).then((resumo) => {
+        activeTrafficIncidentsRef.current = resumo.incidentes;
+        tacticalSafetyMonitor.setTrafficIncidents(resumo.incidentes);
+        if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
+          ensureEnhancedRouteCoreAndHalo(
+            mapInstanceRef.current,
+            effectiveRouteCoords,
+            resumo.incidentes
+          );
+        }
+      });
+    };
+
+    const intervalId = window.setInterval(refreshRouteTraffic, 180000);
+    return () => window.clearInterval(intervalId);
+  }, [isRouteNavigating, effectiveRouteCoords, localSettings]);
 
   useEffect(() => {
     return () => {
@@ -1538,6 +1612,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   const handleStartFreeRide = () => {
     intercomAudioService.unlockAudio();
     void inertial.requestSensorPermission();
+    activeTrafficIncidentsRef.current = [];
     tacticalSafetyMonitor.resetSession();
     setIsFreeRideActive(true);
 
@@ -1623,12 +1698,20 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
       )?.integrations?.tomtomApiKey ?? '';
     if (tomtomKey.trim().length > 0) {
       void avaliarTransitoNaRota(tomtomKey, latLonCoords).then((resumo) => {
+        activeTrafficIncidentsRef.current = resumo.incidentes;
         tacticalSafetyMonitor.setTrafficIncidents(resumo.incidentes);
+        if (mapInstanceRef.current && mapInstanceRef.current.isStyleLoaded()) {
+          ensureEnhancedRouteCoreAndHalo(
+            mapInstanceRef.current,
+            routeCoords,
+            resumo.incidentes
+          );
+        }
       });
     }
 
     if (mapInstanceRef.current) {
-      ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, routeCoords);
+      ensureEnhancedRouteCoreAndHalo(mapInstanceRef.current, routeCoords, activeTrafficIncidentsRef.current);
       if (destPt) {
         poiMarkersRef.current.forEach((m) => m.remove());
       poiMarkersRef.current = [];

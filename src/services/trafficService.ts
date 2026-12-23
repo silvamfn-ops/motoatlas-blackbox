@@ -1,4 +1,7 @@
-import { calcularDistanciaMetros, distanciaMinimaARotaMetros } from '../data/pontosNegrosPT';
+import {
+  calcularDistanciaMetros,
+  distanciaMinimaARotaMetros,
+} from '../data/pontosNegrosPT';
 
 export type TipoIncidenteTransito =
   | 'acidente'
@@ -6,6 +9,8 @@ export type TipoIncidenteTransito =
   | 'corte_estrada'
   | 'obras'
   | 'perigo_via';
+
+export type NivelTransitoSegmento = 1 | 2 | 3 | 4;
 
 export interface IncidenteTransito {
   id: string;
@@ -15,8 +20,12 @@ export interface IncidenteTransito {
   via: string;
   lat: number;
   lng: number;
+  fimLat?: number;
+  fimLng?: number;
+  coordenadasTrecho?: Array<[number, number]>; // [lon, lat]
   atrasoMin: number;
   severidade: 'baixa' | 'media' | 'alta' | 'critica';
+  nivelTransito: NivelTransitoSegmento;
   fonte: 'TomTom Live' | 'DGT / IP';
 }
 
@@ -24,6 +33,8 @@ export interface ResumoTransitoRota {
   atrasoTotalMin: number;
   incidentes: IncidenteTransito[];
   nivelFluxo: 'livre' | 'moderado' | 'lento' | 'parado';
+  routeTrafficGeoJson: GeoJSON.FeatureCollection;
+  incidentMarkersGeoJson: GeoJSON.FeatureCollection;
 }
 
 function mapearCategoriaTomTom(iconCategory?: number): {
@@ -40,14 +51,14 @@ function mapearCategoriaTomTom(iconCategory?: number): {
     case 4:
     case 5:
     case 10:
-      return { tipo: 'perigo_via', titulo: 'Perigo / Obstáculo na Faixa' };
+      return { tipo: 'perigo_via', titulo: 'Obstáculo / Veículo Imobilizado na Via' };
     case 6:
       return { tipo: 'engarrafamento', titulo: 'Engarrafamento / Trânsito Lento' };
     case 7:
     case 8:
       return { tipo: 'corte_estrada', titulo: 'Estrada Cortada / Via Fechada' };
     case 9:
-      return { tipo: 'obras', titulo: 'Obras / Condicionamento' };
+      return { tipo: 'obras', titulo: 'Obras / Condicionamento na Via' };
     default:
       return { tipo: 'perigo_via', titulo: 'Ocorrência de Trânsito' };
   }
@@ -58,6 +69,33 @@ function mapearSeveridadeTomTom(magnitude?: number): IncidenteTransito['severida
   if (magnitude === 3) return 'alta';
   if (magnitude === 2) return 'media';
   return 'baixa';
+}
+
+function calcularNivelTransito(
+  tipo: TipoIncidenteTransito,
+  severidade: IncidenteTransito['severidade'],
+  atrasoMin: number
+): NivelTransitoSegmento {
+  if (tipo === 'corte_estrada' || severidade === 'critica' || atrasoMin >= 12) {
+    return 4; // Engarrafamento / Parado (#EF4444)
+  }
+  if (
+    tipo === 'acidente' ||
+    severidade === 'alta' ||
+    atrasoMin >= 5
+  ) {
+    return 3; // Congestionado (#F97316)
+  }
+  if (
+    tipo === 'engarrafamento' ||
+    tipo === 'obras' ||
+    tipo === 'perigo_via' ||
+    severidade === 'media' ||
+    atrasoMin >= 1
+  ) {
+    return 2; // Trânsito Lento (#FACC15)
+  }
+  return 1; // Livre (#00E5FF)
 }
 
 function calcularBoundingBox(
@@ -86,8 +124,176 @@ function calcularBoundingBox(
 }
 
 /**
+ * Constrói um GeoJSON segmentado por nível de trânsito (1..4) para colorir a borda
+ * da linha da rota (amarelo, laranja, vermelho) mantendo o núcleo ciano/branco.
+ * Nota: `routeCoordsLonLat` está no formato MapLibre `[lon, lat]`.
+ */
+export function construirGeoJsonRotaComTransito(
+  routeCoordsLonLat?: Array<[number, number]>,
+  incidentes: IncidenteTransito[] = []
+): GeoJSON.FeatureCollection {
+  if (!Array.isArray(routeCoordsLonLat) || routeCoordsLonLat.length < 2) {
+    return {
+      type: 'FeatureCollection',
+      features: [],
+    };
+  }
+
+  // Sem incidentes ativos: único LineString com trafficLevel = 1 (borda ciano padrão)
+  if (!incidentes || incidentes.length === 0) {
+    return {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { trafficLevel: 1 },
+          geometry: {
+            type: 'LineString',
+            coordinates: routeCoordsLonLat,
+          },
+        },
+      ],
+    };
+  }
+
+  const segmentLevels: NivelTransitoSegmento[] = new Array(
+    routeCoordsLonLat.length - 1
+  ).fill(1);
+
+  for (let i = 0; i < routeCoordsLonLat.length - 1; i += 1) {
+    const [lon1, lat1] = routeCoordsLonLat[i];
+    const [lon2, lat2] = routeCoordsLonLat[i + 1];
+    const midLat = (lat1 + lat2) / 2;
+    const midLon = (lon1 + lon2) / 2;
+
+    let maxLevel: NivelTransitoSegmento = 1;
+
+    for (const inc of incidentes) {
+      const raioInfluenciaMetros =
+        inc.tipo === 'engarrafamento' || inc.tipo === 'corte_estrada' ? 450 : 260;
+
+      let dist = calcularDistanciaMetros(midLat, midLon, inc.lat, inc.lng);
+
+      if (
+        typeof inc.fimLat === 'number' &&
+        typeof inc.fimLng === 'number'
+      ) {
+        const distFim = calcularDistanciaMetros(
+          midLat,
+          midLon,
+          inc.fimLat,
+          inc.fimLng
+        );
+        if (distFim < dist) dist = distFim;
+      }
+
+      if (
+        Array.isArray(inc.coordenadasTrecho) &&
+        inc.coordenadasTrecho.length >= 2
+      ) {
+        for (let k = 0; k < inc.coordenadasTrecho.length; k += 2) {
+          const [tLon, tLat] = inc.coordenadasTrecho[k];
+          const dPt = calcularDistanciaMetros(midLat, midLon, tLat, tLon);
+          if (dPt < dist) dist = dPt;
+        }
+      }
+
+      if (dist <= raioInfluenciaMetros && inc.nivelTransito > maxLevel) {
+        maxLevel = inc.nivelTransito;
+      }
+    }
+
+    segmentLevels[i] = maxLevel;
+  }
+
+  // Agrupa segmentos consecutivos com o mesmo trafficLevel para manter o GeoJSON leve no WebGL
+  const features: GeoJSON.Feature[] = [];
+  let currentLevel: NivelTransitoSegmento = segmentLevels[0];
+  let currentCoords: Array<[number, number]> = [
+    routeCoordsLonLat[0],
+    routeCoordsLonLat[1],
+  ];
+
+  for (let i = 1; i < segmentLevels.length; i += 1) {
+    const lvl = segmentLevels[i];
+    const nextCoord = routeCoordsLonLat[i + 1];
+    if (lvl === currentLevel) {
+      currentCoords.push(nextCoord);
+    } else {
+      features.push({
+        type: 'Feature',
+        properties: { trafficLevel: currentLevel },
+        geometry: {
+          type: 'LineString',
+          coordinates: currentCoords,
+        },
+      });
+      currentLevel = lvl;
+      currentCoords = [routeCoordsLonLat[i], nextCoord];
+    }
+  }
+
+  features.push({
+    type: 'Feature',
+    properties: { trafficLevel: currentLevel },
+    geometry: {
+      type: 'LineString',
+      coordinates: currentCoords,
+    },
+  });
+
+  return {
+    type: 'FeatureCollection',
+    features,
+  };
+}
+
+/**
+ * Constrói GeoJSON de pontos para marcadores táticos de acidentes, obras e obstáculos.
+ */
+export function construirGeoJsonMarcadoresIncidentes(
+  incidentes: IncidenteTransito[]
+): GeoJSON.FeatureCollection {
+  if (!Array.isArray(incidentes) || incidentes.length === 0) {
+    return {
+      type: 'FeatureCollection',
+      features: [],
+    };
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features: incidentes.map((inc) => ({
+      type: 'Feature',
+      properties: {
+        id: inc.id,
+        tipo: inc.tipo,
+        titulo: inc.titulo,
+        via: inc.via,
+        severidade: inc.severidade,
+        nivelTransito: inc.nivelTransito,
+        simbolo:
+          inc.tipo === 'acidente'
+            ? '💥'
+            : inc.tipo === 'corte_estrada'
+              ? '⛔'
+              : inc.tipo === 'obras'
+                ? '🚧'
+                : inc.tipo === 'engarrafamento'
+                  ? '🚦'
+                  : '⚠️',
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [inc.lng, inc.lat],
+      },
+    })),
+  };
+}
+
+/**
  * Consulta incidentes de trânsito em tempo real via TomTom Traffic Incidents v5
- * para uma bounding box, filtrando apenas ocorrências próximas à rota ou raio ativo.
+ * para uma bounding box, filtrando ocorrências próximas à rota ou raio ativo.
  */
 export async function consultarIncidentesTomTom(
   tomtomApiKey: string,
@@ -117,14 +323,19 @@ export async function consultarIncidentesTomTom(
     if (!res.ok) return [];
 
     const data = await res.json();
-    const rawList: any[] = data?.incidents || [];
+    const rawList: Array<Record<string, unknown>> = Array.isArray(data?.incidents)
+      ? data.incidents
+      : [];
     const resultados: IncidenteTransito[] = [];
 
     for (const item of rawList) {
-      const props = item?.properties || {};
-      const geom = item?.geometry || {};
+      const props = (item?.properties || {}) as Record<string, unknown>;
+      const geom = (item?.geometry || {}) as Record<string, unknown>;
       let lat = 0;
       let lng = 0;
+      let fimLat: number | undefined;
+      let fimLng: number | undefined;
+      let coordenadasTrecho: Array<[number, number]> | undefined;
 
       if (geom.type === 'Point' && Array.isArray(geom.coordinates)) {
         lng = Number(geom.coordinates[0]);
@@ -134,33 +345,54 @@ export async function consultarIncidentesTomTom(
         Array.isArray(geom.coordinates) &&
         geom.coordinates.length > 0
       ) {
-        const mid = geom.coordinates[Math.floor(geom.coordinates.length / 2)];
-        lng = Number(mid[0]);
-        lat = Number(mid[1]);
+        const coordsArr = geom.coordinates as Array<[number, number]>;
+        const first = coordsArr[0];
+        const last = coordsArr[coordsArr.length - 1];
+        lng = Number(first[0]);
+        lat = Number(first[1]);
+        fimLng = Number(last[0]);
+        fimLat = Number(last[1]);
+        coordenadasTrecho = coordsArr
+          .filter((c) => Array.isArray(c) && c.length >= 2)
+          .map((c) => [Number(c[0]), Number(c[1])]);
       }
 
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        (lat === 0 && lng === 0)
+      ) {
         continue;
       }
 
-      const { tipo, titulo } = mapearCategoriaTomTom(props.iconCategory);
-      const severidade = mapearSeveridadeTomTom(props.magnitudeOfDelay);
-      const via =
-        Array.isArray(props.roadNumbers) && props.roadNumbers.length > 0
-          ? props.roadNumbers.join('/')
-          : 'Via Local';
+      const iconCat =
+        typeof props.iconCategory === 'number' ? props.iconCategory : undefined;
+      const magDelay =
+        typeof props.magnitudeOfDelay === 'number'
+          ? props.magnitudeOfDelay
+          : undefined;
 
-      const descEvento =
-        Array.isArray(props.events) && props.events[0]?.description
-          ? props.events[0].description
-          : titulo;
+      const { tipo, titulo } = mapearCategoriaTomTom(iconCat);
+      const severidade = mapearSeveridadeTomTom(magDelay);
+      const roadNumbers = Array.isArray(props.roadNumbers)
+        ? (props.roadNumbers as string[])
+        : [];
+      const via = roadNumbers.length > 0 ? roadNumbers.join('/') : 'Via Local';
+
+      const eventsArr = Array.isArray(props.events)
+        ? (props.events as Array<{ description?: string }>)
+        : [];
+      const descEvento = eventsArr[0]?.description || titulo;
+      const fromStr = typeof props.from === 'string' ? props.from : '';
+      const toStr = typeof props.to === 'string' ? props.to : '';
       const trecho =
-        props.from && props.to
-          ? `${props.from} → ${props.to}`
-          : props.from || props.to || '';
+        fromStr && toStr
+          ? `${fromStr} → ${toStr}`
+          : fromStr || toStr || '';
 
       const atrasoSeg = typeof props.delay === 'number' ? props.delay : 0;
       const atrasoMin = Math.max(0, Math.round(atrasoSeg / 60));
+      const nivelTransito = calcularNivelTransito(tipo, severidade, atrasoMin);
 
       resultados.push({
         id: String(props.id || `${lat.toFixed(4)}_${lng.toFixed(4)}_${tipo}`),
@@ -170,8 +402,12 @@ export async function consultarIncidentesTomTom(
         via,
         lat,
         lng,
+        fimLat,
+        fimLng,
+        coordenadasTrecho,
         atrasoMin,
         severidade,
+        nivelTransito,
         fonte: 'TomTom Live',
       });
     }
@@ -184,45 +420,77 @@ export async function consultarIncidentesTomTom(
 }
 
 /**
- * Avalia trânsito, acidentes e cortes ao longo de uma rota candidata.
+ * Avalia trânsito, acidentes e cortes ao longo de uma rota candidata (`[lat, lng]`).
  */
 export async function avaliarTransitoNaRota(
   tomtomApiKey: string,
-  coordenadas: Array<[number, number]>
+  coordenadasLatLng: Array<[number, number]>
 ): Promise<ResumoTransitoRota> {
-  if (!tomtomApiKey.trim() || coordenadas.length === 0) {
+  const coordsLonLat: Array<[number, number]> = coordenadasLatLng.map(
+    ([lat, lng]) => [lng, lat]
+  );
+
+  if (!tomtomApiKey.trim() || coordenadasLatLng.length === 0) {
     return {
       atrasoTotalMin: 0,
       incidentes: [],
       nivelFluxo: 'livre',
+      routeTrafficGeoJson: construirGeoJsonRotaComTransito(coordsLonLat, []),
+      incidentMarkersGeoJson: construirGeoJsonMarcadoresIncidentes([]),
     };
   }
 
-  const bbox = calcularBoundingBox(coordenadas, 0.035);
+  const bbox = calcularBoundingBox(coordenadasLatLng, 0.035);
   if (!bbox) {
-    return { atrasoTotalMin: 0, incidentes: [], nivelFluxo: 'livre' };
+    return {
+      atrasoTotalMin: 0,
+      incidentes: [],
+      nivelFluxo: 'livre',
+      routeTrafficGeoJson: construirGeoJsonRotaComTransito(coordsLonLat, []),
+      incidentMarkersGeoJson: construirGeoJsonMarcadoresIncidentes([]),
+    };
   }
 
   const todosIncidentes = await consultarIncidentesTomTom(tomtomApiKey, bbox);
 
-  // Filtrar apenas incidentes que estejam efetivamente no traçado da rota (<= 65m do eixo da via)
-  const incidentesNaRota = todosIncidentes.filter(
-    (inc) => distanciaMinimaARotaMetros(inc.lat, inc.lng, coordenadas) <= 65
-  );
+  // Filtrar incidentes que estejam efetivamente no traçado da rota (<= 75m do eixo da via)
+  const incidentesNaRota = todosIncidentes.filter((inc) => {
+    if (distanciaMinimaARotaMetros(inc.lat, inc.lng, coordenadasLatLng) <= 75) {
+      return true;
+    }
+    if (
+      typeof inc.fimLat === 'number' &&
+      typeof inc.fimLng === 'number' &&
+      distanciaMinimaARotaMetros(inc.fimLat, inc.fimLng, coordenadasLatLng) <= 75
+    ) {
+      return true;
+    }
+    return false;
+  });
 
-  const atrasoTotalMin = incidentesNaRota.reduce((acc, inc) => acc + inc.atrasoMin, 0);
+  const atrasoTotalMin = incidentesNaRota.reduce(
+    (acc, inc) => acc + inc.atrasoMin,
+    0
+  );
   const temCorte = incidentesNaRota.some((i) => i.tipo === 'corte_estrada');
   const temAcidente = incidentesNaRota.some((i) => i.tipo === 'acidente');
 
   let nivelFluxo: ResumoTransitoRota['nivelFluxo'] = 'livre';
   if (temCorte || atrasoTotalMin >= 20) nivelFluxo = 'parado';
   else if (temAcidente || atrasoTotalMin >= 8) nivelFluxo = 'lento';
-  else if (atrasoTotalMin >= 3 || incidentesNaRota.length > 0) nivelFluxo = 'moderado';
+  else if (atrasoTotalMin >= 3 || incidentesNaRota.length > 0)
+    nivelFluxo = 'moderado';
 
   return {
     atrasoTotalMin,
     incidentes: incidentesNaRota,
     nivelFluxo,
+    routeTrafficGeoJson: construirGeoJsonRotaComTransito(
+      coordsLonLat,
+      incidentesNaRota
+    ),
+    incidentMarkersGeoJson:
+      construirGeoJsonMarcadoresIncidentes(incidentesNaRota),
   };
 }
 
