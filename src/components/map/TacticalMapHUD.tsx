@@ -47,6 +47,10 @@ import {
 } from '../../services/blackboxRecorderService';
 import { tacticalSafetyMonitor } from '../../services/tacticalSafetyMonitor';
 import {
+  weatherService,
+  type WeatherTelemetrySnapshot,
+} from '../../services/weatherService';
+import {
   RADARES_SINCRO_PT,
   procurarRadaresOSMNaRota,
   procurarRadaresOSMEmRaio,
@@ -715,6 +719,13 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
   );
   const activeTrafficLevelRef = useRef<1 | 2 | 3 | 4>(1);
   const lastFreeRideTrafficCheckRef = useRef<number>(0);
+  const [liveWeatherSnapshot, setLiveWeatherSnapshot] =
+    useState<WeatherTelemetrySnapshot | null>(() =>
+      weatherService.getCachedSnapshot()
+    );
+  const liveWeatherRef = useRef<WeatherTelemetrySnapshot | null>(
+    weatherService.getCachedSnapshot()
+  );
 
   // Picos máximos de inclinação lateral (Esquerda e Direita)
   const [peakLeanLeftDeg, setPeakLeanLeftDeg] = useState<number>(0);
@@ -807,6 +818,25 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
     setLocalAudioMuted(audioMuted);
     intercomAudioService.setMuted(audioMuted);
   }, [audioMuted]);
+
+  // Atualização meteorológica inicial e periódica (respeita cache inteligente de 3 min / 5 km)
+  useEffect(() => {
+    let active = true;
+    const syncWeather = () => {
+      const [lon, lat] = currentCoordsRef.current;
+      void weatherService.fetchLiveWeather(lat, lon).then((snap) => {
+        if (!active || !snap) return;
+        liveWeatherRef.current = snap;
+        setLiveWeatherSnapshot(snap);
+      });
+    };
+    syncWeather();
+    const timer = window.setInterval(syncWeather, 180000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (externalSettings) {
@@ -1403,7 +1433,24 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           speedAtAlertKmh: effectiveSpeedKmh,
         });
 
-        // Avaliação tática 1 Hz: Radares Fixos, Velocidade Média IC19, Pontos Negros ANSR e Trânsito
+        // Atualização meteorológica não bloqueante (cache 3 min / 5 km)
+        void weatherService
+          .fetchLiveWeather(effectiveLat, effectiveLon)
+          .then((wxSnap) => {
+            if (!wxSnap) return;
+            const prev = liveWeatherRef.current;
+            liveWeatherRef.current = wxSnap;
+            if (
+              !prev ||
+              prev.timestampMs !== wxSnap.timestampMs ||
+              prev.ambientTempC !== wxSnap.ambientTempC ||
+              prev.hazardType !== wxSnap.hazardType
+            ) {
+              setLiveWeatherSnapshot(wxSnap);
+            }
+          });
+
+        // Avaliação tática 1 Hz: Radares Fixos, Velocidade Média IC19, Pontos Negros ANSR, Trânsito e Meteorologia
         const safetyEval = tacticalSafetyMonitor.evaluateTick({
           lat: effectiveLat,
           lon: effectiveLon,
@@ -1414,14 +1461,49 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
               ? pos.coords.heading
               : validHeading,
           timestampMs: pos.timestamp || Date.now(),
+          weatherSnapshot: liveWeatherRef.current,
         });
 
         activeTrafficLevelRef.current = safetyEval.activeTrafficLevel;
         setLiveSafetyBanner(safetyEval.activeBanner);
         setLiveZoneSpeedLimitKmh(safetyEval.currentZoneSpeedLimitKmh);
 
+        if (safetyEval.newWeatherAlertEvent) {
+          const wxEvt = safetyEval.newWeatherAlertEvent;
+          blackboxRecorderService.recordSafetyEvent({
+            category: 'WEATHER',
+            type: wxEvt.hazardType,
+            severity: wxEvt.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
+            lat: effectiveLat,
+            lon: effectiveLon,
+            speedAtAlertKmh: effectiveSpeedKmh,
+            speedLimitKmh: safetyEval.currentZoneSpeedLimitKmh,
+            description: wxEvt.title,
+            spokenText: wxEvt.spokenText,
+          });
+        }
+
         if (safetyEval.newVoiceAlertToTrigger) {
           const trig = safetyEval.newVoiceAlertToTrigger;
+          if (trig.alertType !== 'WEATHER_HAZARD') {
+            blackboxRecorderService.recordSafetyEvent({
+              category:
+                trig.alertType === 'TRAFFIC_HAZARD'
+                  ? 'TRAFFIC'
+                  : trig.alertType === 'BLACK_SPOT_ANSR'
+                    ? 'BLACK_SPOT'
+                    : 'RADAR',
+              type: trig.alertType,
+              severity: 'CRITICAL',
+              lat: effectiveLat,
+              lon: effectiveLon,
+              speedAtAlertKmh: effectiveSpeedKmh,
+              speedLimitKmh: trig.speedLimitKmh ?? safetyEval.currentZoneSpeedLimitKmh,
+              description: trig.title,
+              spokenText: trig.spokenText,
+            });
+          }
+
           intercomAudioService.enqueue({
             id: `safety_${trig.id}_${Math.floor(Date.now() / 15000)}`,
             priority: 'CRITICAL',
@@ -1440,6 +1522,7 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           updatedNav.currentStep?.roadName ?? null
         );
 
+        const activeWx = liveWeatherRef.current;
         blackboxRecorderService.pushLiveTelemetrySample({
           lat: effectiveLat,
           lon: effectiveLon,
@@ -1465,6 +1548,12 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
             'Via sem nome',
           speedLimitKmh: safetyEval.currentZoneSpeedLimitKmh,
           trafficLevel: safetyEval.activeTrafficLevel,
+          ambientTempC: activeWx ? activeWx.ambientTempC : null,
+          humidityPct: activeWx ? activeWx.humidityPct : null,
+          windSpeedKmh: activeWx ? activeWx.windSpeedKmh : null,
+          windGustKmh: activeWx ? activeWx.windGustKmh : null,
+          precipitationMmH: activeWx ? activeWx.precipitationMmH : null,
+          weatherCondition: activeWx ? activeWx.conditionLabel : null,
         });
 
         const markerLngLat: [number, number] = updatedNav.snappedPosition
@@ -2417,9 +2506,63 @@ export const TacticalMapHUD: React.FC<TacticalMapHUDProps> = ({
           </div>
         )}
 
-        {/* Estado Ativo (Navegação ou Ride Free): Cockpit Motorsport */}
+        {/* Estado Ativo (Navegação ou Ride Free): Pílula Meteorológica + Cockpit Motorsport */}
         {isCockpitActive && (
-          <div className="pointer-events-auto">
+          <div className="pointer-events-auto flex flex-col gap-1.5">
+            {liveWeatherSnapshot && (
+              <div
+                aria-label="Meteorologia e vento em tempo real"
+                className={`mx-2 sm:mx-3 landscape:mx-0 px-3 py-1.5 rounded-2xl border flex items-center justify-between gap-2 shadow-[0_8px_22px_rgba(0,0,0,0.72)] ${
+                  liveWeatherSnapshot.hazardSeverity === 'CRITICAL'
+                    ? 'bg-rose-950/95 border-rose-400 text-rose-100'
+                    : liveWeatherSnapshot.hazardSeverity === 'WARNING'
+                      ? 'bg-amber-950/95 border-amber-400 text-amber-100'
+                      : 'bg-[#090D16]/92 border-slate-700/90 text-slate-100'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-base leading-none shrink-0" aria-hidden="true">
+                    {liveWeatherSnapshot.shortIcon}
+                  </span>
+                  <span
+                    className={`text-sm font-black tabular-nums tracking-tight ${
+                      liveWeatherSnapshot.ambientTempC <= 4
+                        ? 'text-cyan-300'
+                        : 'text-white'
+                    }`}
+                  >
+                    {liveWeatherSnapshot.ambientTempC.toFixed(1)}°C
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-300 truncate">
+                    {liveWeatherSnapshot.conditionLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-extrabold tabular-nums">
+                  <span
+                    className={
+                      liveWeatherSnapshot.windGustKmh >= 45
+                        ? 'text-amber-300'
+                        : 'text-slate-300'
+                    }
+                    title="Vento médio e rajadas"
+                  >
+                    💨 {Math.round(liveWeatherSnapshot.windSpeedKmh)}
+                    {liveWeatherSnapshot.windGustKmh >
+                    liveWeatherSnapshot.windSpeedKmh + 5
+                      ? ` (${Math.round(liveWeatherSnapshot.windGustKmh)})`
+                      : ''}{' '}
+                    km/h
+                  </span>
+                  {liveWeatherSnapshot.precipitationMmH > 0 && (
+                    <span className="text-sky-300" title="Precipitação horária">
+                      💧 {liveWeatherSnapshot.precipitationMmH.toFixed(1)} mm/h
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
             <MotorsportCockpitDock
               speedKmh={displayedSpeed}
               speedLimitKmh={speedLimitKmh ?? liveZoneSpeedLimitKmh}
