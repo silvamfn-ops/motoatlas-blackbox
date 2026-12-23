@@ -848,52 +848,25 @@ ${trkptsXml}
     this.emitStatus();
 
     // Tenta sincronizar com Google Drive caso exista módulo de sync e token ativo
-    try {
-      const driveSyncMod = await import('./soloDriveAutoSync').catch(() => null);
-      if (
-        driveSyncMod &&
-        typeof (driveSyncMod as Record<string, unknown>).uploadBlackBoxFilesToDrive ===
-          'function'
-      ) {
-        this.syncStatus = 'UPLOADING';
-        this.emitStatus();
+    const synced = await this.tryUploadToGoogleDrive(
+      finalLog.rideId,
+      jsonFileName,
+      JSON.stringify(finalLog, null, 2),
+      gpxFileName,
+      gpxContent
+    );
 
-        const uploadFn = (
-          driveSyncMod as {
-            uploadBlackBoxFilesToDrive: (args: {
-              jsonFileName: string;
-              jsonContent: string;
-              gpxFileName: string;
-              gpxContent: string;
-            }) => Promise<{ verified?: boolean; error?: string }>;
-          }
-        ).uploadBlackBoxFilesToDrive;
-
-        const uploadRes = await uploadFn({
-          jsonFileName,
-          jsonContent: JSON.stringify(finalLog, null, 2),
-          gpxFileName,
-          gpxContent,
-        });
-
-        if (uploadRes?.verified) {
-          this.syncStatus = 'VERIFIED';
-          this.lastError = null;
-          this.emitStatus();
-          return {
-            rideId: finalLog.rideId,
-            syncStatus: 'VERIFIED',
-            jsonFileName,
-            gpxFileName,
-            log: finalLog,
-          };
-        }
-      }
-    } catch (err) {
-      this.lastError =
-        err instanceof Error
-          ? err.message
-          : 'Ficheiros guardados localmente (sem ligação ao Google Drive).';
+    if (synced) {
+      this.syncStatus = 'VERIFIED';
+      this.lastError = null;
+      this.emitStatus();
+      return {
+        rideId: finalLog.rideId,
+        syncStatus: 'VERIFIED',
+        jsonFileName,
+        gpxFileName,
+        log: finalLog,
+      };
     }
 
     this.syncStatus = 'LOCAL_SAVED';
@@ -906,6 +879,234 @@ ${trkptsXml}
       gpxFileName,
       log: finalLog,
     };
+  }
+
+  private async tryUploadToGoogleDrive(
+    rideId: string,
+    jsonFileName: string,
+    jsonContent: string,
+    gpxFileName: string,
+    gpxContent: string
+  ): Promise<boolean> {
+    try {
+      const driveSyncMod = (await import('./soloDriveAutoSync').catch(
+        () => null
+      )) as unknown as Record<string, unknown> | null;
+      if (!driveSyncMod) return false;
+
+      this.syncStatus = 'UPLOADING';
+      this.emitStatus();
+
+      // Suporta qualquer assinatura exportada em soloDriveAutoSync
+      const candidateFnNames = [
+        'uploadBlackBoxFilesToDrive',
+        'syncBlackBoxSessionToDrive',
+        'syncBlackBoxLogToDrive',
+        'uploadSessionToDrive',
+      ];
+      for (const fnName of candidateFnNames) {
+        const fn = driveSyncMod[fnName];
+        if (typeof fn === 'function') {
+          const res = await (
+            fn as (arg: Record<string, unknown>) => Promise<Record<string, unknown>>
+          )({
+            rideId,
+            jsonFileName,
+            jsonContent,
+            gpxFileName,
+            gpxContent,
+          });
+          if (res && (res.verified === true || res.success === true || res.fileId)) {
+            this.markStoredLogSynced(rideId);
+            return true;
+          }
+        }
+      }
+
+      const singleton = driveSyncMod.soloDriveAutoSync as
+        | Record<string, unknown>
+        | undefined;
+      if (singleton) {
+        for (const fnName of candidateFnNames) {
+          const fn = singleton[fnName];
+          if (typeof fn === 'function') {
+            const res = await (
+              fn as (arg: Record<string, unknown>) => Promise<Record<string, unknown>>
+            )({
+              rideId,
+              jsonFileName,
+              jsonContent,
+              gpxFileName,
+              gpxContent,
+            });
+            if (res && (res.verified === true || res.success === true || res.fileId)) {
+              this.markStoredLogSynced(rideId);
+              return true;
+            }
+          }
+        }
+      }
+    } catch (err) {
+      this.lastError =
+        err instanceof Error
+          ? err.message
+          : 'Ficheiros guardados localmente (sem ligação ao Google Drive).';
+    }
+    return false;
+  }
+
+  private markStoredLogSynced(rideId: string): void {
+    try {
+      const raw = window.localStorage.getItem(COMPLETED_LOGS_STORAGE_KEY);
+      if (!raw) return;
+      const list = JSON.parse(raw) as Array<Record<string, unknown>>;
+      const updated = list.map((item) =>
+        item.rideId === rideId ? { ...item, syncStatus: 'VERIFIED', synced: true } : item
+      );
+      window.localStorage.setItem(
+        COMPLETED_LOGS_STORAGE_KEY,
+        JSON.stringify(updated)
+      );
+    } catch {
+      // ignora
+    }
+  }
+
+  public async syncAllPendingSessions(): Promise<{ syncedCount: number; totalPending: number }> {
+    const all = getAllStoredBlackBoxSessions();
+    const pending = all.filter((s) => s.syncStatus !== 'VERIFIED');
+    let syncedCount = 0;
+
+    for (const item of pending) {
+      const ok = await this.tryUploadToGoogleDrive(
+        item.rideId,
+        item.jsonFileName,
+        JSON.stringify(item.log, null, 2),
+        item.gpxFileName,
+        item.gpxContent
+      );
+      if (ok) syncedCount += 1;
+    }
+
+    this.syncStatus = syncedCount > 0 ? 'VERIFIED' : this.syncStatus;
+    this.emitStatus();
+    return { syncedCount, totalPending: pending.length };
+  }
+
+  public exportSessionJsonFile(rideId?: string): boolean {
+    const all = getAllStoredBlackBoxSessions();
+    const target = rideId ? all.find((s) => s.rideId === rideId) : all[0];
+    if (!target) return false;
+    triggerBrowserDownload(
+      target.jsonFileName,
+      JSON.stringify(target.log, null, 2),
+      'application/json'
+    );
+    return true;
+  }
+
+  public exportSessionGpxFile(rideId?: string): boolean {
+    const all = getAllStoredBlackBoxSessions();
+    const target = rideId ? all.find((s) => s.rideId === rideId) : all[0];
+    if (!target) return false;
+    triggerBrowserDownload(
+      target.gpxFileName,
+      target.gpxContent,
+      'application/gpx+xml'
+    );
+    return true;
+  }
+}
+
+export interface StoredBlackBoxSessionRecord {
+  rideId: string;
+  createdAt: string;
+  startTime: string;
+  endTime: string;
+  durationSeconds: number;
+  distanceMeters: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  samplesCount: number;
+  syncStatus: BlackBoxSyncStatus;
+  jsonFileName: string;
+  gpxFileName: string;
+  log: MotoAtlasBlackBoxLog;
+  gpxContent: string;
+}
+
+function triggerBrowserDownload(
+  fileName: string,
+  content: string,
+  mimeType: string
+): void {
+  try {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch {
+    // ignora em ambiente sem DOM
+  }
+}
+
+export function getAllStoredBlackBoxSessions(): StoredBlackBoxSessionRecord[] {
+  try {
+    const raw = window.localStorage.getItem(COMPLETED_LOGS_STORAGE_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as Array<Record<string, unknown>>;
+    if (!Array.isArray(list)) return [];
+
+    return list
+      .filter((item) => item && typeof item.rideId === 'string' && item.log)
+      .map((item) => {
+        const log = item.log as MotoAtlasBlackBoxLog;
+        const summary = log.summary ?? {
+          startTime: String(item.createdAt ?? new Date().toISOString()),
+          endTime: String(item.createdAt ?? new Date().toISOString()),
+          durationSeconds: 0,
+          distanceMeters: 0,
+          avgSpeedKmh: 0,
+          maxSpeedKmh: 0,
+        };
+        const syncStatus: BlackBoxSyncStatus =
+          item.syncStatus === 'VERIFIED' || item.synced === true
+            ? 'VERIFIED'
+            : 'LOCAL_SAVED';
+
+        return {
+          rideId: String(item.rideId),
+          createdAt: String(item.createdAt ?? summary.endTime),
+          startTime: summary.startTime,
+          endTime: summary.endTime,
+          durationSeconds: summary.durationSeconds ?? 0,
+          distanceMeters: summary.distanceMeters ?? 0,
+          avgSpeedKmh: summary.avgSpeedKmh ?? 0,
+          maxSpeedKmh: summary.maxSpeedKmh ?? 0,
+          samplesCount: Array.isArray(log.telemetryTrack)
+            ? log.telemetryTrack.length
+            : 0,
+          syncStatus,
+          jsonFileName: String(
+            item.jsonFileName ?? `MotoAtlas_BlackBox_${item.rideId}.json`
+          ),
+          gpxFileName: String(
+            item.gpxFileName ?? `MotoAtlas_BlackBox_${item.rideId}.gpx`
+          ),
+          log,
+          gpxContent:
+            typeof item.gpxContent === 'string'
+              ? item.gpxContent
+              : blackboxRecorderService.buildGpxFromLog(log),
+        };
+      });
+  } catch {
+    return [];
   }
 }
 
