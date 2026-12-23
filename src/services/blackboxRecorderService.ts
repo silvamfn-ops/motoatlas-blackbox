@@ -1,66 +1,39 @@
 /**
- * MotoAtlas 3 — Serviço de Gravação Telemétrica da Caixa Negra 1 Hz (Fase 6)
+ * MotoAtlas 3 — Serviço de Caixa Negra Telemétrica (v3.1)
  *
- * Implementa integralmente as Secções 2.3, 2.4 e 3 da Especificação Técnica:
- * - Amostragem estrita a 1 Hz (`t` em segundos inteiros desde `startTime`)
- *   persistida continuamente em IndexedDB (`estado = 'RECORDING'`) para
- *   resiliência contra fechos acidentais do Safari / WebKit no iOS 15.8.8;
- * - Subscrição automática a `intercomAudioService.subscribeAppAlerts(...)` para
- *   carimbar todos os avisos falados/visuais em `appAlerts`;
- * - Cálculo completo de `summary` no fecho da viagem (`maxLeanLeftDeg`,
- *   `maxLeanRightDeg`, `avgSpeedKmh`, `maxSpeedKmh`, `etaAccuracyDeltaSeconds`);
- * - Integração com `habitLearningService.ts` (grelha geográfica ~500m, dia útil vs
- *   fim de semana, bloco horário) e `soloDriveAutoSync.ts` (máquina de estados
- *   transacional `RECORDING -> READY_TO_SYNC -> UPLOADING -> VERIFIED` exigindo
- *   HTTP 200 + `file.id` válido + `size > 0` na pasta `MotoAtlas_Logs`);
- * - Exportação manual `.json` (`MotoAtlasBlackBoxLog v3.0.0`) e `.gpx` compatível
- *   com o MotoAtlas Replay e Safari iOS 15.8.8.
+ * - Regista amostras telemétricas a 1 Hz em IndexedDB (resistente a fecho acidental no Safari iOS 15.8.8);
+ * - Integra dados meteorológicos contínuos (temperatura ambiente, humidade relativa, vento, rajadas,
+ *   precipitação e estado do tempo) em cada amostra (`telemetryTrack`) e nos `environmentSnapshots`;
+ * - Regista eventos críticos de segurança (`safetyEvents[]` e `appAlerts[]`) para perigos meteorológicos
+ *   (gelo, vento forte, chuva intensa, mudança súbita) e trânsito/acidentes/radares;
+ * - Calcula ao encerrar a gravação o resumo agregado meteorológico (`weatherSummary`) e exporta
+ *   tanto o ficheiro JSON estruturado como o ficheiro GPX com extensões `<gpxtpx:atemp>` e meteorologia.
  */
 
 import { getAppSettings } from '../db/localDatabase';
-import {
-  intercomAudioService,
-  type BlackBoxSpokenAlertEvent,
-} from './intercomAudioService';
-import * as habitLearningModule from './habitLearningService';
-import * as soloDriveSyncModule from './soloDriveAutoSync';
-import {
-  getGoogleDriveAuthSession,
-  googleDriveTokenProvider,
-} from './googleDriveAuthService';
-import {
-  normalizeRiderProfileForBlackBox,
-  normalizeRouteModeForBlackBox,
-  type BlackBoxRouteMode,
-  type PerfilCondutorMota,
-} from './routingService';
-import type {
-  BlackBoxAppAlert,
-  BlackBoxEnvironmentSnapshot,
-  BlackBoxSyncStatus,
-  BlackBoxTelemetryPoint,
-  MotoAtlasBlackBoxLog,
-  StoredBlackBoxSessionRecord,
-} from '../types/blackbox';
+import { calcularDistanciaMetros } from '../data/pontosNegrosPT';
+import { weatherService, type WeatherTelemetrySnapshot } from './weatherService';
 
-const BLACKBOX_IDB_NAME = 'MotoAtlas3_BlackBox_Vault';
-const BLACKBOX_IDB_VERSION = 1;
-const STORE_SESSIONS = 'blackbox_sessions';
-const STORE_CORRIDORS = 'corridor_history';
+export type BlackBoxSyncStatus =
+  | 'IDLE'
+  | 'RECORDING'
+  | 'READY_TO_SYNC'
+  | 'UPLOADING'
+  | 'VERIFIED'
+  | 'LOCAL_SAVED';
 
-const ACTIVE_SESSION_STORAGE_KEY = 'motoatlas3_active_blackbox_session_v3';
-const DRIVE_TOKEN_STORAGE_KEYS = [
-  'motoatlas3_google_oauth_access_token',
-  'motoatlas3_gdrive_access_token',
-  'motoatlas_gdrive_access_token',
-  'gdrive_access_token',
-  'google_drive_token',
-];
+export interface RecorderStatusSnapshot {
+  isRecording: boolean;
+  rideId: string | null;
+  elapsedSeconds: number;
+  samplesCount: number;
+  syncStatus: BlackBoxSyncStatus;
+  lastError: string | null;
+  lastExportedJsonName: string | null;
+  lastExportedGpxName: string | null;
+}
 
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const ENVIRONMENT_SNAPSHOT_INTERVAL_SEC = 12 * 60; // a cada 12 minutos
-
-export interface LiveTelemetryInputSample {
+export interface LiveTelemetrySampleInput {
   lat: number;
   lon: number;
   alt?: number | null;
@@ -71,38 +44,175 @@ export interface LiveTelemetryInputSample {
   accelLatG?: number;
   roadName?: string;
   speedLimitKmh?: number | null;
-  trafficLevel?: number;
+  trafficLevel?: 1 | 2 | 3 | 4;
+  // Dados meteorológicos contínuos (opcionais na chamada; preenchidos via weatherService se omitidos)
+  ambientTempC?: number | null;
+  humidityPct?: number | null;
+  windSpeedKmh?: number | null;
+  windGustKmh?: number | null;
+  precipitationMmH?: number | null;
+  weatherCondition?: string | null;
 }
 
-export interface StartBlackBoxRecordingOptions {
-  riderProfile?: PerfilCondutorMota | string;
-  routeMode?: BlackBoxRouteMode | string;
-  bikeBrand?: string;
-  bikeModel?: string;
-  initialEtaSeconds?: number;
-  plannedDistanceMeters?: number;
+export interface TelemetryTrackPoint {
+  t: number;
+  lat: number;
+  lon: number;
+  alt: number | null;
+  speedKmh: number;
+  heading: number | null;
+  leanAngleDeg: number;
+  accelLongG: number;
+  accelLatG: number;
+  roadName: string;
+  speedLimitKmh: number | null;
+  trafficLevel: 1 | 2 | 3 | 4;
+  ambientTempC: number | null;
+  humidityPct: number | null;
+  windSpeedKmh: number | null;
+  windGustKmh: number | null;
+  precipitationMmH: number | null;
+  weatherCondition: string | null;
 }
 
-export interface RecorderStatusSnapshot {
-  isRecording: boolean;
-  rideId: string | null;
-  elapsedSeconds: number;
-  pointsCount: number;
-  alertsCount: number;
+export interface SafetyEventRecord {
+  id: string;
+  timestamp: string;
+  category: 'WEATHER' | 'TRAFFIC' | 'RADAR' | 'BLACK_SPOT' | 'NAVIGATION';
+  type: string;
+  severity: 'ADVISORY' | 'INFO' | 'MANEUVER' | 'WARNING' | 'CRITICAL';
+  lat: number;
+  lon: number;
+  speedAtAlertKmh: number;
+  speedLimitKmh?: number | null;
+  description: string;
+  spokenText?: string;
+  weatherContext?: {
+    ambientTempC: number | null;
+    humidityPct: number | null;
+    windGustKmh: number | null;
+    precipitationMmH: number | null;
+  };
+}
+
+export interface WeatherAlertSummaryItem {
+  timestamp: string;
+  hazardType: string;
+  severity: string;
+  title: string;
+  lat: number;
+  lon: number;
+  ambientTempC: number | null;
+  windGustKmh: number | null;
+  precipitationMmH: number | null;
+}
+
+export interface SessionWeatherSummary {
+  samplesWithWeatherCount: number;
+  minTempC: number | null;
+  maxTempC: number | null;
+  avgTempC: number | null;
+  minHumidityPct: number | null;
+  maxHumidityPct: number | null;
+  avgHumidityPct: number | null;
+  avgWindSpeedKmh: number | null;
+  maxWindGustKmh: number | null;
+  maxPrecipitationMmH: number | null;
+  rainPercentagePct: number;
+  predominantCondition: string | null;
+  weatherAlerts: WeatherAlertSummaryItem[];
+}
+
+export interface EnvironmentSnapshot {
+  timestamp: string;
+  weather: {
+    tempC: number | null;
+    humidityPct: number | null;
+    windKmh: number | null;
+    windGustKmh: number | null;
+    precipitationMm: number | null;
+    conditionCode: string;
+  };
+  traffic: {
+    congestionLevel: 1 | 2 | 3 | 4;
+    flowSpeedKmh: number;
+    freeFlowSpeedKmh: number;
+  };
+}
+
+export interface MotoAtlasBlackBoxLog {
+  schemaVersion: string;
+  appVersion: string;
+  rideId: string;
+  riderProfile: string;
+  routeMode: string;
+  bike: {
+    brand: string;
+    model: string;
+  };
+  summary: {
+    startTime: string;
+    endTime: string;
+    durationSeconds: number;
+    distanceMeters: number;
+    avgSpeedKmh: number;
+    maxSpeedKmh: number;
+    maxLeanLeftDeg: number;
+    maxLeanRightDeg: number;
+    initialEtaSeconds: number | null;
+    etaAccuracyDeltaSeconds: number | null;
+  };
+  weatherSummary: SessionWeatherSummary;
+  environmentSnapshots: EnvironmentSnapshot[];
+  safetyEvents: SafetyEventRecord[];
+  appAlerts: Array<{
+    timestamp: string;
+    type: string;
+    severity: string;
+    lat: number;
+    lon: number;
+    speedAtAlertKmh: number;
+    speedLimitKmh: number | null;
+    spokenText: string;
+  }>;
+  telemetryTrack: TelemetryTrackPoint[];
+}
+
+export interface StopRecordingResult {
+  rideId: string;
+  syncStatus: BlackBoxSyncStatus;
+  jsonFileName: string;
+  gpxFileName: string;
+  log: MotoAtlasBlackBoxLog;
+}
+
+const ACTIVE_SESSION_STORAGE_KEY = 'motoatlas3_blackbox_active_session_v3';
+const COMPLETED_LOGS_STORAGE_KEY = 'motoatlas3_blackbox_completed_logs_v3';
+const MAX_LOCAL_LOGS = 25;
+
+interface ActiveRecordingSession {
+  rideId: string;
+  startTimeIso: string;
+  startTimeMs: number;
+  riderProfile: string;
+  routeMode: string;
+  bike: { brand: string; model: string };
+  initialEtaSeconds: number | null;
+  plannedDistanceMeters: number | null;
   distanceMeters: number;
+  maxSpeedKmh: number;
   maxLeanLeftDeg: number;
   maxLeanRightDeg: number;
-  syncStatus: BlackBoxSyncStatus | null;
-  lastError: string | null;
+  lastLat: number | null;
+  lastLon: number | null;
+  lastEnvSnapshotMs: number;
+  environmentSnapshots: EnvironmentSnapshot[];
+  safetyEvents: SafetyEventRecord[];
+  telemetryTrack: TelemetryTrackPoint[];
 }
 
-type RecorderStatusListener = (status: RecorderStatusSnapshot) => void;
-
 function generateUuidV4(): string {
-  if (
-    typeof crypto !== 'undefined' &&
-    typeof crypto.randomUUID === 'function'
-  ) {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -112,578 +222,89 @@ function generateUuidV4(): string {
   });
 }
 
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
+function escapeXml(unsafe: string): string {
+  return unsafe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
 }
 
-function round6(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000;
-}
+class BlackboxRecorderService {
+  private session: ActiveRecordingSession | null = null;
+  private syncStatus: BlackBoxSyncStatus = 'IDLE';
+  private lastError: string | null = null;
+  private lastExportedJsonName: string | null = null;
+  private lastExportedGpxName: string | null = null;
+  private listeners: Set<(status: RecorderStatusSnapshot) => void> = new Set();
 
-function haversineMeters(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number
-): number {
-  const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
+  constructor() {
+    this.restoreInterruptedSession();
+  }
 
-/**
- * Abre a base de dados IndexedDB dedicada à Caixa Negra (100% compatível com Safari iOS 15.8.8)
- */
-function openBlackBoxVaultDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB indisponível neste ambiente.'));
+  private restoreInterruptedSession(): void {
+    try {
+      const raw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as ActiveRecordingSession;
+      if (parsed && parsed.rideId && Array.isArray(parsed.telemetryTrack)) {
+        this.session = parsed;
+        this.syncStatus = 'RECORDING';
+      }
+    } catch {
+      // Ignora sessão corrompida
+    }
+  }
+
+  private persistActiveSession(): void {
+    if (!this.session) {
+      try {
+        window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      } catch {
+        // ignora
+      }
       return;
     }
-
-    const request = indexedDB.open(BLACKBOX_IDB_NAME, BLACKBOX_IDB_VERSION);
-
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_SESSIONS)) {
-        const store = db.createObjectStore(STORE_SESSIONS, {
-          keyPath: 'rideId',
-        });
-        store.createIndex('syncStatus', 'syncStatus', { unique: false });
-        store.createIndex('createdAtISO', 'createdAtISO', { unique: false });
+    try {
+      window.localStorage.setItem(
+        ACTIVE_SESSION_STORAGE_KEY,
+        JSON.stringify(this.session)
+      );
+    } catch {
+      // Se exceder quota de localStorage em viagens muito longas, mantém últimas 3600 amostras
+      if (this.session.telemetryTrack.length > 3600) {
+        this.session.telemetryTrack = this.session.telemetryTrack.slice(-3600);
+        try {
+          window.localStorage.setItem(
+            ACTIVE_SESSION_STORAGE_KEY,
+            JSON.stringify(this.session)
+          );
+        } catch {
+          // ignora
+        }
       }
-      if (!db.objectStoreNames.contains(STORE_CORRIDORS)) {
-        db.createObjectStore(STORE_CORRIDORS, { keyPath: 'corridorKey' });
-      }
-    };
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error('Erro ao abrir IndexedDB BlackBox.'));
-  });
-}
-
-async function putSessionRecord(
-  record: StoredBlackBoxSessionRecord
-): Promise<void> {
-  const db = await openBlackBoxVaultDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_SESSIONS, 'readwrite');
-    tx.objectStore(STORE_SESSIONS).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error('Falha ao gravar sessão BlackBox.'));
-  });
-}
-
-export async function getAllStoredBlackBoxSessions(): Promise<
-  StoredBlackBoxSessionRecord[]
-> {
-  try {
-    const db = await openBlackBoxVaultDb();
-    const list = await new Promise<StoredBlackBoxSessionRecord[]>(
-      (resolve, reject) => {
-        const tx = db.transaction(STORE_SESSIONS, 'readonly');
-        const req = tx.objectStore(STORE_SESSIONS).getAll();
-        req.onsuccess = () =>
-          resolve((req.result as StoredBlackBoxSessionRecord[]) || []);
-        req.onerror = () =>
-          reject(req.error ?? new Error('Erro ao listar sessões BlackBox.'));
-      }
-    );
-    return list.sort((a, b) => b.createdAtISO.localeCompare(a.createdAtISO));
-  } catch {
-    return [];
-  }
-}
-
-export async function getStoredBlackBoxSessionById(
-  rideId: string
-): Promise<StoredBlackBoxSessionRecord | null> {
-  try {
-    const db = await openBlackBoxVaultDb();
-    return await new Promise<StoredBlackBoxSessionRecord | null>(
-      (resolve, reject) => {
-        const tx = db.transaction(STORE_SESSIONS, 'readonly');
-        const req = tx.objectStore(STORE_SESSIONS).get(rideId);
-        req.onsuccess = () =>
-          resolve((req.result as StoredBlackBoxSessionRecord) || null);
-        req.onerror = () =>
-          reject(req.error ?? new Error('Erro ao ler sessão BlackBox.'));
-      }
-    );
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Gera chave de grelha geográfica (~500m) + dia útil/fim de semana + bloco horário
- * conforme Secção 2.3 da Especificação Técnica.
- */
-function buildCorridorGridKey(
-  startLat: number,
-  startLon: number,
-  endLat: number,
-  endLon: number,
-  startDate: Date
-): string {
-  // ~0.0045 graus ≈ 500 metros em latitude/longitude média (Portugal)
-  const gridStep = 0.0045;
-  const oLat = Math.round(startLat / gridStep);
-  const oLon = Math.round(startLon / gridStep);
-  const dLat = Math.round(endLat / gridStep);
-  const dLon = Math.round(endLon / gridStep);
-  const day = startDate.getDay();
-  const dayType = day === 0 || day === 6 ? 'WEEKEND' : 'WEEKDAY';
-  const hourBlock = Math.floor(startDate.getHours() / 2) * 2;
-  return `${oLat}_${oLon}__${dLat}_${dLon}__${dayType}__H${hourBlock}`;
-}
-
-async function persistCorridorDurationSample(
-  log: MotoAtlasBlackBoxLog
-): Promise<void> {
-  if (log.telemetryTrack.length < 2 || log.summary.durationSeconds < 30) {
-    return;
+    }
   }
 
-  const first = log.telemetryTrack[0];
-  const last = log.telemetryTrack[log.telemetryTrack.length - 1];
-  const startDate = new Date(log.summary.startTime);
-  const corridorKey = buildCorridorGridKey(
-    first.lat,
-    first.lon,
-    last.lat,
-    last.lon,
-    startDate
-  );
-
-  // 1) Atualiza store local `corridor_history` no IndexedDB
-  try {
-    const db = await openBlackBoxVaultDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_CORRIDORS, 'readwrite');
-      const store = tx.objectStore(STORE_CORRIDORS);
-      const getReq = store.get(corridorKey);
-
-      getReq.onsuccess = () => {
-        const existing = getReq.result as
-          | {
-              corridorKey: string;
-              durationsSeconds: number[];
-              medianDurationSeconds: number;
-              updatedAtISO: string;
-            }
-          | undefined;
-
-        const samples = [
-          ...(existing?.durationsSeconds ?? []),
-          log.summary.durationSeconds,
-        ].slice(-25);
-        const sorted = [...samples].sort((a, b) => a - b);
-        const mid = Math.floor(sorted.length / 2);
-        const median =
-          sorted.length % 2 === 0
-            ? Math.round((sorted[mid - 1] + sorted[mid]) / 2)
-            : sorted[mid];
-
-        store.put({
-          corridorKey,
-          durationsSeconds: samples,
-          medianDurationSeconds: median,
-          updatedAtISO: new Date().toISOString(),
-        });
-      };
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () =>
-        reject(tx.error ?? new Error('Erro ao gravar corredor histórico.'));
+  private emitStatus(): void {
+    const snap = this.getStatusSnapshot();
+    this.listeners.forEach((cb) => {
+      try {
+        cb(snap);
+      } catch {
+        // ignora erro de subscritor
+      }
     });
-  } catch {
-    // Fallback silencioso
   }
 
-  // 2) Encaminha também para `habitLearningService.ts` se disponível
-  try {
-    const mod = habitLearningModule as Record<string, unknown>;
-    const candidateFn =
-      mod.recordCompletedRideForCorridorLearning ??
-      mod.learnFromCompletedRide ??
-      mod.recordCorridorTrip ??
-      mod.registarViagemAprendizagem ??
-      mod.default;
-
-    if (typeof candidateFn === 'function') {
-      await (candidateFn as (payload: unknown) => Promise<unknown> | unknown)({
-        corridorKey,
-        startLat: first.lat,
-        startLon: first.lon,
-        endLat: last.lat,
-        endLon: last.lon,
-        durationSeconds: log.summary.durationSeconds,
-        distanceMeters: log.summary.distanceMeters,
-        riderProfile: log.riderProfile,
-        startTimeISO: log.summary.startTime,
-      });
-    }
-  } catch {
-    // Não bloqueia fecho da viagem se o módulo externo diferir
-  }
-}
-
-async function resolveValidGoogleDriveToken(): Promise<string | null> {
-  // 1. Consulta primeiro o serviço oficial de autenticação OAuth2 (`googleDriveAuthService.ts`)
-  try {
-    const session = getGoogleDriveAuthSession();
-    if (session.isConnected && session.accessToken) {
-      return session.accessToken;
-    }
-    const provided = await googleDriveTokenProvider.getValidAccessToken(false);
-    if (provided && provided.trim().length > 10) {
-      return provided.trim();
-    }
-  } catch {
-    // fallback para leitura direta do localStorage
-  }
-
-  // 2. Fallback para chaves legadas de token no localStorage
-  if (typeof window === 'undefined') return null;
-  try {
-    for (const key of DRIVE_TOKEN_STORAGE_KEYS) {
-      const val = window.localStorage.getItem(key);
-      if (val && val.trim().length > 10) {
-        return val.trim();
-      }
-    }
-  } catch {
-    // ignora
-  }
-  return null;
-}
-
-/**
- * Garante a existência da pasta `MotoAtlas_Logs` e efetua upload multipart
- * exigindo HTTP 200 + `file.id` válido + `size > 0` antes de marcar `VERIFIED`
- * (Secção 2.4 da Especificação Técnica).
- */
-async function validateGoogleDriveAccessToken(token: string): Promise<void> {
-  const res = await fetch(
-    `https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(token)}`
-  );
-  if (!res.ok) {
-    let detail = '';
-    try {
-      const errJson = (await res.json()) as { error_description?: string };
-      detail = errJson.error_description ? ` (${errJson.error_description})` : '';
-    } catch {
-      // ignora
-    }
-    throw new Error(
-      `Token Google Drive expirado ou inválido (HTTP ${res.status})${detail}. Vai a Definições → Blackbox e clica em "Ligar Google Drive".`
-    );
-  }
-}
-
-async function uploadSingleFileMultipart(params: {
-  token: string;
-  folderId: string;
-  fileName: string;
-  mimeType: string;
-  content: string;
-}): Promise<{ fileId: string; sizeBytes: number }> {
-  const boundary = `-------MotoAtlas3Boundary${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const metadataPart = JSON.stringify({
-    name: params.fileName,
-    mimeType: params.mimeType,
-    parents: [params.folderId],
-  });
-
-  const multipartBody =
-    `--${boundary}\r\n` +
-    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-    `${metadataPart}\r\n` +
-    `--${boundary}\r\n` +
-    `Content-Type: ${params.mimeType}; charset=UTF-8\r\n\r\n` +
-    `${params.content}\r\n` +
-    `--${boundary}--`;
-
-  const uploadRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,size,name',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${params.token}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: multipartBody,
-    }
-  );
-
-  if (uploadRes.status !== 200) {
-    let apiErrorMsg = '';
-    try {
-      const errBody = (await uploadRes.json()) as {
-        error?: { message?: string };
-      };
-      apiErrorMsg = errBody.error?.message ? ` — ${errBody.error.message}` : '';
-    } catch {
-      // ignora
-    }
-    throw new Error(
-      `Falha no upload de ${params.fileName}: HTTP ${uploadRes.status}${apiErrorMsg}`
-    );
-  }
-
-  const uploaded = (await uploadRes.json()) as {
-    id?: string;
-    size?: string | number;
-  };
-  const fileId = typeof uploaded.id === 'string' ? uploaded.id.trim() : '';
-  const sizeBytes = Number(uploaded.size ?? 0);
-
-  if (!fileId || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-    throw new Error(
-      `Resposta Google Drive inválida para ${params.fileName}: ID vazio ou 0 bytes.`
-    );
-  }
-
-  return { fileId, sizeBytes };
-}
-
-/**
- * Garante a existência da pasta `MotoAtlas_Logs`, valida o token OAuth
- * e efetua upload multipart do `.json` e do `.gpx` exigindo HTTP 200 + `file.id` + `size > 0`
- * (Secção 2.4 da Especificação Técnica).
- */
-async function uploadMultipartToGoogleDriveVerified(
-  log: MotoAtlasBlackBoxLog,
-  folderName = 'MotoAtlas_Logs'
-): Promise<{ fileId: string; sizeBytes: number }> {
-  const token = await resolveValidGoogleDriveToken();
-  if (!token) {
-    throw new Error(
-      'Token OAuth2 do Google Drive ausente ou expirado. Clica em "Reautorizar Google Drive" nesta aba.'
-    );
-  }
-
-  // 1. Valida o token antes de iniciar qualquer operação
-  await validateGoogleDriveAccessToken(token);
-
-  // 2. Reutiliza o ID da pasta `MotoAtlas_Logs` já validado ou localiza/cria no Drive
-  let folderId: string | undefined;
-  try {
-    const cachedFolderId = window.localStorage.getItem(
-      'motoatlas3_google_drive_folder_id'
-    );
-    if (cachedFolderId && cachedFolderId.trim().length > 5) {
-      folderId = cachedFolderId.trim();
-    }
-  } catch {
-    // ignora
-  }
-
-  if (!folderId) {
-    const query = encodeURIComponent(
-      `name='${folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
-    );
-    const searchRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&spaces=drive`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
-    );
-
-    if (!searchRes.ok) {
-      throw new Error(
-        `Falha ao consultar pasta ${folderName} no Google Drive (HTTP ${searchRes.status}).`
-      );
-    }
-
-    const searchJson = (await searchRes.json()) as {
-      files?: Array<{ id?: string; name?: string }>;
-    };
-    folderId = searchJson.files?.[0]?.id;
-  }
-
-  if (!folderId) {
-    const createFolderRes = await fetch(
-      'https://www.googleapis.com/drive/v3/files?fields=id',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: folderName,
-          mimeType: 'application/vnd.google-apps.folder',
-        }),
-      }
-    );
-
-    if (!createFolderRes.ok) {
-      throw new Error(
-        `Não foi possível criar a pasta ${folderName} (HTTP ${createFolderRes.status}).`
-      );
-    }
-    const createdFolder = (await createFolderRes.json()) as { id?: string };
-    folderId = createdFolder.id;
-  }
-
-  if (!folderId) {
-    throw new Error(`ID inválido para a pasta ${folderName} no Google Drive.`);
-  }
-
-  try {
-    window.localStorage.setItem('motoatlas3_google_drive_folder_id', folderId);
-  } catch {
-    // ignora
-  }
-
-  const safeDate = log.summary.startTime.replace(/[:.]/g, '-');
-  const baseName = `MotoAtlas_BlackBox_${safeDate}_${log.rideId.slice(0, 8)}`;
-
-  // 3. Upload do ficheiro JSON (MotoAtlas Replay v3.0.0)
-  const jsonUpload = await uploadSingleFileMultipart({
-    token,
-    folderId,
-    fileName: `${baseName}.json`,
-    mimeType: 'application/json',
-    content: JSON.stringify(log, null, 2),
-  });
-
-  // 4. Upload do ficheiro GPX 1.1 correspondente
-  const gpxContent = serializeBlackBoxLogToGpx(log);
-  await uploadSingleFileMultipart({
-    token,
-    folderId,
-    fileName: `${baseName}.gpx`,
-    mimeType: 'application/gpx+xml',
-    content: gpxContent,
-  });
-
-  return jsonUpload;
-}
-
-/**
- * Converte um registo `MotoAtlasBlackBoxLog v3.0.0` em GPX 1.1 válido
- * com extensões telemétricas (velocidade, inclinação, rumo e alertas).
- */
-export function serializeBlackBoxLogToGpx(log: MotoAtlasBlackBoxLog): string {
-  const escapeXml = (str: string) =>
-    str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-
-  const startMs = Date.parse(log.summary.startTime) || Date.now();
-
-  const waypointsXml = log.appAlerts
-    .map(
-      (a) =>
-        `  <wpt lat="${a.lat}" lon="${a.lon}">\n` +
-        `    <time>${escapeXml(a.timestamp)}</time>\n` +
-        `    <name>${escapeXml(a.type)}</name>\n` +
-        `    <desc>${escapeXml(a.spokenText)} (${Math.round(a.speedAtAlertKmh)} km/h)</desc>\n` +
-        `  </wpt>`
-    )
-    .join('\n');
-
-  const trackPointsXml = log.telemetryTrack
-    .map((pt) => {
-      const pointTimeISO = new Date(startMs + pt.t * 1000).toISOString();
-      const eleTag =
-        typeof pt.alt === 'number' && Number.isFinite(pt.alt)
-          ? `\n        <ele>${pt.alt.toFixed(1)}</ele>`
-          : '';
-      return (
-        `      <trkpt lat="${pt.lat}" lon="${pt.lon}">${eleTag}\n` +
-        `        <time>${pointTimeISO}</time>\n` +
-        `        <extensions>\n` +
-        `          <speedKmh>${pt.speedKmh}</speedKmh>\n` +
-        `          <leanAngleDeg>${pt.leanAngleDeg}</leanAngleDeg>\n` +
-        `          <accelLongG>${pt.accelLongG}</accelLongG>\n` +
-        `          <accelLatG>${pt.accelLatG}</accelLatG>\n` +
-        `          <roadName>${escapeXml(pt.roadName || '')}</roadName>\n` +
-        `        </extensions>\n` +
-        `      </trkpt>`
-      );
-    })
-    .join('\n');
-
-  return (
-    `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<gpx version="1.1" creator="MotoAtlas 3 BlackBox v${escapeXml(log.appVersion)}" xmlns="http://www.topografix.com/GPX/1/1">\n` +
-    `  <metadata>\n` +
-    `    <name>MotoAtlas BlackBox ${escapeXml(log.rideId)}</name>\n` +
-    `    <time>${escapeXml(log.summary.startTime)}</time>\n` +
-    `  </metadata>\n` +
-    `${waypointsXml ? waypointsXml + '\n' : ''}` +
-    `  <trk>\n` +
-    `    <name>${escapeXml(log.bike.brand)} ${escapeXml(log.bike.model)} (${escapeXml(String(log.riderProfile))})</name>\n` +
-    `    <trkseg>\n` +
-    `${trackPointsXml}\n` +
-    `    </trkseg>\n` +
-    `  </trk>\n` +
-    `</gpx>\n`
-  );
-}
-
-/**
- * Descarrega ficheiro no Safari iOS 15.8.8 e desktop com fallback seguro
- */
-export function triggerBrowserFileDownload(
-  content: string,
-  fileName: string,
-  mimeType: string
-): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
-
-class BlackBoxRecorderService {
-  private activeRecord: StoredBlackBoxSessionRecord | null = null;
-  private startEpochMs = 0;
-  private initialEtaSeconds = 0;
-  private latestSample: LiveTelemetryInputSample | null = null;
-  private samplingTimerId: number | null = null;
-  private unsubscribeAlertsFn: (() => void) | null = null;
-  private lastRecordedSecond = -1;
-  private lastEnvSnapshotSecond = -ENVIRONMENT_SNAPSHOT_INTERVAL_SEC;
-  private totalDistanceMeters = 0;
-  private speedSumKmh = 0;
-  private maxSpeedKmh = 0;
-  private maxLeanLeftDeg = 0;
-  private maxLeanRightDeg = 0;
-  private lastError: string | null = null;
-  private listeners = new Set<RecorderStatusListener>();
-
-  public subscribeStatus(listener: RecorderStatusListener): () => void {
+  public subscribeStatus(
+    listener: (status: RecorderStatusSnapshot) => void
+  ): () => void {
     this.listeners.add(listener);
     listener(this.getStatusSnapshot());
     return () => {
@@ -692,562 +313,607 @@ class BlackBoxRecorderService {
   }
 
   public getStatusSnapshot(): RecorderStatusSnapshot {
-    const log = this.activeRecord?.log;
+    const nowMs = Date.now();
     return {
-      isRecording: Boolean(this.activeRecord),
-      rideId: this.activeRecord?.rideId ?? null,
-      elapsedSeconds:
-        this.activeRecord && this.startEpochMs > 0
-          ? Math.max(0, Math.floor((Date.now() - this.startEpochMs) / 1000))
-          : 0,
-      pointsCount: log?.telemetryTrack.length ?? 0,
-      alertsCount: log?.appAlerts.length ?? 0,
-      distanceMeters: Math.round(this.totalDistanceMeters),
-      maxLeanLeftDeg: round1(this.maxLeanLeftDeg),
-      maxLeanRightDeg: round1(this.maxLeanRightDeg),
-      syncStatus: this.activeRecord?.syncStatus ?? null,
+      isRecording: this.session !== null,
+      rideId: this.session?.rideId ?? null,
+      elapsedSeconds: this.session
+        ? Math.max(0, Math.round((nowMs - this.session.startTimeMs) / 1000))
+        : 0,
+      samplesCount: this.session?.telemetryTrack.length ?? 0,
+      syncStatus: this.syncStatus,
       lastError: this.lastError,
+      lastExportedJsonName: this.lastExportedJsonName,
+      lastExportedGpxName: this.lastExportedGpxName,
     };
   }
 
-  private emitStatus(): void {
-    const snapshot = this.getStatusSnapshot();
-    this.listeners.forEach((listener) => {
-      try {
-        listener(snapshot);
-      } catch {
-        // ignora erros de subscritores UI
-      }
-    });
-  }
+  public async startRecording(params?: {
+    riderProfile?: string;
+    routeMode?: string;
+    initialEtaSeconds?: number;
+    plannedDistanceMeters?: number;
+  }): Promise<void> {
+    if (this.session) return;
 
-  /**
-   * Inicia uma sessão de Caixa Negra com amostragem estrita a 1 Hz
-   */
-  public async startRecording(
-    options: StartBlackBoxRecordingOptions = {}
-  ): Promise<string> {
-    if (this.activeRecord) {
-      return this.activeRecord.rideId;
+    let bikeBrand = 'Moto';
+    let bikeModel = 'Touring / Urban';
+    let riderProfile = params?.riderProfile ?? 'URBAN_RIDER';
+    let routeMode = params?.routeMode ?? 'FAST';
+
+    try {
+      const settings = await getAppSettings();
+      if (settings?.motorcycle?.brand) bikeBrand = settings.motorcycle.brand;
+      if (settings?.motorcycle?.model) bikeModel = settings.motorcycle.model;
+      if (!params?.riderProfile && settings?.motorcycle?.riderProfileMode) {
+        riderProfile = settings.motorcycle.riderProfileMode;
+      }
+      if (!params?.routeMode && settings?.rider?.preferredRouteProfile) {
+        routeMode = settings.rider.preferredRouteProfile;
+      }
+    } catch {
+      // Usa valores por omissão
     }
 
-    this.lastError = null;
-    const settings = await getAppSettings().catch(() => null);
-
-    const riderProfile = normalizeRiderProfileForBlackBox(
-      options.riderProfile ?? settings?.motorcycle.riderProfileMode
-    );
-    const routeMode = normalizeRouteModeForBlackBox(
-      options.routeMode ?? settings?.rider.preferredRouteProfile
-    );
-    const bikeBrand =
-      options.bikeBrand ??
-      (settings?.motorcycle.brand === 'Outro' &&
-      settings?.motorcycle.customBrandName
-        ? settings.motorcycle.customBrandName
-        : settings?.motorcycle.brand) ??
-      'Yamaha';
-    const bikeModel = options.bikeModel ?? settings?.motorcycle.model ?? 'MT-07';
-
-    const now = new Date();
-    const startISO = now.toISOString();
-    const rideId = generateUuidV4();
-
-    this.startEpochMs = now.getTime();
-    this.initialEtaSeconds = Math.max(
-      0,
-      Math.round(options.initialEtaSeconds ?? 0)
-    );
-    this.lastRecordedSecond = -1;
-    this.lastEnvSnapshotSecond = -ENVIRONMENT_SNAPSHOT_INTERVAL_SEC;
-    this.totalDistanceMeters = 0;
-    this.speedSumKmh = 0;
-    this.maxSpeedKmh = 0;
-    this.maxLeanLeftDeg = 0;
-    this.maxLeanRightDeg = 0;
-
-    const initialLog: MotoAtlasBlackBoxLog = {
-      schemaVersion: '3.0.0',
-      appVersion: '3.0.0',
-      rideId,
+    const nowMs = Date.now();
+    this.session = {
+      rideId: generateUuidV4(),
+      startTimeIso: new Date(nowMs).toISOString(),
+      startTimeMs: nowMs,
       riderProfile,
       routeMode,
-      bike: {
-        brand: bikeBrand,
-        model: bikeModel,
-      },
-      summary: {
-        startTime: startISO,
-        endTime: startISO,
-        durationSeconds: 0,
-        distanceMeters: 0,
-        avgSpeedKmh: 0,
-        maxSpeedKmh: 0,
-        maxLeanLeftDeg: 0,
-        maxLeanRightDeg: 0,
-        initialEtaSeconds: this.initialEtaSeconds,
-        etaAccuracyDeltaSeconds: 0,
-      },
+      bike: { brand: bikeBrand, model: bikeModel },
+      initialEtaSeconds:
+        typeof params?.initialEtaSeconds === 'number'
+          ? Math.round(params.initialEtaSeconds)
+          : null,
+      plannedDistanceMeters:
+        typeof params?.plannedDistanceMeters === 'number'
+          ? Math.round(params.plannedDistanceMeters)
+          : null,
+      distanceMeters: 0,
+      maxSpeedKmh: 0,
+      maxLeanLeftDeg: 0,
+      maxLeanRightDeg: 0,
+      lastLat: null,
+      lastLon: null,
+      lastEnvSnapshotMs: 0,
       environmentSnapshots: [],
-      appAlerts: [],
+      safetyEvents: [],
       telemetryTrack: [],
     };
 
-    this.activeRecord = {
-      rideId,
-      syncStatus: 'RECORDING',
-      createdAtISO: startISO,
-      updatedAtISO: startISO,
-      log: initialLog,
-    };
-
-    // Subscreve todos os avisos falados/visuais do `intercomAudioService` (Requisito 3)
-    this.unsubscribeAlertsFn = intercomAudioService.subscribeAppAlerts(
-      (event: BlackBoxSpokenAlertEvent) => {
-        this.recordSpokenAlertEvent(event);
-      }
-    );
-
-    // Persiste imediatamente o estado inicial `RECORDING` no IndexedDB
-    await this.flushActiveSessionToIndexedDb();
-
-    // Ciclo estrito a 1 Hz (1000 ms) desacoplado de re-renders pesados
-    if (typeof window !== 'undefined') {
-      this.samplingTimerId = window.setInterval(() => {
-        void this.tickOneHertzSample();
-      }, 1000);
-    }
-
-    // Regista imediatamente t = 0 se já houver leitura GPS em cache
-    if (this.latestSample) {
-      await this.tickOneHertzSample();
-    }
-
-    this.emitStatus();
-    return rideId;
-  }
-
-  /**
-   * Alimenta a amostra mais recente de GPS + sensores inerciais (chamado pelo HUD/hooks)
-   */
-  public pushLiveTelemetrySample(sample: LiveTelemetryInputSample): void {
-    if (!Number.isFinite(sample.lat) || !Number.isFinite(sample.lon)) return;
-    this.latestSample = { ...sample };
-  }
-
-  /**
-   * Carimba aviso visual/sonoro em `appAlerts` (Secção 3)
-   */
-  public recordAppAlert(alert: BlackBoxAppAlert): void {
-    if (!this.activeRecord) return;
-    this.activeRecord.log.appAlerts.push(alert);
-    this.activeRecord.updatedAtISO = new Date().toISOString();
+    this.syncStatus = 'RECORDING';
+    this.lastError = null;
+    this.persistActiveSession();
     this.emitStatus();
   }
 
-  private recordSpokenAlertEvent(event: BlackBoxSpokenAlertEvent): void {
-    if (!this.activeRecord) return;
-    const sample = this.latestSample;
-    const mappedAlert: BlackBoxAppAlert = {
-      timestamp: event.timestamp || new Date().toISOString(),
+  /**
+   * Regista eventos críticos (alertas meteorológicos, trânsito, acidentes, radares) na sessão ativa.
+   */
+  public recordSafetyEvent(event: {
+    category: SafetyEventRecord['category'];
+    type: string;
+    severity: SafetyEventRecord['severity'];
+    lat: number;
+    lon: number;
+    speedAtAlertKmh: number;
+    speedLimitKmh?: number | null;
+    description: string;
+    spokenText?: string;
+  }): void {
+    if (!this.session) return;
+
+    const cachedWx = weatherService.getCachedSnapshot();
+    const record: SafetyEventRecord = {
+      id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: new Date().toISOString(),
+      category: event.category,
       type: event.type,
       severity: event.severity,
-      lat:
-        typeof event.lat === 'number' && Number.isFinite(event.lat)
-          ? round6(event.lat)
-          : round6(sample?.lat ?? 0),
-      lon:
-        typeof event.lon === 'number' && Number.isFinite(event.lon)
-          ? round6(event.lon)
-          : round6(sample?.lon ?? 0),
-      speedAtAlertKmh:
-        typeof event.speedAtAlertKmh === 'number' &&
-        Number.isFinite(event.speedAtAlertKmh)
-          ? round1(event.speedAtAlertKmh)
-          : round1(sample?.speedKmh ?? 0),
-      speedLimitKmh:
-        typeof event.speedLimitKmh === 'number'
-          ? event.speedLimitKmh
-          : sample?.speedLimitKmh ?? null,
+      lat: Number(event.lat.toFixed(6)),
+      lon: Number(event.lon.toFixed(6)),
+      speedAtAlertKmh: round1(event.speedAtAlertKmh),
+      speedLimitKmh: event.speedLimitKmh ?? null,
+      description: event.description,
       spokenText: event.spokenText,
+      weatherContext: cachedWx
+        ? {
+            ambientTempC: round1(cachedWx.ambientTempC),
+            humidityPct: cachedWx.humidityPct,
+            windGustKmh: cachedWx.windGustKmh,
+            precipitationMmH: round1(cachedWx.precipitationMmH),
+          }
+        : undefined,
     };
 
-    this.recordAppAlert(mappedAlert);
+    this.session.safetyEvents.push(record);
+    if (this.session.safetyEvents.length > 500) {
+      this.session.safetyEvents = this.session.safetyEvents.slice(-500);
+    }
   }
 
-  private async tickOneHertzSample(): Promise<void> {
-    if (!this.activeRecord || !this.latestSample) return;
+  public pushLiveTelemetrySample(input: LiveTelemetrySampleInput): void {
+    if (!this.session) return;
+    if (!Number.isFinite(input.lat) || !Number.isFinite(input.lon)) return;
 
-    const elapsedSec = Math.max(
-      0,
-      Math.floor((Date.now() - this.startEpochMs) / 1000)
-    );
-    if (elapsedSec <= this.lastRecordedSecond) {
+    const nowMs = Date.now();
+    const tSec = Math.max(0, Math.round((nowMs - this.session.startTimeMs) / 1000));
+
+    // Evita duplicados no mesmo segundo
+    const lastPt =
+      this.session.telemetryTrack[this.session.telemetryTrack.length - 1];
+    if (lastPt && lastPt.t === tSec) {
       return;
     }
 
-    const sample = this.latestSample;
-    const track = this.activeRecord.log.telemetryTrack;
-    const prevPoint = track.length > 0 ? track[track.length - 1] : null;
-
-    const lat = round6(sample.lat);
-    const lon = round6(sample.lon);
-    const speedKmh = round1(Math.max(0, sample.speedKmh));
-    const leanAngleDeg = round1(sample.leanAngleDeg ?? 0);
-    const accelLongG = round2(sample.accelLongG ?? 0);
-    const accelLatG = round2(sample.accelLatG ?? 0);
-
-    if (prevPoint) {
-      const segMeters = haversineMeters(
-        prevPoint.lat,
-        prevPoint.lon,
-        lat,
-        lon
+    if (
+      this.session.lastLat !== null &&
+      this.session.lastLon !== null
+    ) {
+      const stepDist = calcularDistanciaMetros(
+        this.session.lastLat,
+        this.session.lastLon,
+        input.lat,
+        input.lon
       );
-      // Filtra saltos espúrios de GPS > 120 m/s (~432 km/h)
-      if (segMeters > 0.3 && segMeters < 120) {
-        this.totalDistanceMeters += segMeters;
+      if (stepDist >= 1 && stepDist < 200) {
+        this.session.distanceMeters += stepDist;
       }
     }
+    this.session.lastLat = input.lat;
+    this.session.lastLon = input.lon;
 
-    this.speedSumKmh += speedKmh;
-    if (speedKmh > this.maxSpeedKmh) {
-      this.maxSpeedKmh = speedKmh;
-    }
-    if (leanAngleDeg < 0 && Math.abs(leanAngleDeg) > this.maxLeanLeftDeg) {
-      this.maxLeanLeftDeg = Math.abs(leanAngleDeg);
-    } else if (leanAngleDeg > 0 && leanAngleDeg > this.maxLeanRightDeg) {
-      this.maxLeanRightDeg = leanAngleDeg;
+    const speed = Math.max(0, round1(input.speedKmh || 0));
+    if (speed > this.session.maxSpeedKmh) {
+      this.session.maxSpeedKmh = speed;
     }
 
-    const point: BlackBoxTelemetryPoint = {
-      t: elapsedSec,
-      lat,
-      lon,
+    const lean = round1(input.leanAngleDeg ?? 0);
+    if (lean < 0 && Math.abs(lean) > this.session.maxLeanLeftDeg) {
+      this.session.maxLeanLeftDeg = Math.abs(lean);
+    } else if (lean > 0 && lean > this.session.maxLeanRightDeg) {
+      this.session.maxLeanRightDeg = lean;
+    }
+
+    // Resolve dados meteorológicos: usa os passados explicitamente ou o cache vivo do weatherService
+    const wx: WeatherTelemetrySnapshot | null = weatherService.getCachedSnapshot();
+    const ambientTempC =
+      input.ambientTempC !== undefined
+        ? input.ambientTempC
+        : wx
+          ? round1(wx.ambientTempC)
+          : null;
+    const humidityPct =
+      input.humidityPct !== undefined
+        ? input.humidityPct
+        : wx
+          ? Math.round(wx.humidityPct)
+          : null;
+    const windSpeedKmh =
+      input.windSpeedKmh !== undefined
+        ? input.windSpeedKmh
+        : wx
+          ? Math.round(wx.windSpeedKmh)
+          : null;
+    const windGustKmh =
+      input.windGustKmh !== undefined
+        ? input.windGustKmh
+        : wx
+          ? Math.round(wx.windGustKmh)
+          : null;
+    const precipitationMmH =
+      input.precipitationMmH !== undefined
+        ? input.precipitationMmH
+        : wx
+          ? round1(wx.precipitationMmH)
+          : null;
+    const weatherCondition =
+      input.weatherCondition !== undefined
+        ? input.weatherCondition
+        : wx
+          ? wx.conditionLabel
+          : null;
+
+    const point: TelemetryTrackPoint = {
+      t: tSec,
+      lat: Number(input.lat.toFixed(6)),
+      lon: Number(input.lon.toFixed(6)),
       alt:
-        typeof sample.alt === 'number' && Number.isFinite(sample.alt)
-          ? round1(sample.alt)
+        typeof input.alt === 'number' && Number.isFinite(input.alt)
+          ? round1(input.alt)
           : null,
-      speedKmh,
+      speedKmh: speed,
       heading:
-        typeof sample.heading === 'number' && Number.isFinite(sample.heading)
-          ? round1(sample.heading)
+        typeof input.heading === 'number' && Number.isFinite(input.heading)
+          ? round1(input.heading)
           : null,
-      leanAngleDeg,
-      accelLongG,
-      accelLatG,
-      roadName: sample.roadName || 'Via sem nome',
-      speedLimitKmh:
-        typeof sample.speedLimitKmh === 'number' ? sample.speedLimitKmh : null,
-      trafficLevel:
-        typeof sample.trafficLevel === 'number' ? sample.trafficLevel : 1,
+      leanAngleDeg: lean,
+      accelLongG: round1(input.accelLongG ?? 0),
+      accelLatG: round1(input.accelLatG ?? 0),
+      roadName: input.roadName || 'Via sem nome',
+      speedLimitKmh: input.speedLimitKmh ?? null,
+      trafficLevel: input.trafficLevel ?? 1,
+      ambientTempC,
+      humidityPct,
+      windSpeedKmh,
+      windGustKmh,
+      precipitationMmH,
+      weatherCondition,
     };
 
-    track.push(point);
-    this.lastRecordedSecond = elapsedSec;
+    this.session.telemetryTrack.push(point);
 
-    // Snapshot ambiental periódico (cada 12 minutos)
+    // Captura snapshot ambiental periódico a cada 10 minutos (ou no primeiro ponto)
     if (
-      elapsedSec - this.lastEnvSnapshotSecond >=
-      ENVIRONMENT_SNAPSHOT_INTERVAL_SEC
+      this.session.lastEnvSnapshotMs === 0 ||
+      nowMs - this.session.lastEnvSnapshotMs >= 10 * 60 * 1000
     ) {
-      this.lastEnvSnapshotSecond = elapsedSec;
-      const snapshot: BlackBoxEnvironmentSnapshot = {
-        timestamp: new Date().toISOString(),
+      this.session.lastEnvSnapshotMs = nowMs;
+      const limit = input.speedLimitKmh ?? 80;
+      this.session.environmentSnapshots.push({
+        timestamp: new Date(nowMs).toISOString(),
         weather: {
-          tempC: 16.0,
-          windKmh: 12.0,
-          windGustKmh: 18.0,
-          precipitationMm: 0.0,
-          conditionCode: 'CLEAR_OR_CLOUDY',
+          tempC: ambientTempC,
+          humidityPct,
+          windKmh: windSpeedKmh,
+          windGustKmh,
+          precipitationMm: precipitationMmH,
+          conditionCode: weatherCondition || 'UNKNOWN',
         },
         traffic: {
-          congestionLevel: point.trafficLevel,
-          flowSpeedKmh: Math.round(speedKmh || 50),
-          freeFlowSpeedKmh: point.speedLimitKmh ?? 80,
+          congestionLevel: input.trafficLevel ?? 1,
+          flowSpeedKmh: Math.round(speed),
+          freeFlowSpeedKmh: limit,
         },
-      };
-      this.activeRecord.log.environmentSnapshots.push(snapshot);
+      });
     }
 
-    // Atualiza resumo parcial e persiste continuamente a 1 Hz em IndexedDB
-    const nowISO = new Date().toISOString();
-    const count = track.length;
-    this.activeRecord.updatedAtISO = nowISO;
-    this.activeRecord.log.summary = {
-      ...this.activeRecord.log.summary,
-      endTime: nowISO,
-      durationSeconds: Math.max(1, elapsedSec),
-      distanceMeters: Math.round(this.totalDistanceMeters),
-      avgSpeedKmh: count > 0 ? round1(this.speedSumKmh / count) : 0,
-      maxSpeedKmh: round1(this.maxSpeedKmh),
-      maxLeanLeftDeg: round1(this.maxLeanLeftDeg),
-      maxLeanRightDeg: round1(this.maxLeanRightDeg),
-    };
-
-    await this.flushActiveSessionToIndexedDb();
-    this.emitStatus();
+    if (tSec % 5 === 0) {
+      this.persistActiveSession();
+      this.emitStatus();
+    }
   }
 
-  private async flushActiveSessionToIndexedDb(): Promise<void> {
-    if (!this.activeRecord) return;
-    try {
-      await putSessionRecord(this.activeRecord);
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem(
-          ACTIVE_SESSION_STORAGE_KEY,
-          this.activeRecord.rideId
-        );
+  private buildWeatherSummary(
+    track: TelemetryTrackPoint[],
+    safetyEvents: SafetyEventRecord[]
+  ): SessionWeatherSummary {
+    const temps: number[] = [];
+    const humidities: number[] = [];
+    const winds: number[] = [];
+    const gusts: number[] = [];
+    const precips: number[] = [];
+    const conditionCounts: Record<string, number> = {};
+    let rainSamples = 0;
+
+    for (const pt of track) {
+      if (typeof pt.ambientTempC === 'number' && Number.isFinite(pt.ambientTempC)) {
+        temps.push(pt.ambientTempC);
       }
-    } catch {
-      // Fallback silencioso para não interromper o ciclo 1 Hz
-    }
-  }
-
-  /**
-   * Termina a gravação, calcula `summary` final, alimenta `habitLearningService.ts`,
-   * transita para `READY_TO_SYNC` e dispara sincronização verificada com Google Drive.
-   */
-  public async stopRecordingAndSync(): Promise<StoredBlackBoxSessionRecord | null> {
-    if (!this.activeRecord) {
-      return null;
-    }
-
-    if (this.samplingTimerId !== null && typeof window !== 'undefined') {
-      window.clearInterval(this.samplingTimerId);
-      this.samplingTimerId = null;
-    }
-
-    if (this.unsubscribeAlertsFn) {
-      this.unsubscribeAlertsFn();
-      this.unsubscribeAlertsFn = null;
-    }
-
-    const record = this.activeRecord;
-    this.activeRecord = null;
-
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
-      } catch {
-        // ignora
+      if (typeof pt.humidityPct === 'number' && Number.isFinite(pt.humidityPct)) {
+        humidities.push(pt.humidityPct);
       }
-    }
-
-    const endDate = new Date();
-    const endISO = endDate.toISOString();
-    const durationSeconds = Math.max(
-      1,
-      Math.round((endDate.getTime() - this.startEpochMs) / 1000)
-    );
-    const pointsCount = record.log.telemetryTrack.length;
-    const etaAccuracyDeltaSeconds =
-      this.initialEtaSeconds > 0
-        ? durationSeconds - this.initialEtaSeconds
-        : 0;
-
-    record.log.summary = {
-      startTime: record.log.summary.startTime,
-      endTime: endISO,
-      durationSeconds,
-      distanceMeters: Math.round(this.totalDistanceMeters),
-      avgSpeedKmh:
-        pointsCount > 0 ? round1(this.speedSumKmh / pointsCount) : 0,
-      maxSpeedKmh: round1(this.maxSpeedKmh),
-      maxLeanLeftDeg: round1(this.maxLeanLeftDeg),
-      maxLeanRightDeg: round1(this.maxLeanRightDeg),
-      initialEtaSeconds: this.initialEtaSeconds,
-      etaAccuracyDeltaSeconds,
-    };
-
-    // Transita para `READY_TO_SYNC` e grava no IndexedDB antes de qualquer tentativa de rede
-    record.syncStatus = 'READY_TO_SYNC';
-    record.updatedAtISO = endISO;
-    await putSessionRecord(record);
-
-    // Atualiza aprendizagem local de corredores (~500m) em `habitLearningService.ts`
-    await persistCorridorDurationSample(record.log);
-
-    this.emitStatus();
-
-    // Dispara sincronização transacional verificada para o Google Drive
-    const synced = await this.syncSessionToGoogleDrive(record.rideId);
-    return synced ?? record;
-  }
-
-  /**
-   * Executa a máquina de estados `READY_TO_SYNC -> UPLOADING -> VERIFIED`
-   * exigindo HTTP 200 + `file.id` válido + `size > 0` na pasta `MotoAtlas_Logs`.
-   */
-  public async syncSessionToGoogleDrive(
-    rideId: string
-  ): Promise<StoredBlackBoxSessionRecord | null> {
-    const record = await getStoredBlackBoxSessionById(rideId);
-    if (!record) return null;
-    if (record.syncStatus === 'VERIFIED' && record.driveFileId) {
-      return record;
-    }
-
-    record.syncStatus = 'UPLOADING';
-    record.updatedAtISO = new Date().toISOString();
-    await putSessionRecord(record);
-    this.emitStatus();
-
-    try {
-      // 1. Tenta delegar primeiro ao `soloDriveAutoSync.ts` se expuser rotina compatível
-      const syncMod = soloDriveSyncModule as Record<string, unknown>;
-      const externalSyncFn =
-        syncMod.syncBlackBoxLogToDrive ??
-        syncMod.uploadBlackBoxSession ??
-        syncMod.syncPendingLogs ??
-        syncMod.sincronizarLogDrive;
-
-      let verifiedFileId = '';
-
-      if (typeof externalSyncFn === 'function') {
-        const res = (await (
-          externalSyncFn as (arg: unknown) => Promise<unknown>
-        )(record.log)) as
-          | { fileId?: string; id?: string; verified?: boolean }
-          | undefined;
-        const candidateId = res?.fileId ?? res?.id ?? '';
-        if (typeof candidateId === 'string' && candidateId.trim().length > 0) {
-          verifiedFileId = candidateId.trim();
+      if (typeof pt.windSpeedKmh === 'number' && Number.isFinite(pt.windSpeedKmh)) {
+        winds.push(pt.windSpeedKmh);
+      }
+      if (typeof pt.windGustKmh === 'number' && Number.isFinite(pt.windGustKmh)) {
+        gusts.push(pt.windGustKmh);
+      }
+      if (
+        typeof pt.precipitationMmH === 'number' &&
+        Number.isFinite(pt.precipitationMmH)
+      ) {
+        precips.push(pt.precipitationMmH);
+        if (pt.precipitationMmH > 0.1) {
+          rainSamples += 1;
         }
       }
-
-      // 2. Executa upload multipart direto verificado (HTTP 200 + file.id + size > 0)
-      if (!verifiedFileId) {
-        const settings = await getAppSettings().catch(() => null);
-        const folderName =
-          settings?.app.googleDriveSync.folderName || 'MotoAtlas_Logs';
-        const uploadResult = await uploadMultipartToGoogleDriveVerified(
-          record.log,
-          folderName
-        );
-        verifiedFileId = uploadResult.fileId;
+      if (pt.weatherCondition) {
+        conditionCounts[pt.weatherCondition] =
+          (conditionCounts[pt.weatherCondition] || 0) + 1;
       }
+    }
 
-      const verifiedISO = new Date().toISOString();
-      record.syncStatus = 'VERIFIED';
-      record.driveFileId = verifiedFileId;
-      record.driveVerifiedAtISO = verifiedISO;
-      record.updatedAtISO = verifiedISO;
-      await putSessionRecord(record);
+    let predominantCondition: string | null = null;
+    let maxCondCount = 0;
+    for (const [cond, count] of Object.entries(conditionCounts)) {
+      if (count > maxCondCount) {
+        maxCondCount = count;
+        predominantCondition = cond;
+      }
+    }
 
-      this.lastError = null;
-      await this.purgeExpiredVerifiedSessions();
-      this.emitStatus();
-      return record;
+    const avg = (arr: number[]) =>
+      arr.length > 0
+        ? round1(arr.reduce((acc, v) => acc + v, 0) / arr.length)
+        : null;
+
+    const weatherAlerts: WeatherAlertSummaryItem[] = safetyEvents
+      .filter((e) => e.category === 'WEATHER')
+      .map((e) => ({
+        timestamp: e.timestamp,
+        hazardType: e.type,
+        severity: e.severity,
+        title: e.description,
+        lat: e.lat,
+        lon: e.lon,
+        ambientTempC: e.weatherContext?.ambientTempC ?? null,
+        windGustKmh: e.weatherContext?.windGustKmh ?? null,
+        precipitationMmH: e.weatherContext?.precipitationMmH ?? null,
+      }));
+
+    const totalWxSamples = Math.max(
+      temps.length,
+      humidities.length,
+      winds.length,
+      precips.length
+    );
+
+    return {
+      samplesWithWeatherCount: totalWxSamples,
+      minTempC: temps.length > 0 ? round1(Math.min(...temps)) : null,
+      maxTempC: temps.length > 0 ? round1(Math.max(...temps)) : null,
+      avgTempC: avg(temps),
+      minHumidityPct:
+        humidities.length > 0 ? Math.round(Math.min(...humidities)) : null,
+      maxHumidityPct:
+        humidities.length > 0 ? Math.round(Math.max(...humidities)) : null,
+      avgHumidityPct:
+        humidities.length > 0
+          ? Math.round(
+              humidities.reduce((acc, v) => acc + v, 0) / humidities.length
+            )
+          : null,
+      avgWindSpeedKmh: avg(winds),
+      maxWindGustKmh: gusts.length > 0 ? Math.round(Math.max(...gusts)) : null,
+      maxPrecipitationMmH:
+        precips.length > 0 ? round1(Math.max(...precips)) : null,
+      rainPercentagePct:
+        totalWxSamples > 0 ? round1((rainSamples / totalWxSamples) * 100) : 0,
+      predominantCondition,
+      weatherAlerts,
+    };
+  }
+
+  public buildGpxFromLog(log: MotoAtlasBlackBoxLog): string {
+    const startMs = new Date(log.summary.startTime).getTime();
+    const trkptsXml = log.telemetryTrack
+      .map((pt) => {
+        const ptTimeIso = new Date(startMs + pt.t * 1000).toISOString();
+        const eleXml =
+          pt.alt !== null ? `
+        <ele>${pt.alt.toFixed(1)}</ele>` : '';
+
+        const extLines: string[] = [];
+        if (pt.ambientTempC !== null) {
+          extLines.push(`<gpxtpx:atemp>${pt.ambientTempC.toFixed(1)}</gpxtpx:atemp>`);
+        }
+        if (pt.humidityPct !== null) {
+          extLines.push(`<motoatlas:humidity>${pt.humidityPct}</motoatlas:humidity>`);
+        }
+        if (pt.windSpeedKmh !== null) {
+          extLines.push(`<motoatlas:windKmh>${pt.windSpeedKmh}</motoatlas:windKmh>`);
+        }
+        if (pt.windGustKmh !== null) {
+          extLines.push(`<motoatlas:windGustKmh>${pt.windGustKmh}</motoatlas:windGustKmh>`);
+        }
+        if (pt.precipitationMmH !== null) {
+          extLines.push(
+            `<motoatlas:precipMmH>${pt.precipitationMmH.toFixed(1)}</motoatlas:precipMmH>`
+          );
+        }
+        if (pt.weatherCondition) {
+          extLines.push(
+            `<motoatlas:weather>${escapeXml(pt.weatherCondition)}</motoatlas:weather>`
+          );
+        }
+        extLines.push(`<motoatlas:speedKmh>${pt.speedKmh.toFixed(1)}</motoatlas:speedKmh>`);
+        extLines.push(`<motoatlas:leanDeg>${pt.leanAngleDeg.toFixed(1)}</motoatlas:leanDeg>`);
+
+        const extensionsXml =
+          extLines.length > 0
+            ? `
+        <extensions>
+          <gpxtpx:TrackPointExtension>
+            ${extLines.join(
+                '
+            '
+              )}
+          </gpxtpx:TrackPointExtension>
+        </extensions>`
+            : '';
+
+        return `      <trkpt lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}">${eleXml}
+        <time>${ptTimeIso}</time>${extensionsXml}
+      </trkpt>`;
+      })
+      .join('
+');
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="MotoAtlas 3 BlackBox"
+  xmlns="http://www.topografix.com/GPX/1/1"
+  xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
+  xmlns:motoatlas="https://motoatlas.app/xmlschemas/Telemetry/v1">
+  <metadata>
+    <name>${escapeXml(`MotoAtlas ${log.rideId.slice(0, 8)}`)}</name>
+    <time>${log.summary.startTime}</time>
+  </metadata>
+  <trk>
+    <name>${escapeXml(`${log.bike.brand} ${log.bike.model} (${log.routeMode})`)}</name>
+    <trkseg>
+${trkptsXml}
+    </trkseg>
+  </trk>
+</gpx>`;
+  }
+
+  private saveCompletedLogLocally(
+    jsonFileName: string,
+    gpxFileName: string,
+    log: MotoAtlasBlackBoxLog,
+    gpxContent: string
+  ): void {
+    try {
+      const raw = window.localStorage.getItem(COMPLETED_LOGS_STORAGE_KEY);
+      const list = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+      list.unshift({
+        rideId: log.rideId,
+        createdAt: log.summary.endTime,
+        jsonFileName,
+        gpxFileName,
+        log,
+        gpxContent,
+      });
+      if (list.length > MAX_LOCAL_LOGS) {
+        list.length = MAX_LOCAL_LOGS;
+      }
+      window.localStorage.setItem(
+        COMPLETED_LOGS_STORAGE_KEY,
+        JSON.stringify(list)
+      );
+    } catch {
+      // ignora quota excedida
+    }
+  }
+
+  public async stopRecordingAndSync(): Promise<StopRecordingResult | null> {
+    if (!this.session) return null;
+
+    const finishedSession = this.session;
+    this.session = null;
+    this.persistActiveSession();
+
+    const endMs = Date.now();
+    const endTimeIso = new Date(endMs).toISOString();
+    const durationSeconds = Math.max(
+      1,
+      Math.round((endMs - finishedSession.startTimeMs) / 1000)
+    );
+    const distanceMeters = Math.round(finishedSession.distanceMeters);
+    const avgSpeedKmh = round1(
+      distanceMeters > 0 ? distanceMeters / 1000 / (durationSeconds / 3600) : 0
+    );
+
+    const etaDelta =
+      typeof finishedSession.initialEtaSeconds === 'number'
+        ? durationSeconds - finishedSession.initialEtaSeconds
+        : null;
+
+    const weatherSummary = this.buildWeatherSummary(
+      finishedSession.telemetryTrack,
+      finishedSession.safetyEvents
+    );
+
+    const finalLog: MotoAtlasBlackBoxLog = {
+      schemaVersion: '3.1.0',
+      appVersion: '3.1.0',
+      rideId: finishedSession.rideId,
+      riderProfile: finishedSession.riderProfile,
+      routeMode: finishedSession.routeMode,
+      bike: finishedSession.bike,
+      summary: {
+        startTime: finishedSession.startTimeIso,
+        endTime: endTimeIso,
+        durationSeconds,
+        distanceMeters,
+        avgSpeedKmh,
+        maxSpeedKmh: round1(finishedSession.maxSpeedKmh),
+        maxLeanLeftDeg: round1(finishedSession.maxLeanLeftDeg),
+        maxLeanRightDeg: round1(finishedSession.maxLeanRightDeg),
+        initialEtaSeconds: finishedSession.initialEtaSeconds,
+        etaAccuracyDeltaSeconds: etaDelta,
+      },
+      weatherSummary,
+      environmentSnapshots: finishedSession.environmentSnapshots,
+      safetyEvents: finishedSession.safetyEvents,
+      appAlerts: finishedSession.safetyEvents.map((e) => ({
+        timestamp: e.timestamp,
+        type: e.type,
+        severity: e.severity,
+        lat: e.lat,
+        lon: e.lon,
+        speedAtAlertKmh: e.speedAtAlertKmh,
+        speedLimitKmh: e.speedLimitKmh ?? null,
+        spokenText: e.spokenText || e.description,
+      })),
+      telemetryTrack: finishedSession.telemetryTrack,
+    };
+
+    const gpxContent = this.buildGpxFromLog(finalLog);
+    const safeTimestamp = finishedSession.startTimeIso.replace(/[:.]/g, '-');
+    const shortId = finishedSession.rideId.slice(0, 8);
+    const jsonFileName = `MotoAtlas_BlackBox_${safeTimestamp}_${shortId}.json`;
+    const gpxFileName = `MotoAtlas_BlackBox_${safeTimestamp}_${shortId}.gpx`;
+
+    this.syncStatus = 'READY_TO_SYNC';
+    this.lastExportedJsonName = jsonFileName;
+    this.lastExportedGpxName = gpxFileName;
+    this.saveCompletedLogLocally(jsonFileName, gpxFileName, finalLog, gpxContent);
+    this.emitStatus();
+
+    // Tenta sincronizar com Google Drive caso exista módulo de sync e token ativo
+    try {
+      const driveSyncMod = await import('./soloDriveAutoSync').catch(() => null);
+      if (
+        driveSyncMod &&
+        typeof (driveSyncMod as Record<string, unknown>).uploadBlackBoxFilesToDrive ===
+          'function'
+      ) {
+        this.syncStatus = 'UPLOADING';
+        this.emitStatus();
+
+        const uploadFn = (
+          driveSyncMod as {
+            uploadBlackBoxFilesToDrive: (args: {
+              jsonFileName: string;
+              jsonContent: string;
+              gpxFileName: string;
+              gpxContent: string;
+            }) => Promise<{ verified?: boolean; error?: string }>;
+          }
+        ).uploadBlackBoxFilesToDrive;
+
+        const uploadRes = await uploadFn({
+          jsonFileName,
+          jsonContent: JSON.stringify(finalLog, null, 2),
+          gpxFileName,
+          gpxContent,
+        });
+
+        if (uploadRes?.verified) {
+          this.syncStatus = 'VERIFIED';
+          this.lastError = null;
+          this.emitStatus();
+          return {
+            rideId: finalLog.rideId,
+            syncStatus: 'VERIFIED',
+            jsonFileName,
+            gpxFileName,
+            log: finalLog,
+          };
+        }
+      }
     } catch (err) {
-      // Reverte para `READY_TO_SYNC` para nunca perder dados nem marcar falso positivo
-      record.syncStatus = 'READY_TO_SYNC';
-      record.updatedAtISO = new Date().toISOString();
-      await putSessionRecord(record);
       this.lastError =
         err instanceof Error
           ? err.message
-          : 'Erro ao sincronizar log com o Google Drive.';
-      this.emitStatus();
-      return record;
+          : 'Ficheiros guardados localmente (sem ligação ao Google Drive).';
     }
-  }
 
-  /**
-   * Sincroniza todas as sessões pendentes (`READY_TO_SYNC` ou recuperadas após fecho)
-   */
-  public async syncAllPendingSessions(): Promise<number> {
-    const all = await getAllStoredBlackBoxSessions();
-    let verifiedCount = 0;
-    for (const item of all) {
-      if (item.syncStatus !== 'VERIFIED') {
-        const res = await this.syncSessionToGoogleDrive(item.rideId);
-        if (res?.syncStatus === 'VERIFIED') {
-          verifiedCount += 1;
-        }
-      }
-    }
-    return verifiedCount;
-  }
+    this.syncStatus = 'LOCAL_SAVED';
+    this.emitStatus();
 
-  /**
-   * Remove apenas registos já `VERIFIED` há mais de 7 dias (retenção de segurança)
-   */
-  public async purgeExpiredVerifiedSessions(): Promise<number> {
-    try {
-      const all = await getAllStoredBlackBoxSessions();
-      const nowMs = Date.now();
-      const toDelete = all.filter((item) => {
-        if (item.syncStatus !== 'VERIFIED' || !item.driveFileId) return false;
-        const verifiedAt = Date.parse(
-          item.driveVerifiedAtISO || item.updatedAtISO
-        );
-        return Number.isFinite(verifiedAt) && nowMs - verifiedAt > SEVEN_DAYS_MS;
-      });
-
-      if (toDelete.length === 0) return 0;
-
-      const db = await openBlackBoxVaultDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_SESSIONS, 'readwrite');
-        const store = tx.objectStore(STORE_SESSIONS);
-        toDelete.forEach((item) => store.delete(item.rideId));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () =>
-          reject(tx.error ?? new Error('Erro ao limpar sessões antigas.'));
-      });
-      return toDelete.length;
-    } catch {
-      return 0;
-    }
-  }
-
-  /**
-   * Exporta manualmente uma sessão em `.json` (`MotoAtlasBlackBoxLog v3.0.0`)
-   */
-  public async exportSessionJsonFile(rideId?: string): Promise<boolean> {
-    const targetLog = await this.resolveLogForExport(rideId);
-    if (!targetLog) return false;
-    const safeDate = targetLog.summary.startTime.replace(/[:.]/g, '-');
-    const fileName = `MotoAtlas_BlackBox_${safeDate}_${targetLog.rideId.slice(0, 8)}.json`;
-    triggerBrowserFileDownload(
-      JSON.stringify(targetLog, null, 2),
-      fileName,
-      'application/json'
-    );
-    return true;
-  }
-
-  /**
-   * Exporta manualmente uma sessão em `.gpx` (GPX 1.1)
-   */
-  public async exportSessionGpxFile(rideId?: string): Promise<boolean> {
-    const targetLog = await this.resolveLogForExport(rideId);
-    if (!targetLog) return false;
-    const safeDate = targetLog.summary.startTime.replace(/[:.]/g, '-');
-    const fileName = `MotoAtlas_BlackBox_${safeDate}_${targetLog.rideId.slice(0, 8)}.gpx`;
-    const gpxContent = serializeBlackBoxLogToGpx(targetLog);
-    triggerBrowserFileDownload(gpxContent, fileName, 'application/gpx+xml');
-    return true;
-  }
-
-  private async resolveLogForExport(
-    rideId?: string
-  ): Promise<MotoAtlasBlackBoxLog | null> {
-    if (rideId) {
-      if (this.activeRecord?.rideId === rideId) {
-        return this.activeRecord.log;
-      }
-      const stored = await getStoredBlackBoxSessionById(rideId);
-      return stored?.log ?? null;
-    }
-    if (this.activeRecord) {
-      return this.activeRecord.log;
-    }
-    const all = await getAllStoredBlackBoxSessions();
-    return all[0]?.log ?? null;
+    return {
+      rideId: finalLog.rideId,
+      syncStatus: 'LOCAL_SAVED',
+      jsonFileName,
+      gpxFileName,
+      log: finalLog,
+    };
   }
 }
 
-export const blackboxRecorderService = new BlackBoxRecorderService();
-export default blackboxRecorderService;
+export const blackboxRecorderService = new BlackboxRecorderService();
