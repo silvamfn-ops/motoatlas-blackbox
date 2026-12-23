@@ -10,6 +10,11 @@ import {
   type RadarSINCRO,
 } from '../data/radaresPT';
 import type { IncidenteTransito } from './trafficService';
+import {
+  weatherService,
+  type WeatherAlertEvent,
+  type WeatherTelemetrySnapshot,
+} from './weatherService';
 import type { CriticalRadarBannerData } from '../components/cockpit';
 
 export interface TacticalVoiceTrigger {
@@ -18,7 +23,8 @@ export interface TacticalVoiceTrigger {
     | 'RADAR_FIXED'
     | 'RADAR_AVERAGE_SPEED'
     | 'BLACK_SPOT_ANSR'
-    | 'TRAFFIC_HAZARD';
+    | 'TRAFFIC_HAZARD'
+    | 'WEATHER_HAZARD';
   title: string;
   distanceMeters: number;
   speedLimitKmh?: number;
@@ -30,6 +36,8 @@ export interface TacticalEvaluationResult {
   currentZoneSpeedLimitKmh: number | null;
   newVoiceAlertToTrigger: TacticalVoiceTrigger | null;
   activeTrafficLevel: 1 | 2 | 3 | 4;
+  currentWeather: WeatherTelemetrySnapshot | null;
+  newWeatherAlertEvent: WeatherAlertEvent | null;
 }
 
 interface ActiveAverageSpeedSection {
@@ -52,14 +60,18 @@ class TacticalSafetyMonitor {
   constructor() {
     this.mergeDynamicRadars(carregarCacheRadaresOSM());
   }
+
   private blackspots: PontoNegroANSR[] = [...PONTOS_NEGROS_ANSR];
   private trafficIncidents: IncidenteTransito[] = [];
   private announcedIds: Set<string> = new Set();
   private activeAvgSection: ActiveAverageSpeedSection | null = null;
+  private currentWeatherSnapshot: WeatherTelemetrySnapshot | null =
+    weatherService.getCachedSnapshot();
 
   public resetSession(): void {
     this.announcedIds.clear();
     this.activeAvgSection = null;
+    weatherService.resetSession();
   }
 
   public mergeDynamicRadars(dynamicRadars: RadarSINCRO[]): void {
@@ -87,6 +99,14 @@ class TacticalSafetyMonitor {
     this.trafficIncidents = Array.isArray(incidents) ? incidents : [];
   }
 
+  public setCurrentWeather(weather: WeatherTelemetrySnapshot | null): void {
+    this.currentWeatherSnapshot = weather;
+  }
+
+  public getCurrentWeather(): WeatherTelemetrySnapshot | null {
+    return this.currentWeatherSnapshot ?? weatherService.getCachedSnapshot();
+  }
+
   public getRadarsCount(): number {
     return this.radars.length;
   }
@@ -101,9 +121,17 @@ class TacticalSafetyMonitor {
     speedKmh: number;
     headingDeg: number | null;
     timestampMs?: number;
+    weatherSnapshot?: WeatherTelemetrySnapshot | null;
   }): TacticalEvaluationResult {
     const { lat, lon, speedKmh, headingDeg } = params;
     const nowMs = params.timestampMs ?? Date.now();
+
+    if (params.weatherSnapshot !== undefined) {
+      this.currentWeatherSnapshot = params.weatherSnapshot;
+    }
+    const activeWeather =
+      this.currentWeatherSnapshot ?? weatherService.getCachedSnapshot();
+
     const hasReliableHeading =
       typeof headingDeg === 'number' &&
       !Number.isNaN(headingDeg) &&
@@ -187,7 +215,6 @@ class TacticalSafetyMonitor {
     for (const rad of this.radars) {
       const dist = calcularDistanciaMetros(lat, lon, rad.lat, rad.lng);
 
-      // Reset automático quando o motociclista já se afastou bastante
       if (dist > rad.raioAlertaMetros + 300) {
         this.announcedIds.delete(rad.id);
         continue;
@@ -203,7 +230,6 @@ class TacticalSafetyMonitor {
         angularDifferenceDeg(headingDeg as number, bearingToRadar) <=
           maxHeadingConeDeg;
 
-      // Valida sentido específico se o radar de velocidade média tiver pórtico final definido
       let matchesSectionDirection = true;
       if (
         rad.tipo === 'velocidade_media' &&
@@ -223,7 +249,6 @@ class TacticalSafetyMonitor {
 
       if (!isAhead || !matchesSectionDirection) continue;
 
-      // Ativa acompanhamento contínuo ao cruzar o pórtico de entrada de velocidade média
       if (
         rad.tipo === 'velocidade_media' &&
         dist <= 65 &&
@@ -365,11 +390,42 @@ class TacticalSafetyMonitor {
       }
     }
 
+    // 5. Avaliar Alertas Meteorológicos Críticos (Gelo, Vento Forte, Chuva Intensa, Mudança Súbita)
+    const weatherEvent = weatherService.consumeTriggerableAlert(activeWeather, nowMs);
+    if (
+      activeWeather &&
+      activeWeather.hazardTitle &&
+      activeWeather.hazardSeverity !== 'NONE' &&
+      nowMs - activeWeather.timestampMs <= 10 * 60 * 1000
+    ) {
+      const wxPriority = activeWeather.hazardSeverity === 'CRITICAL' ? 2 : 4;
+      if (bestBannerPriority > wxPriority) {
+        bestBannerPriority = wxPriority;
+        bestBanner = {
+          title: activeWeather.hazardTitle,
+          distanceMeters: 0,
+          speedLimitKmh: zoneSpeedLimit ?? 80,
+        };
+      }
+    }
+
+    if (weatherEvent && !voiceTrigger) {
+      voiceTrigger = {
+        id: weatherEvent.id,
+        alertType: 'WEATHER_HAZARD',
+        title: weatherEvent.title,
+        distanceMeters: 0,
+        spokenText: weatherEvent.spokenText,
+      };
+    }
+
     return {
       activeBanner: bestBanner,
       currentZoneSpeedLimitKmh: zoneSpeedLimit,
       newVoiceAlertToTrigger: voiceTrigger,
       activeTrafficLevel,
+      currentWeather: activeWeather,
+      newWeatherAlertEvent: weatherEvent,
     };
   }
 }
