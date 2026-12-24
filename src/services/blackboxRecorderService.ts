@@ -192,6 +192,7 @@ export interface StopRecordingResult {
 const ACTIVE_SESSION_STORAGE_KEY = 'motoatlas3_blackbox_active_session_v3';
 const COMPLETED_LOGS_STORAGE_KEY = 'motoatlas3_blackbox_completed_logs_v3';
 const MAX_LOCAL_LOGS = 25;
+const MIN_VALID_LOG_DURATION_SECONDS = 300;
 
 interface ActiveRecordingSession {
   rideId: string;
@@ -752,6 +753,9 @@ ${trkptsXml}
     log: MotoAtlasBlackBoxLog,
     gpxContent: string
   ): void {
+    if ((log.summary?.durationSeconds ?? 0) <= MIN_VALID_LOG_DURATION_SECONDS) {
+      return;
+    }
     try {
       const raw = window.localStorage.getItem(COMPLETED_LOGS_STORAGE_KEY);
       const list = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
@@ -788,6 +792,15 @@ ${trkptsXml}
       1,
       Math.round((endMs - finishedSession.startTimeMs) / 1000)
     );
+
+    // Descarta silenciosamente registos com duração <= 5 minutos (300 segundos)
+    if (durationSeconds <= MIN_VALID_LOG_DURATION_SECONDS) {
+      this.syncStatus = 'IDLE';
+      this.lastError = null;
+      this.emitStatus();
+      return null;
+    }
+
     const distanceMeters = Math.round(finishedSession.distanceMeters);
     const avgSpeedKmh = round1(
       distanceMeters > 0 ? distanceMeters / 1000 / (durationSeconds / 3600) : 0
@@ -1081,7 +1094,12 @@ export function getAllStoredBlackBoxSessions(): StoredBlackBoxSessionRecord[] {
     if (!Array.isArray(list)) return [];
 
     return list
-      .filter((item) => item && typeof item.rideId === 'string' && item.log)
+      .filter((item) => {
+        if (!item || typeof item.rideId !== 'string' || !item.log) return false;
+        const logObj = item.log as MotoAtlasBlackBoxLog;
+        const dur = logObj.summary?.durationSeconds ?? 0;
+        return dur > MIN_VALID_LOG_DURATION_SECONDS;
+      })
       .map((item) => {
         const log = item.log as MotoAtlasBlackBoxLog;
         const summary = log.summary ?? {
