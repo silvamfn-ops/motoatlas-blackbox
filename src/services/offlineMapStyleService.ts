@@ -73,7 +73,7 @@ export const MAP_VIEW_PRESETS: Record<MapViewMode, MapViewCameraPreset> = {
 
 export interface ResolvedMapStyleResult {
   style: StyleSpecification;
-  mode: 'OFFLINE_PMTILES' | 'STRICT_OFFLINE_VECTOR_BASE' | 'ONLINE_VECTOR_FALLBACK';
+  mode: 'OFFLINE_PMTILES' | 'STRICT_OFFLINE_VECTOR_BASE' | 'ONLINE_VECTOR_FALLBACK' | 'ONLINE_OPENTOPOMAP_RASTER';
   activePmtilesFileName: string | null;
   statusSummary: string;
 }
@@ -922,6 +922,42 @@ export function ensureCyanRouteLayers(
   }
 }
 
+export function buildOpenTopoMapRasterStyle(): StyleSpecification {
+  return {
+    version: 8,
+    name: 'MotoAtlas 3 OpenTopoMap (Carta Militar Topográfica)',
+    glyphs: 'localglyph://{fontstack}/{range}.pbf',
+    sources: {
+      opentopomap: {
+        type: 'raster',
+        tiles: [
+          'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
+          'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
+          'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
+        ],
+        tileSize: 256,
+        maxzoom: 17,
+        attribution: '© OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)',
+      },
+    },
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: { 'background-color': '#f4f6ee' },
+      },
+      {
+        id: 'opentopomap-raster-layer',
+        type: 'raster',
+        source: 'opentopomap',
+        paint: {
+          'raster-opacity': 1,
+        },
+      },
+    ],
+  };
+}
+
 export function resolveActiveMapStyle(
   settings: MotoAtlasSettings,
   coords?: [number, number],
@@ -939,6 +975,22 @@ export function resolveActiveMapStyle(
         cartography.activePmtilesFileName
       )
     : cartography.activePmtilesFileName || getNomeArquivoPMTilesAtivo();
+
+  const isCartaMilitar =
+    viewMode === 'CARTA_MILITAR' || cartography.mapTheme === 'MILITARY_TOPO';
+  const isBrowserOnline =
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+
+  // Em Vista Militar / Topográfica, carrega os tiles raster reais do OpenTopoMap (com curvas de nível SRTM e simbologia completa),
+  // mantendo o fallback automático para o PMTiles vetorial caso o dispositivo esteja offline ou em strictOfflineMode.
+  if (isCartaMilitar && !strictOffline && isBrowserOnline) {
+    return {
+      style: buildOpenTopoMapRasterStyle(),
+      mode: 'ONLINE_OPENTOPOMAP_RASTER',
+      activePmtilesFileName: null,
+      statusSummary: 'Carta Militar Topográfica (OpenTopoMap + SRTM)',
+    };
+  }
 
   if (hasLoadedArchives && preferOffline && autoSelectedFile) {
     const meta = obterMetadadosRegiaoPorFicheiro(autoSelectedFile);
