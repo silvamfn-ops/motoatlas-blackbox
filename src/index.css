@@ -1,0 +1,13 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #090D16;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
