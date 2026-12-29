@@ -18,19 +18,99 @@ export const TacticalMapView: React.FC = () => {
       container: containerRef.current,
       style: {
         version: 8,
+        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
         sources: {
-          osmDark: {
-            type: 'raster',
-            tiles: ['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'],
-            tileSize: 256,
-            attribution: '© OpenStreetMap © CARTO',
+          openmaptiles: {
+            type: 'vector',
+            url: 'https://tiles.openfreemap.org/planet',
+            attribution: '© OpenFreeMap © OpenStreetMap',
           },
         },
         layers: [
           {
-            id: 'osm-dark-layer',
-            type: 'raster',
-            source: 'osmDark',
+            id: 'background',
+            type: 'background',
+            paint: { 'background-color': '#090d16' },
+          },
+          {
+            id: 'water',
+            type: 'fill',
+            source: 'openmaptiles',
+            'source-layer': 'water',
+            paint: { 'fill-color': '#0f172a' },
+          },
+          {
+            id: 'landuse-park',
+            type: 'fill',
+            source: 'openmaptiles',
+            'source-layer': 'park',
+            paint: { 'fill-color': '#0b1918', 'fill-opacity': 0.6 },
+          },
+          {
+            id: 'roads-minor',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            filter: ['in', 'class', 'minor', 'service', 'track', 'street'],
+            paint: {
+              'line-color': '#1e293b',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 4],
+            },
+          },
+          {
+            id: 'roads-secondary',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            filter: ['in', 'class', 'secondary', 'tertiary'],
+            paint: {
+              'line-color': '#334155',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 16, 6],
+            },
+          },
+          {
+            id: 'roads-primary',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            filter: ['in', 'class', 'primary', 'trunk', 'motorway'],
+            paint: {
+              'line-color': '#475569',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 16, 8],
+            },
+          },
+          {
+            id: 'road-labels',
+            type: 'symbol',
+            source: 'openmaptiles',
+            'source-layer': 'transportation_name',
+            layout: {
+              'symbol-placement': 'line',
+              'text-field': ['get', 'name'],
+              'text-font': ['Noto Sans Regular'],
+              'text-size': 11,
+            },
+            paint: {
+              'text-color': '#94a3b8',
+              'text-halo-color': '#090d16',
+              'text-halo-width': 1.5,
+            },
+          },
+          {
+            id: 'place-labels',
+            type: 'symbol',
+            source: 'openmaptiles',
+            'source-layer': 'place',
+            layout: {
+              'text-field': ['get', 'name'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': 13,
+            },
+            paint: {
+              'text-color': '#cbd5e1',
+              'text-halo-color': '#090d16',
+              'text-halo-width': 2,
+            },
           },
         ],
       },
