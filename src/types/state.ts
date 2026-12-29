@@ -1,133 +1,129 @@
-// src/types/state.ts
-
 export type AppScreen = 'SPLASH' | 'PLANNING' | 'ACTIVE_RIDE' | 'SETTINGS';
 export type RideMode = 'TURN_BY_TURN' | 'FREE_RIDE';
 export type RiderProfile = 'STANDARD' | 'URBAN_RIDER' | 'TOURING';
 
 export type ManeuverType =
+  | 'DEPART'
   | 'TURN_LEFT'
   | 'TURN_RIGHT'
   | 'SLIGHT_LEFT'
   | 'SLIGHT_RIGHT'
   | 'SHARP_LEFT'
   | 'SHARP_RIGHT'
+  | 'UTURN'
   | 'ROUNDABOUT'
   | 'KEEP_LEFT'
   | 'KEEP_RIGHT'
-  | 'UTURN'
-  | 'ARRIVE'
-  | 'DEPART'
-  | 'CONTINUE';
+  | 'MERGE'
+  | 'EXIT'
+  | 'CONTINUE'
+  | 'ARRIVE';
 
-export interface RouteStep {
-  index: number;
-  type: ManeuverType;
-  instruction: string;
-  streetName: string;
-  roadRef?: string;
-  roundaboutExit?: number;
-  distanceFromStartM: number;
-  segmentLengthM: number;
-  location: [number, number]; // [lon, lat]
+export interface RouteCoordinate {
+  lat: number;
+  lon: number;
+  alt?: number;
 }
 
-export interface PlannedRoute {
+export interface ManeuverStep {
+  index: number;
+  type: ManeuverType;
+  instructionRaw: string;
+  roadName: string;
+  exitNumber?: number;
+  coordinate: RouteCoordinate;
+  polylineStartIndex: number;
+  polylineEndIndex: number;
+  distanceFromStartM: number;
+  stepDistanceM: number;
+  stepDurationS: number;
+  speedLimitKmh?: number;
+}
+
+export interface ActiveRouteData {
   id: string;
-  profile: RiderProfile;
-  source: 'VALHALLA' | 'OSRM' | 'GPX_IMPORT';
-  geometry: [number, number][];
-  cumulativeDistancesM: number[];
+  source: 'VALHALLA' | 'OSRM' | 'GPX_DRIVE';
+  originLabel: string;
+  destinationLabel: string;
   totalDistanceM: number;
-  estimatedDurationS: number;
-  steps: RouteStep[];
+  baseDurationS: number;
+  calibratedEtaS: number;
+  polyline: RouteCoordinate[];
+  cumulativeDistancesM: number[];
+  steps: ManeuverStep[];
+}
+
+export interface RadarWarningState {
+  radarId: string;
+  type: 'FIXED' | 'MOBILE' | 'AVERAGE_SPEED' | 'BLACKSPOT';
+  distanceM: number;
+  speedLimitKmh: number;
+  spokenStage: 'NONE' | 'FAR_800M' | 'NEAR_300M';
+}
+
+export interface AverageSpeedZoneState {
+  zoneId: string;
+  speedLimitKmh: number;
+  currentAvgKmh: number;
+  distanceRemainingM: number;
+  isExceedingThreshold: boolean;
 }
 
 export interface TelemetryFrame {
   timestamp: number;
-  rawLat: number;
-  rawLon: number;
-  snappedLat: number;
-  snappedLon: number;
-  headingDeg: number;
+  lat: number;
+  lon: number;
+  alt: number;
   speedKmh: number;
+  heading: number;
   gpsAccuracyM: number;
   leanAngleDeg: number;
-  gForceLon: number;
-  gForceLat: number;
-  routeDistanceTraveledM: number;
-  crossTrackErrorM: number;
+  accelLongG: number;
+  accelLatG: number;
+  snappedLat: number;
+  snappedLon: number;
+  activeSegmentIndex: number;
+  distanceAlongRouteM: number;
+  distanceToNextManeuverM: number;
+  distanceRemainingM: number;
+  etaSecondsRemaining: number;
   isOffRoute: boolean;
+  offRouteDistanceM: number;
+  currentRoadName: string;
+  currentSpeedLimitKmh: number | null;
+  activeRadarWarning: RadarWarningState | null;
+  averageSpeedZone: AverageSpeedZoneState | null;
+  continuousRidingMinutes: number;
 }
 
-export interface ActiveManeuverState {
-  stepIndex: number;
-  type: ManeuverType;
-  roundaboutExit?: number;
-  streetName: string;
-  roadRef?: string;
-  distanceToManeuverM: number;
-  announcedStages: {
-    farPreWarning: boolean;
-    approachWarning: boolean;
-    executionTrigger: boolean;
-  };
-  nextManeuverPreview?: {
-    type: ManeuverType;
-    distanceAfterCurrentM: number;
-  };
-}
-
-export interface RadarProximityAlert {
+export interface ActiveSafetyAlert {
   id: string;
-  type: 'FIXED' | 'AVERAGE_SPEED' | 'BLACKSPOT';
-  speedLimitKmh: number;
-  distanceM: number;
-  currentAverageKmh?: number;
-}
-
-export interface CopilotSafetyAlert {
-  id: string;
-  category: 'TRAFFIC' | 'WEATHER' | 'FATIGUE' | 'ROAD_CLOSED';
-  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  severity: 'CRITICAL' | 'WARNING' | 'INFO';
+  category: 'RADAR' | 'AVERAGE_SPEED' | 'TRAFFIC' | 'ROAD_CLOSED' | 'WEATHER' | 'FATIGUE' | 'REROUTE';
   title: string;
-  message: string;
-  timestamp: number;
-}
-
-export interface AppSettings {
-  voiceEnabled: boolean;
-  voiceVolume: number;
-  bluetoothPreWarmMs: number;
-  radarAlertDistanceM: number;
-  offlineMapsOnly: boolean;
-  selectedBikeId: string;
-  imuPitchOffsetDeg: number;
-  imuRollOffsetDeg: number;
+  subtitle: string;
+  expiresAt: number;
 }
 
 export interface RideStoreState {
-  currentScreen: AppScreen;
+  screen: AppScreen;
   rideMode: RideMode;
   riderProfile: RiderProfile;
-
-  activeRoute: PlannedRoute | null;
-  alternativeRoutes: PlannedRoute[];
-  isCalculatingRoute: boolean;
-  isRerouting: boolean;
-
-  maneuverState: ActiveManeuverState | null;
-  activeRadarAlert: RadarProximityAlert | null;
-  activeSafetyAlert: CopilotSafetyAlert | null;
-  continuousRidingMinutes: number;
-
   isRecordingBlackbox: boolean;
-  currentSessionId: string | null;
+  activeRideId: string | null;
+  activeRoute: ActiveRouteData | null;
+  currentManeuverIndex: number;
+  nextManeuver: ManeuverStep | null;
+  followingManeuver: ManeuverStep | null;
+  activeSafetyAlert: ActiveSafetyAlert | null;
   googleAuth: {
     isAuthenticated: boolean;
     userEmail: string | null;
-    pendingUploadCount: number;
-    lastSyncTimestamp: number | null;
+    pendingSyncCount: number;
   };
-
-  settings: AppSettings;
+  audioSettings: {
+    muted: boolean;
+    bluetoothPreWarmMs: number;
+    voiceRate: number;
+  };
 }

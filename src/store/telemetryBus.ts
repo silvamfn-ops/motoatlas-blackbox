@@ -1,77 +1,81 @@
-// src/store/telemetryBus.ts
 import { TelemetryFrame } from '../types/state';
 
 type TelemetryListener = (frame: TelemetryFrame) => void;
 
 const INITIAL_FRAME: TelemetryFrame = {
-  timestamp: 0,
-  rawLat: 0,
-  rawLon: 0,
-  snappedLat: 0,
-  snappedLon: 0,
-  headingDeg: 0,
+  timestamp: Date.now(),
+  lat: 38.7223,
+  lon: -9.1393,
+  alt: 0,
   speedKmh: 0,
-  gpsAccuracyM: 999,
+  heading: 0,
+  gpsAccuracyM: 99,
   leanAngleDeg: 0,
-  gForceLon: 0,
-  gForceLat: 0,
-  routeDistanceTraveledM: 0,
-  crossTrackErrorM: 0,
+  accelLongG: 0,
+  accelLatG: 0,
+  snappedLat: 38.7223,
+  snappedLon: -9.1393,
+  activeSegmentIndex: 0,
+  distanceAlongRouteM: 0,
+  distanceToNextManeuverM: 0,
+  distanceRemainingM: 0,
+  etaSecondsRemaining: 0,
   isOffRoute: false,
+  offRouteDistanceM: 0,
+  currentRoadName: '',
+  currentSpeedLimitKmh: null,
+  activeRadarWarning: null,
+  averageSpeedZone: null,
+  continuousRidingMinutes: 0,
 };
 
 class TelemetryBus {
   private latestFrame: TelemetryFrame = { ...INITIAL_FRAME };
-  private immediateListeners = new Set<TelemetryListener>();
-  private throttledListeners = new Set<TelemetryListener>();
-  private lastUiEmitTime = 0;
-  private readonly uiThrottleMs = 250; // Máx. 4Hz para UI React no iPhone 7 Plus
+  private listeners: Set<TelemetryListener> = new Set();
 
   public getLatest(): TelemetryFrame {
     return this.latestFrame;
   }
 
-  public publish(partial: Partial<TelemetryFrame>): void {
+  public publish(partial: Partial<TelemetryFrame>): TelemetryFrame {
     this.latestFrame = {
       ...this.latestFrame,
       ...partial,
       timestamp: partial.timestamp ?? Date.now(),
     };
 
-    this.immediateListeners.forEach((listener) => {
+    this.listeners.forEach((listener) => {
       try {
         listener(this.latestFrame);
       } catch (err) {
-        console.error('[TelemetryBus] Erro num listener imediato:', err);
+        console.error('[TelemetryBus] Listener error:', err);
       }
     });
 
-    const now = performance.now();
-    if (now - this.lastUiEmitTime >= this.uiThrottleMs) {
-      this.lastUiEmitTime = now;
-      this.throttledListeners.forEach((listener) => {
-        try {
-          listener(this.latestFrame);
-        } catch (err) {
-          console.error('[TelemetryBus] Erro num listener UI:', err);
-        }
-      });
+    return this.latestFrame;
+  }
+
+  public subscribe(listener: TelemetryListener, throttleMs = 0): () => void {
+    if (throttleMs <= 0) {
+      this.listeners.add(listener);
+      return () => this.listeners.delete(listener);
     }
-  }
 
-  public subscribeImmediate(listener: TelemetryListener): () => void {
-    this.immediateListeners.add(listener);
-    return () => this.immediateListeners.delete(listener);
-  }
+    let lastEmit = 0;
+    const throttledListener: TelemetryListener = (frame) => {
+      const now = Date.now();
+      if (now - lastEmit >= throttleMs) {
+        lastEmit = now;
+        listener(frame);
+      }
+    };
 
-  public subscribeUI(listener: TelemetryListener): () => void {
-    this.throttledListeners.add(listener);
-    listener(this.latestFrame);
-    return () => this.throttledListeners.delete(listener);
+    this.listeners.add(throttledListener);
+    return () => this.listeners.delete(throttledListener);
   }
 
   public reset(): void {
-    this.latestFrame = { ...INITIAL_FRAME };
+    this.latestFrame = { ...INITIAL_FRAME, timestamp: Date.now() };
   }
 }
 

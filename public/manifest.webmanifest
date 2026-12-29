@@ -1,0 +1,9 @@
+{
+  "name": "MotoAtlas BlackBox v4.0",
+  "short_name": "BlackBox",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090D16",
+  "theme_color": "#090D16",
+  "orientation": "portrait"
+}

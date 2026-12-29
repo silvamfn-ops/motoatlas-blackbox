@@ -1,313 +1,418 @@
-// src/services/safety/copilotSafetyService.ts
 import { AudioPriority, intercomAudioEngine } from '../../core/audio/IntercomAudioEngine';
 import { rideStore } from '../../store/rideStore';
-import {
-  CopilotSafetyAlert,
-  RadarProximityAlert,
-  RiderProfile,
-  TelemetryFrame,
-} from '../../types/state';
-import { blackboxRecorderService } from '../storage/blackboxRecorderService';
+import { telemetryBus } from '../../store/telemetryBus';
+import { ActiveSafetyAlert, RiderProfile } from '../../types/state';
 
-export interface SafetySnapshotInput {
-  radar: RadarProximityAlert | null;
-  traffic: {
-    hasSevereCongestionOrClosure: boolean;
-    type: 'CONGESTION' | 'ROAD_CLOSED' | null;
-    distanceM: number;
-    delayMinutes: number;
-    roadName?: string;
-  } | null;
-  weather: {
-    hasAdverseConditionAhead: boolean;
-    condition: 'RAIN' | 'STRONG_CROSSWIND' | 'FOG' | 'SLIPPERY' | null;
-    distanceKm: number;
-    windGustKmh?: number;
-  } | null;
+export const COPILOT_SYSTEM_PROMPT = `És o Copiloto IA de segurança do MotoAtlas, otimizado para motociclistas em Portugal (pt-PT).
+Recebes um JSON com telemetria, radares, trânsito, vias cortadas, meteorologia e tempo de condução.
+Regras estritas:
+1. Responde APENAS com uma frase curta, direta e natural estilo Waze (máximo 15 a 18 palavras) em Português de Portugal.
+2. Nunca uses saudações, emojis, markdown ou explicações técnicas.
+3. Adapta o tom ao perfil: em "URBAN_RIDER" foca-te em margem de filtragem e antecipação; em "TOURING" foca-te em conforto, vento/chuva e pausas.
+4. Se não existir risco real ou ação necessária, responde exatamente: SILENT`;
+
+export type SafetyTriggerCategory =
+  | 'RADAR_FIXED'
+  | 'RADAR_AVERAGE_SPEED'
+  | 'ROAD_CLOSED'
+  | 'TRAFFIC_HEAVY'
+  | 'WEATHER_ADVERSE'
+  | 'FATIGUE';
+
+export interface CopilotTelemetryInput {
+  perfil_conducao: RiderProfile;
+  velocidade_atual_kmh: number;
+  limite_via_kmh: number | null;
+  tipo_via: 'Urbana' | 'IC / Nacional' | 'Autoestrada';
+  transito: {
+    nivel: 'Fluido' | 'Moderado' | 'Intenso' | 'Parado';
+    via_cortada: boolean;
+    motivo_corte?: string;
+    distancia_evento_m: number | null;
+  };
+  radares: {
+    id_radar: string | null;
+    tipo: 'Nenhum' | 'Fixo' | 'Móvel' | 'Velocidade Média';
+    distancia_m: number | null;
+    limite_radar_kmh: number | null;
+    velocidade_media_trecho_kmh: number | null;
+  };
+  meteorologia: {
+    condicao: 'Limpo' | 'Chuva' | 'Chuva Forte' | 'Vento Forte' | 'Nevoeiro' | 'Piso Escorregadio';
+    vento_rajada_kmh: number;
+    precipitacao_mm: number;
+    distancia_frente_m: number | null;
+  };
+  tempo_conducao_continua_min: number;
 }
 
-const FATIGUE_THRESHOLDS_MIN = [90, 120, 150, 180];
-const STOP_RESET_DURATION_MS = 5 * 60 * 1000;
+export interface BlackboxAlertRecord {
+  timestamp: string;
+  type: SafetyTriggerCategory;
+  severity: 'CRITICAL' | 'WARNING' | 'INFO';
+  lat: number;
+  lon: number;
+  speedAtAlertKmh: number;
+  speedLimitKmh: number | null;
+  spokenText: string;
+}
 
-const COOLDOWNS_MS = {
-  RADAR: 45_000,
-  TRAFFIC: 120_000,
-  WEATHER: 300_000,
+type GeminiCallFn = (systemPrompt: string, userJson: string) => Promise<string>;
+type AlertLoggedCallback = (record: BlackboxAlertRecord) => void;
+
+const COOLDOWNS_MS: Record<SafetyTriggerCategory, number> = {
+  RADAR_FIXED: 45_000,
+  RADAR_AVERAGE_SPEED: 30_000,
+  ROAD_CLOSED: 60_000,
+  TRAFFIC_HEAVY: 120_000,
+  WEATHER_ADVERSE: 180_000,
   FATIGUE: 600_000,
 };
 
-const COPILOT_SYSTEM_PROMPT = `És um copiloto de segurança para motociclistas em Portugal (estilo Waze).
-Recebes um JSON com um evento crítico de segurança.
-Responde APENAS com uma frase curta em Português de Portugal (máximo 15 palavras), direta, calma e acionável.
-Nunca uses saudações, pontos de exclamação excessivos ou termos técnicos. Se não houver risco real, responde apenas "SILENT".`;
+const FATIGUE_MILESTONES_MIN = [90, 120, 150, 180];
 
-class CopilotSafetyService {
-  private lastSpokenTimestamps: Record<string, number> = {};
-  private announcedFatigueMarks = new Set<number>();
-  private ridingAccumulatedMs = 0;
-  private stoppedAccumulatedMs = 0;
-  private lastTickTimestamp = 0;
-  private isFetchingAI = false;
+export class CopilotSafetyService {
+  private lastTriggerByKey: Map<string, number> = new Map();
+  private triggeredFatigueMilestones: Set<number> = new Set();
+  private continuousRidingStartMs: number = Date.now();
+  private stoppedSinceMs: number | null = null;
+  private isEvaluating = false;
+
+  private geminiCaller: GeminiCallFn | null = null;
+  private onAlertLogged: AlertLoggedCallback | null = null;
+
+  public configure(options: {
+    geminiCaller?: GeminiCallFn;
+    onAlertLogged?: AlertLoggedCallback;
+  }): void {
+    if (options.geminiCaller) this.geminiCaller = options.geminiCaller;
+    if (options.onAlertLogged) this.onAlertLogged = options.onAlertLogged;
+  }
 
   public resetSession(): void {
-    this.lastSpokenTimestamps = {};
-    this.announcedFatigueMarks.clear();
-    this.ridingAccumulatedMs = 0;
-    this.stoppedAccumulatedMs = 0;
-    this.lastTickTimestamp = 0;
+    this.lastTriggerByKey.clear();
+    this.triggeredFatigueMilestones.clear();
+    this.continuousRidingStartMs = Date.now();
+    this.stoppedSinceMs = null;
+    this.isEvaluating = false;
   }
 
-  public async evaluate(
-    frame: TelemetryFrame,
-    env: SafetySnapshotInput,
-    geminiApiKey?: string
-  ): Promise<void> {
+  public updateRidingTimer(speedKmh: number, now = Date.now()): number {
+    if (speedKmh < 3) {
+      if (this.stoppedSinceMs === null) {
+        this.stoppedSinceMs = now;
+      } else if (now - this.stoppedSinceMs >= 5 * 60 * 1000) {
+        this.continuousRidingStartMs = now;
+        this.triggeredFatigueMilestones.clear();
+      }
+    } else {
+      if (this.stoppedSinceMs !== null && now - this.stoppedSinceMs >= 5 * 60 * 1000) {
+        this.continuousRidingStartMs = now;
+        this.triggeredFatigueMilestones.clear();
+      }
+      this.stoppedSinceMs = null;
+    }
+
+    const minutes = Math.floor((now - this.continuousRidingStartMs) / 60000);
+    telemetryBus.publish({ continuousRidingMinutes: minutes });
+    return minutes;
+  }
+
+  public evaluateTrigger(input: CopilotTelemetryInput): {
+    shouldTrigger: boolean;
+    category?: SafetyTriggerCategory;
+    dedupKey?: string;
+    priority?: AudioPriority;
+    severity?: ActiveSafetyAlert['severity'];
+  } {
     const now = Date.now();
-    this.updateRidingTimers(frame.speedKmh, now);
 
-    const trigger = this.shouldTriggerAI(frame, env, now);
-    if (!trigger) return;
-
-    this.lastSpokenTimestamps[trigger.cooldownKey] = now;
-    let finalPhrase = trigger.fallbackPhrasePT;
-
-    if (geminiApiKey && navigator.onLine && !this.isFetchingAI) {
-      try {
-        this.isFetchingAI = true;
-        const aiPhrase = await this.queryGeminiLowLatency(geminiApiKey, trigger.payload);
-        if (aiPhrase === 'SILENT') return;
-        if (aiPhrase && aiPhrase.length > 4 && aiPhrase.length <= 130) {
-          finalPhrase = aiPhrase;
-        }
-      } catch {
-        // Fallback determinístico
-      } finally {
-        this.isFetchingAI = false;
+    if (
+      input.transito.via_cortada &&
+      input.transito.distancia_evento_m !== null &&
+      input.transito.distancia_evento_m <= 1200
+    ) {
+      const key = `ROAD_CLOSED_${Math.round(input.transito.distancia_evento_m / 200)}`;
+      if (this.canFire('ROAD_CLOSED', key, now)) {
+        return {
+          shouldTrigger: true,
+          category: 'ROAD_CLOSED',
+          dedupKey: key,
+          priority: 1,
+          severity: 'CRITICAL',
+        };
       }
     }
 
-    const alertObj: CopilotSafetyAlert = {
-      id: `safety_${now}`,
-      category: trigger.category,
-      severity: trigger.priority === AudioPriority.CRITICAL ? 'CRITICAL' : 'WARNING',
-      title: trigger.title,
-      message: finalPhrase,
-      timestamp: now,
-    };
-
-    rideStore.setState({ activeSafetyAlert: alertObj });
-
-    blackboxRecorderService.logAppAlert({
-      timestamp: now,
-      category: trigger.category,
-      message: finalPhrase,
-      lat: frame.snappedLat,
-      lon: frame.snappedLon,
-      speedKmh: frame.speedKmh,
-    });
-
-    intercomAudioEngine.enqueue({
-      id: trigger.cooldownKey,
-      priority: trigger.priority,
-      text: finalPhrase,
-      ttlMs: 10_000,
-    });
-
-    window.setTimeout(() => {
-      if (rideStore.getState().activeSafetyAlert?.id === alertObj.id) {
-        rideStore.setState({ activeSafetyAlert: null });
+    if (
+      (input.radares.tipo === 'Fixo' || input.radares.tipo === 'Móvel') &&
+      input.radares.distancia_m !== null &&
+      input.radares.distancia_m <= 800
+    ) {
+      const radarId = input.radares.id_radar ?? `pos_${Math.round(input.radares.distancia_m / 100)}`;
+      const key = `RADAR_FIXED_${radarId}`;
+      if (this.canFire('RADAR_FIXED', key, now)) {
+        return {
+          shouldTrigger: true,
+          category: 'RADAR_FIXED',
+          dedupKey: key,
+          priority: 1,
+          severity: 'CRITICAL',
+        };
       }
-    }, 8000);
+    }
+
+    if (
+      input.radares.tipo === 'Velocidade Média' &&
+      input.radares.velocidade_media_trecho_kmh !== null &&
+      input.radares.limite_radar_kmh !== null &&
+      input.radares.velocidade_media_trecho_kmh >= input.radares.limite_radar_kmh - 2
+    ) {
+      const key = `RADAR_AVG_${input.radares.id_radar ?? 'zone'}`;
+      if (this.canFire('RADAR_AVERAGE_SPEED', key, now)) {
+        return {
+          shouldTrigger: true,
+          category: 'RADAR_AVERAGE_SPEED',
+          dedupKey: key,
+          priority: 3,
+          severity: 'WARNING',
+        };
+      }
+    }
+
+    if (
+      (input.transito.nivel === 'Intenso' || input.transito.nivel === 'Parado') &&
+      input.transito.distancia_evento_m !== null &&
+      input.transito.distancia_evento_m <= 1000
+    ) {
+      const key = `TRAFFIC_${input.transito.nivel}_${input.tipo_via}`;
+      if (this.canFire('TRAFFIC_HEAVY', key, now)) {
+        return {
+          shouldTrigger: true,
+          category: 'TRAFFIC_HEAVY',
+          dedupKey: key,
+          priority: 3,
+          severity: 'WARNING',
+        };
+      }
+    }
+
+    const isAdverseWeather =
+      input.meteorologia.condicao !== 'Limpo' ||
+      input.meteorologia.vento_rajada_kmh >= 45 ||
+      input.meteorologia.precipitacao_mm >= 1.0;
+
+    if (isAdverseWeather) {
+      const key = `WEATHER_${input.meteorologia.condicao}`;
+      if (this.canFire('WEATHER_ADVERSE', key, now)) {
+        return {
+          shouldTrigger: true,
+          category: 'WEATHER_ADVERSE',
+          dedupKey: key,
+          priority: 3,
+          severity: 'WARNING',
+        };
+      }
+    }
+
+    const reachedMilestone = FATIGUE_MILESTONES_MIN.find(
+      (m) => input.tempo_conducao_continua_min >= m && !this.triggeredFatigueMilestones.has(m)
+    );
+    if (reachedMilestone !== undefined) {
+      this.triggeredFatigueMilestones.add(reachedMilestone);
+      return {
+        shouldTrigger: true,
+        category: 'FATIGUE',
+        dedupKey: `FATIGUE_${reachedMilestone}`,
+        priority: 3,
+        severity: 'INFO',
+      };
+    }
+
+    return { shouldTrigger: false };
   }
 
-  private shouldTriggerAI(
-    frame: TelemetryFrame,
-    env: SafetySnapshotInput,
-    now: number
-  ): {
-    cooldownKey: string;
-    category: CopilotSafetyAlert['category'];
-    priority: AudioPriority;
-    title: string;
-    fallbackPhrasePT: string;
-    payload: Record<string, unknown>;
-  } | null {
-    const profile: RiderProfile = rideStore.getState().riderProfile;
-
-    if (env.radar) {
-      if (env.radar.type === 'FIXED' && env.radar.distanceM <= 800) {
-        const key = `radar_fixed_${env.radar.id}`;
-        if (!this.isInCooldown(key, COOLDOWNS_MS.RADAR, now)) {
-          return {
-            cooldownKey: key,
-            category: 'TRAFFIC',
-            priority: AudioPriority.CRITICAL,
-            title: `Radar ${env.radar.speedLimitKmh} km/h`,
-            fallbackPhrasePT: `Atenção, radar de ${env.radar.speedLimitKmh} quilómetros por hora a ${Math.round(env.radar.distanceM / 50) * 50} metros.`,
-            payload: {
-              event: 'FIXED_RADAR',
-              limit: env.radar.speedLimitKmh,
-              distanceM: env.radar.distanceM,
-              currentSpeed: Math.round(frame.speedKmh),
-            },
-          };
-        }
-      }
-
-      if (
-        env.radar.type === 'AVERAGE_SPEED' &&
-        env.radar.currentAverageKmh !== undefined &&
-        env.radar.currentAverageKmh >= env.radar.speedLimitKmh - 2
-      ) {
-        const key = `radar_avg_${env.radar.id}`;
-        if (!this.isInCooldown(key, COOLDOWNS_MS.RADAR, now)) {
-          return {
-            cooldownKey: key,
-            category: 'TRAFFIC',
-            priority: AudioPriority.CRITICAL,
-            title: `Vel. Média ${Math.round(env.radar.currentAverageKmh)} km/h`,
-            fallbackPhrasePT: `Troço de velocidade média a ${env.radar.speedLimitKmh}. Reduz ligeiramente o ritmo.`,
-            payload: {
-              event: 'AVERAGE_SPEED_ZONE',
-              limit: env.radar.speedLimitKmh,
-              measuredAverage: Math.round(env.radar.currentAverageKmh),
-            },
-          };
-        }
-      }
-    }
-
-    if (env.traffic?.hasSevereCongestionOrClosure && env.traffic.distanceM <= 1000) {
-      const isClosed = env.traffic.type === 'ROAD_CLOSED';
-      const key = `traffic_${env.traffic.type}_${env.traffic.roadName ?? 'via'}`;
-      if (!this.isInCooldown(key, COOLDOWNS_MS.TRAFFIC, now)) {
-        const fallback = isClosed
-          ? `Via cortada a ${Math.round(env.traffic.distanceM / 100) * 100} metros. Prepara desvio.`
-          : profile === 'URBAN_RIDER'
-          ? `Trânsito parado a ${Math.round(env.traffic.distanceM / 100) * 100} metros. Atenção redobrada na filtragem.`
-          : `Retenção severa à frente a ${Math.round(env.traffic.distanceM / 100) * 100} metros.`;
-
-        return {
-          cooldownKey: key,
-          category: isClosed ? 'ROAD_CLOSED' : 'TRAFFIC',
-          priority: isClosed ? AudioPriority.CRITICAL : AudioPriority.COPILOT_AI,
-          title: isClosed ? 'Via Cortada à Frente' : 'Trânsito Intenso',
-          fallbackPhrasePT: fallback,
-          payload: {
-            event: env.traffic.type,
-            distanceM: env.traffic.distanceM,
-            riderProfile: profile,
-            speedKmh: Math.round(frame.speedKmh),
-          },
-        };
-      }
-    }
-
-    if (env.weather?.hasAdverseConditionAhead && env.weather.condition) {
-      const key = `weather_${env.weather.condition}`;
-      if (!this.isInCooldown(key, COOLDOWNS_MS.WEATHER, now)) {
-        const mapWeatherPT: Record<string, string> = {
-          RAIN: 'Chuva prevista nos próximos quilómetros. Suaviza a travagem.',
-          STRONG_CROSSWIND: 'Rajadas de vento lateral fortes à frente. Mantém firmeza no guiador.',
-          FOG: 'Nevoeiro denso à frente. Reduz a velocidade e aumenta a distância.',
-          SLIPPERY: 'Piso escorregadio sinalizado à frente. Evita inclinações bruscas.',
-        };
-        return {
-          cooldownKey: key,
-          category: 'WEATHER',
-          priority: AudioPriority.COPILOT_AI,
-          title: 'Alerta Meteorológico',
-          fallbackPhrasePT: mapWeatherPT[env.weather.condition] ?? 'Condições adversas à frente.',
-          payload: {
-            event: 'ADVERSE_WEATHER',
-            condition: env.weather.condition,
-            windGustKmh: env.weather.windGustKmh,
-            distanceKm: env.weather.distanceKm,
-          },
-        };
-      }
-    }
-
-    const continuousMinutes = Math.floor(this.ridingAccumulatedMs / 60_000);
-    for (const mark of FATIGUE_THRESHOLDS_MIN) {
-      if (continuousMinutes >= mark && !this.announcedFatigueMarks.has(mark)) {
-        this.announcedFatigueMarks.add(mark);
-        const key = `fatigue_${mark}`;
-        return {
-          cooldownKey: key,
-          category: 'FATIGUE',
-          priority: AudioPriority.COPILOT_AI,
-          title: `${mark} min de condução`,
-          fallbackPhrasePT: `Já conduzes há ${mark} minutos seguidos. Considera fazer uma pausa breve.`,
-          payload: { event: 'FATIGUE_CHECK', continuousMinutes: mark, riderProfile: profile },
-        };
-      }
-    }
-
-    return null;
+  private canFire(category: SafetyTriggerCategory, dedupKey: string, now: number): boolean {
+    const last = this.lastTriggerByKey.get(dedupKey) ?? 0;
+    return now - last >= COOLDOWNS_MS[category];
   }
 
-  private updateRidingTimers(speedKmh: number, now: number): void {
-    if (this.lastTickTimestamp === 0) {
-      this.lastTickTimestamp = now;
+  public async processTelemetrySnapshot(input: CopilotTelemetryInput): Promise<void> {
+    if (this.isEvaluating) return;
+
+    const decision = this.evaluateTrigger(input);
+    if (!decision.shouldTrigger || !decision.category || !decision.dedupKey) {
       return;
     }
-    const deltaMs = Math.min(5000, now - this.lastTickTimestamp);
-    this.lastTickTimestamp = now;
 
-    if (speedKmh > 5) {
-      this.ridingAccumulatedMs += deltaMs;
-      this.stoppedAccumulatedMs = 0;
-    } else {
-      this.stoppedAccumulatedMs += deltaMs;
-      if (this.stoppedAccumulatedMs >= STOP_RESET_DURATION_MS) {
-        this.ridingAccumulatedMs = 0;
-        this.announcedFatigueMarks.clear();
-      }
-    }
-
-    const mins = Math.floor(this.ridingAccumulatedMs / 60_000);
-    if (rideStore.getState().continuousRidingMinutes !== mins) {
-      rideStore.setState({ continuousRidingMinutes: mins });
-    }
-  }
-
-  private isInCooldown(key: string, cooldownMs: number, now: number): boolean {
-    const last = this.lastSpokenTimestamps[key];
-    return last !== undefined && now - last < cooldownMs;
-  }
-
-  private async queryGeminiLowLatency(
-    apiKey: string,
-    payload: Record<string, unknown>
-  ): Promise<string> {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 2200);
+    this.isEvaluating = true;
+    const now = Date.now();
+    this.lastTriggerByKey.set(decision.dedupKey, now);
 
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: COPILOT_SYSTEM_PROMPT }] },
-            contents: [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 45,
-            },
-          }),
-        }
-      );
+      let spokenText = this.buildDeterministicFallbackPhrase(decision.category, input);
 
-      if (!response.ok) return '';
-      const data = await response.json();
-      const text: string = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      return text.replace(/["\n\r]/g, '').trim();
+      if (decision.category !== 'RADAR_FIXED' && this.geminiCaller) {
+        const aiText = await this.callGeminiWithTimeout(
+          COPILOT_SYSTEM_PROMPT,
+          JSON.stringify(input),
+          2200
+        );
+
+        if (aiText) {
+          const cleaned = aiText.trim().replace(/^["']|["']$/g, '');
+          if (cleaned === 'SILENT') return;
+          if (cleaned.length > 0 && cleaned.length <= 160) {
+            spokenText = cleaned;
+          }
+        }
+      }
+
+      this.dispatchAlert(
+        decision.category,
+        decision.priority ?? 3,
+        decision.severity ?? 'WARNING',
+        spokenText,
+        input
+      );
     } finally {
-      clearTimeout(timeout);
+      this.isEvaluating = false;
+    }
+  }
+
+  private async callGeminiWithTimeout(
+    systemPrompt: string,
+    payload: string,
+    timeoutMs: number
+  ): Promise<string | null> {
+    if (!this.geminiCaller) return null;
+
+    try {
+      const timeoutPromise = new Promise<null>((resolve) =>
+        window.setTimeout(() => resolve(null), timeoutMs)
+      );
+      return await Promise.race([this.geminiCaller(systemPrompt, payload), timeoutPromise]);
+    } catch {
+      return null;
+    }
+  }
+
+  private dispatchAlert(
+    category: SafetyTriggerCategory,
+    priority: AudioPriority,
+    severity: ActiveSafetyAlert['severity'],
+    spokenText: string,
+    input: CopilotTelemetryInput
+  ): void {
+    const telemetry = telemetryBus.getLatest();
+    const alertId = `safety_${category}_${Date.now()}`;
+
+    rideStore.showSafetyAlert(
+      {
+        id: alertId,
+        severity,
+        category: this.mapCategoryToUi(category),
+        title: this.getAlertTitle(category, input),
+        subtitle: spokenText,
+      },
+      6500
+    );
+
+    intercomAudioEngine.enqueue({
+      id: alertId,
+      priority,
+      text: spokenText,
+      expiresAt: Date.now() + (priority === 1 ? 5000 : 8000),
+      onSpoken: (finalText) => {
+        if (this.onAlertLogged) {
+          this.onAlertLogged({
+            timestamp: new Date().toISOString(),
+            type: category,
+            severity,
+            lat: telemetry.lat,
+            lon: telemetry.lon,
+            speedAtAlertKmh: Math.round(telemetry.speedKmh * 10) / 10,
+            speedLimitKmh: input.radares.limite_radar_kmh ?? input.limite_via_kmh,
+            spokenText: finalText,
+          });
+        }
+      },
+    });
+  }
+
+  private buildDeterministicFallbackPhrase(
+    category: SafetyTriggerCategory,
+    input: CopilotTelemetryInput
+  ): string {
+    switch (category) {
+      case 'ROAD_CLOSED': {
+        const dist = input.transito.distancia_evento_m ?? 500;
+        return `Atenção, via cortada a ${Math.round(dist / 50) * 50} metros à frente.`;
+      }
+      case 'RADAR_FIXED': {
+        const dist = input.radares.distancia_m ?? 400;
+        const limit = input.radares.limite_radar_kmh;
+        const rounded = Math.max(100, Math.round(dist / 50) * 50);
+        return limit
+          ? `Atenção, radar a ${rounded} metros. Limite ${limit}.`
+          : `Atenção, radar a ${rounded} metros.`;
+      }
+      case 'RADAR_AVERAGE_SPEED': {
+        const avg = Math.round(input.radares.velocidade_media_trecho_kmh ?? 0);
+        const limit = input.radares.limite_radar_kmh ?? 100;
+        return `Velocidade média a ${avg}, reduz para cumprir o limite de ${limit}.`;
+      }
+      case 'TRAFFIC_HEAVY': {
+        const dist = Math.round((input.transito.distancia_evento_m ?? 500) / 50) * 50;
+        return input.perfil_conducao === 'URBAN_RIDER'
+          ? `Trânsito ${input.transito.nivel.toLowerCase()} a ${dist} metros, prepara margem de filtragem.`
+          : `Atenção, trânsito ${input.transito.nivel.toLowerCase()} a ${dist} metros.`;
+      }
+      case 'WEATHER_ADVERSE': {
+        if (input.meteorologia.condicao === 'Vento Forte' || input.meteorologia.vento_rajada_kmh >= 45) {
+          return `Atenção a rajadas de vento lateral de ${Math.round(input.meteorologia.vento_rajada_kmh)} quilómetros por hora.`;
+        }
+        if (input.meteorologia.condicao === 'Nevoeiro') {
+          return 'Nevoeiro à frente, reduz a velocidade e aumenta a distância de segurança.';
+        }
+        return 'Piso molhado à frente, suaviza a travagem e a inclinação.';
+      }
+      case 'FATIGUE':
+        return `${input.tempo_conducao_continua_min} minutos seguidos em andamento, considera fazer uma pausa curta.`;
+    }
+  }
+
+  private getAlertTitle(category: SafetyTriggerCategory, input: CopilotTelemetryInput): string {
+    switch (category) {
+      case 'ROAD_CLOSED':
+        return 'VIA CORTADA À FRENTE';
+      case 'RADAR_FIXED':
+        return `RADAR ${input.radares.limite_radar_kmh ? `${input.radares.limite_radar_kmh} KM/H` : 'À FRENTE'}`;
+      case 'RADAR_AVERAGE_SPEED':
+        return `VEL. MÉDIA: ${Math.round(input.radares.velocidade_media_trecho_kmh ?? 0)} KM/H`;
+      case 'TRAFFIC_HEAVY':
+        return `TRÂNSITO ${input.transito.nivel.toUpperCase()}`;
+      case 'WEATHER_ADVERSE':
+        return `METEO: ${input.meteorologia.condicao.toUpperCase()}`;
+      case 'FATIGUE':
+        return `PAUSA SUGERIDA (${input.tempo_conducao_continua_min} MIN)`;
+    }
+  }
+
+  private mapCategoryToUi(category: SafetyTriggerCategory): ActiveSafetyAlert['category'] {
+    switch (category) {
+      case 'RADAR_FIXED':
+        return 'RADAR';
+      case 'RADAR_AVERAGE_SPEED':
+        return 'AVERAGE_SPEED';
+      case 'ROAD_CLOSED':
+        return 'ROAD_CLOSED';
+      case 'TRAFFIC_HEAVY':
+        return 'TRAFFIC';
+      case 'WEATHER_ADVERSE':
+        return 'WEATHER';
+      case 'FATIGUE':
+        return 'FATIGUE';
     }
   }
 }

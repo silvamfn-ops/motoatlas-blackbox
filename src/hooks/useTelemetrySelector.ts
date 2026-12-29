@@ -1,22 +1,25 @@
-// src/hooks/useTelemetrySelector.ts
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { telemetryBus } from '../store/telemetryBus';
 import { TelemetryFrame } from '../types/state';
 
 export function useTelemetrySelector<T>(
   selector: (frame: TelemetryFrame) => T,
-  equalityFn: (a: T, b: T) => boolean = Object.is
+  throttleMs = 250
 ): T {
-  const [selectedValue, setSelectedValue] = useState<T>(() =>
-    selector(telemetryBus.getLatest())
-  );
+  const [selected, setSelected] = useState<T>(() => selector(telemetryBus.getLatest()));
+  const lastValueRef = useRef<T>(selected);
 
   useEffect(() => {
-    return telemetryBus.subscribeUI((frame) => {
+    const unsubscribe = telemetryBus.subscribe((frame) => {
       const nextValue = selector(frame);
-      setSelectedValue((prev) => (equalityFn(prev, nextValue) ? prev : nextValue));
-    });
-  }, [selector, equalityFn]);
+      if (!Object.is(lastValueRef.current, nextValue)) {
+        lastValueRef.current = nextValue;
+        setSelected(nextValue);
+      }
+    }, throttleMs);
 
-  return selectedValue;
+    return unsubscribe;
+  }, [selector, throttleMs]);
+
+  return selected;
 }

@@ -1,335 +1,304 @@
-// src/core/navigation/NavigationEngine.ts
 import { rideStore } from '../../store/rideStore';
 import { telemetryBus } from '../../store/telemetryBus';
-import {
-  ActiveManeuverState,
-  ManeuverType,
-  PlannedRoute,
-  RouteStep,
-  TelemetryFrame,
-} from '../../types/state';
-import { AudioPriority, intercomAudioEngine } from '../audio/IntercomAudioEngine';
-import { GPSKalmanFilter } from '../geo/GPSKalmanFilter';
-import { projectPointOnPolyline } from '../geo/GeoMath';
+import { ActiveRouteData, ManeuverStep, RouteCoordinate } from '../../types/state';
+import { intercomAudioEngine } from '../audio/IntercomAudioEngine';
 
-const TOTAL_AUDIO_LATENCY_S = 1.4;
-const OFF_ROUTE_CONSECUTIVE_LIMIT = 3;
+const EARTH_RADIUS_M = 6371000;
 
-class NavigationEngine {
-  private kalman = new GPSKalmanFilter();
-  private activeRoute: PlannedRoute | null = null;
-  private currentStepIndex = 0;
-  private lastMatchedSegmentIndex = 0;
-  private offRouteCounter = 0;
-  private unsubscribeBus: (() => void) | null = null;
+function toRad(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
 
-  private announcedFlags = {
-    farPreWarning: false,
-    approachWarning: false,
-    executionTrigger: false,
+function haversineMeters(a: RouteCoordinate, b: RouteCoordinate): number {
+  const dLat = toRad(b.lat - a.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLon = Math.sin(dLon / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLon * sinLon;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function projectPointOnSegment(
+  p: RouteCoordinate,
+  a: RouteCoordinate,
+  b: RouteCoordinate
+): { snapped: RouteCoordinate; distanceM: number; t: number } {
+  const cosLat = Math.cos(toRad(a.lat));
+  const bx = (b.lon - a.lon) * cosLat;
+  const by = b.lat - a.lat;
+  const px = (p.lon - a.lon) * cosLat;
+  const py = p.lat - a.lat;
+
+  const abLenSq = bx * bx + by * by;
+  let t = 0;
+  if (abLenSq > 1e-12) {
+    t = Math.max(0, Math.min(1, (px * bx + py * by) / abLenSq));
+  }
+
+  const snapped: RouteCoordinate = {
+    lat: a.lat + t * (b.lat - a.lat),
+    lon: a.lon + t * (b.lon - a.lon),
   };
 
-  public start(): void {
-    if (this.unsubscribeBus) return;
-    this.unsubscribeBus = telemetryBus.subscribeImmediate((frame) => {
-      this.onTelemetryTick(frame);
-    });
+  return {
+    snapped,
+    distanceM: haversineMeters(p, snapped),
+    t,
+  };
+}
+
+class NavigationEngine {
+  private lastMatchedSegment = 0;
+  private spokenStages: Map<number, { preWarn: boolean; execute: boolean }> = new Map();
+  private offRouteCounter = 0;
+  private onRerouteNeededCallback: ((pos: RouteCoordinate, heading: number) => void) | null = null;
+
+  public setRerouteHandler(cb: (pos: RouteCoordinate, heading: number) => void): void {
+    this.onRerouteNeededCallback = cb;
   }
 
-  public stop(): void {
-    this.unsubscribeBus?.();
-    this.unsubscribeBus = null;
-    this.activeRoute = null;
-  }
-
-  public setRoute(route: PlannedRoute | null): void {
-    this.activeRoute = route;
-    this.currentStepIndex = 0;
-    this.lastMatchedSegmentIndex = 0;
+  public resetForNewRoute(): void {
+    this.lastMatchedSegment = 0;
+    this.spokenStages.clear();
     this.offRouteCounter = 0;
-    this.resetStepFlags();
-
-    if (route && route.steps.length > 0) {
-      const firstStep = route.steps[0];
-      rideStore.setState({
-        activeRoute: route,
-        rideMode: 'TURN_BY_TURN',
-        maneuverState: this.buildManeuverState(firstStep, firstStep.distanceFromStartM, route),
-      });
-    } else {
-      rideStore.setState({
-        activeRoute: null,
-        rideMode: 'FREE_RIDE',
-        maneuverState: null,
-      });
-    }
+    intercomAudioEngine.clearAll();
   }
 
-  public ingestRawGPS(
-    lat: number,
-    lon: number,
-    speedMs: number | null,
-    headingDeg: number | null,
-    accuracyM: number,
-    timestamp: number = Date.now()
+  public processGpsFix(
+    pos: RouteCoordinate,
+    speedKmh: number,
+    heading: number,
+    accuracyM: number
   ): void {
-    if (accuracyM > 65) return;
+    const store = rideStore.getState();
 
-    const filtered = this.kalman.update(lat, lon, speedMs ?? 0, accuracyM, timestamp);
-    const speedKmh = Math.max(0, filtered.speedMs * 3.6);
-    const resolvedHeading =
-      headingDeg !== null && !Number.isNaN(headingDeg) ? headingDeg : filtered.bearingDeg;
-
-    let snappedLat = filtered.lat;
-    let snappedLon = filtered.lon;
-    let routeDistanceTraveledM = 0;
-    let crossTrackErrorM = 0;
-    let isOffRoute = false;
-
-    if (this.activeRoute && this.activeRoute.geometry.length >= 2) {
-      const projection = projectPointOnPolyline(
-        [filtered.lon, filtered.lat],
-        this.activeRoute.geometry,
-        this.activeRoute.cumulativeDistancesM,
-        this.lastMatchedSegmentIndex
-      );
-
-      this.lastMatchedSegmentIndex = projection.segmentIndex;
-      snappedLon = projection.snappedPoint[0];
-      snappedLat = projection.snappedPoint[1];
-      routeDistanceTraveledM = projection.distanceAlongRouteM;
-      crossTrackErrorM = projection.crossTrackErrorM;
-
-      const dynamicCaptureRadiusM = Math.max(25, filtered.speedMs * 1.8);
-      isOffRoute = crossTrackErrorM > dynamicCaptureRadiusM;
+    if (store.rideMode === 'FREE_RIDE' || !store.activeRoute) {
+      telemetryBus.publish({
+        lat: pos.lat,
+        lon: pos.lon,
+        alt: pos.alt ?? 0,
+        speedKmh,
+        heading,
+        gpsAccuracyM: accuracyM,
+        snappedLat: pos.lat,
+        snappedLon: pos.lon,
+        isOffRoute: false,
+      });
+      return;
     }
 
-    telemetryBus.publish({
-      timestamp,
-      rawLat: lat,
-      rawLon: lon,
-      snappedLat,
-      snappedLon,
-      headingDeg: resolvedHeading,
-      speedKmh,
-      gpsAccuracyM: accuracyM,
-      routeDistanceTraveledM,
-      crossTrackErrorM,
-      isOffRoute,
-    });
-  }
+    const route = store.activeRoute;
+    const match = this.findBestRouteProjection(pos, route);
 
-  private onTelemetryTick(frame: TelemetryFrame): void {
-    intercomAudioEngine.purgeStaleItems();
-
-    if (!this.activeRoute || this.activeRoute.steps.length === 0) return;
-
-    if (frame.isOffRoute) {
+    const isOffRoute = match.crossTrackDistanceM > Math.max(55, accuracyM * 1.5);
+    if (isOffRoute) {
       this.offRouteCounter++;
-      if (this.offRouteCounter === OFF_ROUTE_CONSECUTIVE_LIMIT) {
-        this.triggerOffRouteReroute();
+      if (this.offRouteCounter === 3 && this.onRerouteNeededCallback) {
+        intercomAudioEngine.clearAll();
+        intercomAudioEngine.enqueue({
+          id: `reroute_${Date.now()}`,
+          priority: 2,
+          text: 'Saíste da rota. A recalcular o percurso.',
+          expiresAt: Date.now() + 5000,
+        });
+        this.onRerouteNeededCallback(pos, heading);
       }
-      return;
     } else {
       this.offRouteCounter = 0;
+      this.lastMatchedSegment = match.segmentIndex;
     }
-
-    const steps = this.activeRoute.steps;
-    let activeStep = steps[this.currentStepIndex];
-    if (!activeStep) return;
-
-    let distanceToManeuverM = activeStep.distanceFromStartM - frame.routeDistanceTraveledM;
-
-    while (distanceToManeuverM < -15 && this.currentStepIndex < steps.length - 1) {
-      this.currentStepIndex++;
-      this.resetStepFlags();
-      activeStep = steps[this.currentStepIndex];
-      distanceToManeuverM = activeStep.distanceFromStartM - frame.routeDistanceTraveledM;
-    }
-
-    if (activeStep.type === 'ARRIVE' && distanceToManeuverM <= 25 && !this.announcedFlags.executionTrigger) {
-      this.announcedFlags.executionTrigger = true;
-      intercomAudioEngine.enqueue({
-        id: `arrive_${activeStep.index}`,
-        priority: AudioPriority.MANEUVER,
-        text: 'Chegaste ao teu destino.',
-        ttlMs: 10000,
-      });
-    }
-
-    this.evaluateVoiceTriggers(activeStep, distanceToManeuverM, frame.speedKmh);
-
-    const prevManeuver = rideStore.getState().maneuverState;
-    const roundedDist = Math.max(0, Math.round(distanceToManeuverM));
-    if (
-      !prevManeuver ||
-      prevManeuver.stepIndex !== activeStep.index ||
-      Math.abs(prevManeuver.distanceToManeuverM - roundedDist) >= 5
-    ) {
-      rideStore.setState({
-        maneuverState: this.buildManeuverState(activeStep, roundedDist, this.activeRoute),
-      });
-    }
-  }
-
-  private evaluateVoiceTriggers(step: RouteStep, distanceM: number, speedKmh: number): void {
-    if (step.type === 'DEPART' || step.type === 'ARRIVE') return;
 
     const speedMs = speedKmh / 3.6;
-    const latencyCompensationM = speedMs * TOTAL_AUDIO_LATENCY_S;
-    const minAbortDistM = Math.max(18, speedMs * 1.1);
+    const dynamicCaptureRadiusM = Math.max(25, speedMs * 1.8);
 
-    const farThresholdM = 900 + latencyCompensationM;
-    if (
-      !this.announcedFlags.farPreWarning &&
-      speedKmh > 75 &&
-      distanceM <= farThresholdM &&
-      distanceM > 550
-    ) {
-      this.announcedFlags.farPreWarning = true;
-      const phrase = this.formatWazePhrase(step, 900, 'FAR');
-      this.enqueueManeuverSpeech(step, 'far', phrase, 450);
+    let currentStepIdx = store.currentManeuverIndex;
+    let targetStep = route.steps[currentStepIdx];
+
+    while (targetStep && currentStepIdx < route.steps.length - 1) {
+      const distAlongToStep = targetStep.distanceFromStartM - match.distanceAlongRouteM;
+      const directDistToStep = haversineMeters(match.snapped, targetStep.coordinate);
+
+      if (distAlongToStep <= 4 || directDistToStep <= dynamicCaptureRadiusM) {
+        intercomAudioEngine.cancelManeuverAudio(currentStepIdx);
+        currentStepIdx++;
+        rideStore.advanceManeuver(currentStepIdx);
+        targetStep = route.steps[currentStepIdx];
+      } else {
+        break;
+      }
     }
 
-    const baseApproachM = speedKmh > 70 ? 400 : 320;
-    const approachThresholdM = baseApproachM + latencyCompensationM;
-    if (
-      !this.announcedFlags.approachWarning &&
-      distanceM <= approachThresholdM &&
-      distanceM > 160
-    ) {
-      this.announcedFlags.approachWarning = true;
-      const roundedPromptDist = Math.round(baseApproachM / 50) * 50;
-      const phrase = this.formatWazePhrase(step, roundedPromptDist, 'APPROACH');
-      this.enqueueManeuverSpeech(step, 'approach', phrase, 130);
-    }
+    const distanceToNextManeuverM = targetStep
+      ? Math.max(0, targetStep.distanceFromStartM - match.distanceAlongRouteM)
+      : 0;
 
-    const executionThresholdM = 85 + latencyCompensationM;
-    if (
-      !this.announcedFlags.executionTrigger &&
-      distanceM <= executionThresholdM &&
-      distanceM > minAbortDistM
-    ) {
-      this.announcedFlags.executionTrigger = true;
-      const phrase = this.formatWazePhrase(step, 0, 'EXECUTION');
-      this.enqueueManeuverSpeech(step, 'exec', phrase, minAbortDistM);
-    }
-  }
+    const distanceRemainingM = Math.max(0, route.totalDistanceM - match.distanceAlongRouteM);
+    const avgSpeedMs = Math.max(8, route.totalDistanceM / Math.max(1, route.calibratedEtaS));
+    const etaSecondsRemaining = Math.round(distanceRemainingM / avgSpeedMs);
 
-  private enqueueManeuverSpeech(
-    step: RouteStep,
-    stage: string,
-    text: string,
-    abortBelowDistanceM: number
-  ): void {
-    intercomAudioEngine.enqueue({
-      id: `maneuver_${step.index}_${stage}`,
-      priority: AudioPriority.MANEUVER,
-      text,
-      ttlMs: 6000,
-      abortBelowDistanceM,
-      getCurrentDistanceM: () => {
-        const currentDist = telemetryBus.getLatest().routeDistanceTraveledM;
-        return step.distanceFromStartM - currentDist;
-      },
+    telemetryBus.publish({
+      lat: pos.lat,
+      lon: pos.lon,
+      alt: pos.alt ?? 0,
+      speedKmh,
+      heading,
+      gpsAccuracyM: accuracyM,
+      snappedLat: match.snapped.lat,
+      snappedLon: match.snapped.lon,
+      activeSegmentIndex: match.segmentIndex,
+      distanceAlongRouteM: match.distanceAlongRouteM,
+      distanceToNextManeuverM,
+      distanceRemainingM,
+      etaSecondsRemaining,
+      isOffRoute,
+      offRouteDistanceM: match.crossTrackDistanceM,
+      currentRoadName: targetStep?.roadName ?? '',
+      currentSpeedLimitKmh: targetStep?.speedLimitKmh ?? null,
     });
+
+    if (!isOffRoute && targetStep) {
+      this.evaluateVoiceTriggers(targetStep, distanceToNextManeuverM, speedKmh);
+    }
   }
 
-  private formatWazePhrase(
-    step: RouteStep,
-    approxMeters: number,
-    stage: 'FAR' | 'APPROACH' | 'EXECUTION'
-  ): string {
-    const actionText = this.getManeuverActionPT(step.type, step.roundaboutExit);
-    const roadTarget = step.roadRef || step.streetName;
-    const targetSuffix =
-      roadTarget && stage !== 'EXECUTION' && roadTarget.length <= 24
-        ? ` para ${roadTarget}`
+  private findBestRouteProjection(pos: RouteCoordinate, route: ActiveRouteData) {
+    const poly = route.polyline;
+    const startIdx = Math.max(0, this.lastMatchedSegment - 3);
+    const endIdx = Math.min(poly.length - 2, this.lastMatchedSegment + 35);
+
+    let bestSegment = this.lastMatchedSegment;
+    let bestSnapped = poly[startIdx] ?? pos;
+    let bestCrossTrack = Infinity;
+    let bestT = 0;
+
+    for (let i = startIdx; i <= endIdx; i++) {
+      const proj = projectPointOnSegment(pos, poly[i], poly[i + 1]);
+      if (proj.distanceM < bestCrossTrack) {
+        bestCrossTrack = proj.distanceM;
+        bestSegment = i;
+        bestSnapped = proj.snapped;
+        bestT = proj.t;
+      }
+    }
+
+    const segStartDist = route.cumulativeDistancesM[bestSegment] ?? 0;
+    const segEndDist = route.cumulativeDistancesM[bestSegment + 1] ?? segStartDist;
+    const distanceAlongRouteM = segStartDist + bestT * (segEndDist - segStartDist);
+
+    return {
+      segmentIndex: bestSegment,
+      snapped: bestSnapped,
+      crossTrackDistanceM: bestCrossTrack,
+      distanceAlongRouteM,
+    };
+  }
+
+  private evaluateVoiceTriggers(
+    step: ManeuverStep,
+    distanceM: number,
+    speedKmh: number
+  ): void {
+    if (step.type === 'DEPART' || step.type === 'CONTINUE') return;
+
+    const stage = this.spokenStages.get(step.index) ?? { preWarn: false, execute: false };
+    const speedMs = Math.max(5, speedKmh / 3.6);
+    const leadDistanceM = speedMs * 1.5;
+
+    const isFastRoad = speedKmh > 70;
+    const preWarnTriggerM = (isFastRoad ? 850 : 380) + leadDistanceM;
+    const executeTriggerM = (isFastRoad ? 130 : 75) + leadDistanceM;
+    const abortThresholdM = isFastRoad ? 45 : 22;
+
+    if (!stage.preWarn && distanceM <= preWarnTriggerM && distanceM > executeTriggerM + 60) {
+      stage.preWarn = true;
+      this.spokenStages.set(step.index, stage);
+
+      const roundedDist = this.roundDistanceForSpeech(distanceM - leadDistanceM);
+      const text = this.buildWazePhrase(step, roundedDist, false);
+
+      intercomAudioEngine.enqueue({
+        id: `maneuver_pre_${step.index}`,
+        priority: 2,
+        text,
+        expiresAt: Date.now() + 7000,
+        maneuverIndex: step.index,
+        minValidDistanceM: executeTriggerM,
+      });
+    }
+
+    if (!stage.execute && distanceM <= executeTriggerM && distanceM > abortThresholdM) {
+      stage.execute = true;
+      this.spokenStages.set(step.index, stage);
+
+      const text = this.buildWazePhrase(step, 0, true);
+
+      intercomAudioEngine.enqueue({
+        id: `maneuver_exec_${step.index}`,
+        priority: 2,
+        text,
+        expiresAt: Date.now() + 4500,
+        maneuverIndex: step.index,
+        minValidDistanceM: abortThresholdM,
+      });
+    }
+  }
+
+  private roundDistanceForSpeech(meters: number): number {
+    if (meters >= 750) return Math.round(meters / 100) * 100;
+    if (meters >= 250) return Math.round(meters / 50) * 50;
+    return Math.max(100, Math.round(meters / 25) * 25);
+  }
+
+  private buildWazePhrase(step: ManeuverStep, distanceM: number, isNow: boolean): string {
+    const prefix = isNow ? 'Agora,' : `Em ${distanceM} metros,`;
+
+    if (step.type === 'ARRIVE') {
+      return isNow
+        ? 'Chegaste ao teu destino.'
+        : `Em ${distanceM} metros, chegas ao destino.`;
+    }
+
+    if (step.type === 'ROUNDABOUT') {
+      const exitOrdinal = this.getPortugueseOrdinal(step.exitNumber ?? 1);
+      return isNow
+        ? `Na rotunda, sai na ${exitOrdinal} saída.`
+        : `Em ${distanceM} metros, na rotunda, sai na ${exitOrdinal} saída.`;
+    }
+
+    const actionMap: Record<string, string> = {
+      TURN_LEFT: 'vira à esquerda',
+      TURN_RIGHT: 'vira à direita',
+      SLIGHT_LEFT: 'mantém-te à esquerda',
+      SLIGHT_RIGHT: 'mantém-te à direita',
+      SHARP_LEFT: 'vira fechado à esquerda',
+      SHARP_RIGHT: 'vira fechado à direita',
+      UTURN: 'faz inversão de marcha',
+      KEEP_LEFT: 'segue pela esquerda',
+      KEEP_RIGHT: 'segue pela direita',
+      MERGE: 'entra na via',
+      EXIT: step.exitNumber ? `sai na saída ${step.exitNumber}` : 'sai à direita',
+    };
+
+    const action = actionMap[step.type] ?? 'segue em frente';
+    const cleanRoad =
+      !isNow && step.roadName && step.roadName.length <= 22 && !step.roadName.includes(';')
+        ? ` para ${step.roadName}`
         : '';
 
-    if (stage === 'EXECUTION') {
-      return `Agora, ${actionText}.`;
-    }
-
-    return `Em ${approxMeters} metros, ${actionText}${targetSuffix}.`;
+    return `${prefix} ${action}${cleanRoad}.`;
   }
 
-  private getManeuverActionPT(type: ManeuverType, roundaboutExit?: number): string {
-    switch (type) {
-      case 'TURN_LEFT':
-        return 'vira à esquerda';
-      case 'TURN_RIGHT':
-        return 'vira à direita';
-      case 'SLIGHT_LEFT':
-        return 'vira ligeiramente à esquerda';
-      case 'SLIGHT_RIGHT':
-        return 'vira ligeiramente à direita';
-      case 'SHARP_LEFT':
-        return 'vira fechado à esquerda';
-      case 'SHARP_RIGHT':
-        return 'vira fechado à direita';
-      case 'KEEP_LEFT':
-        return 'mantém-te à esquerda';
-      case 'KEEP_RIGHT':
-        return 'mantém-te à direita';
-      case 'UTURN':
-        return 'inverte o sentido de marcha';
-      case 'ROUNDABOUT': {
-        const ordinals = ['', 'primeira', 'segunda', 'terceira', 'quarta', 'quinta', 'sexta'];
-        const exitWord =
-          roundaboutExit && ordinals[roundaboutExit]
-            ? ordinals[roundaboutExit]
-            : `${roundaboutExit ?? 1}ª`;
-        return `na rotunda, sai na ${exitWord} saída`;
-      }
-      default:
-        return 'segue em frente';
-    }
-  }
-
-  private triggerOffRouteReroute(): void {
-    if (rideStore.getState().isRerouting) return;
-
-    intercomAudioEngine.enqueue({
-      id: `reroute_${Date.now()}`,
-      priority: AudioPriority.INFO,
-      text: 'A recalcular rota.',
-      ttlMs: 4000,
-    });
-
-    rideStore.setState({ isRerouting: true });
-    window.dispatchEvent(new CustomEvent('motoatlas:request-reroute'));
-  }
-
-  private buildManeuverState(
-    step: RouteStep,
-    distanceToManeuverM: number,
-    route: PlannedRoute
-  ): ActiveManeuverState {
-    const nextStep = route.steps[step.index + 1];
-    return {
-      stepIndex: step.index,
-      type: step.type,
-      roundaboutExit: step.roundaboutExit,
-      streetName: step.streetName,
-      roadRef: step.roadRef,
-      distanceToManeuverM,
-      announcedStages: { ...this.announcedFlags },
-      nextManeuverPreview: nextStep
-        ? {
-            type: nextStep.type,
-            distanceAfterCurrentM: Math.max(0, nextStep.distanceFromStartM - step.distanceFromStartM),
-          }
-        : undefined,
+  private getPortugueseOrdinal(n: number): string {
+    const ordinals: Record<number, string> = {
+      1: 'primeira',
+      2: 'segunda',
+      3: 'terceira',
+      4: 'quarta',
+      5: 'quinta',
     };
-  }
-
-  private resetStepFlags(): void {
-    this.announcedFlags = {
-      farPreWarning: false,
-      approachWarning: false,
-      executionTrigger: false,
-    };
+    return ordinals[n] ?? `${n}ª`;
   }
 }
 

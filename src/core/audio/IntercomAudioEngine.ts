@@ -1,273 +1,229 @@
-// src/core/audio/IntercomAudioEngine.ts
 import { rideStore } from '../../store/rideStore';
+import { telemetryBus } from '../../store/telemetryBus';
 
-export enum AudioPriority {
-  CRITICAL = 100,
-  MANEUVER = 80,
-  COPILOT_AI = 50,
-  INFO = 20,
-}
+export type AudioPriority = 1 | 2 | 3 | 4;
 
-export interface SpeechRequest {
+export interface QueuedSpeechItem {
   id: string;
   priority: AudioPriority;
   text: string;
-  ttlMs?: number;
-  abortBelowDistanceM?: number;
-  getCurrentDistanceM?: () => number;
-  onStart?: () => void;
-  onEnd?: () => void;
-}
-
-interface InternalQueueItem extends SpeechRequest {
   createdAt: number;
   expiresAt: number;
+  maneuverIndex?: number;
+  minValidDistanceM?: number;
+  onSpoken?: (text: string) => void;
 }
 
 class IntercomAudioEngine {
-  private queue: InternalQueueItem[] = [];
-  private isProcessing = false;
-  private currentItem: InternalQueueItem | null = null;
-  private audioCtx: AudioContext | null = null;
-  private ptVoice: SpeechSynthesisVoice | null = null;
+  private queue: QueuedSpeechItem[] = [];
+  private isSpeaking = false;
+  private currentItem: QueuedSpeechItem | null = null;
+  private lastSpokenAt = 0;
   private watchdogTimer: number | null = null;
-  private isUnlocked = false;
+  private audioCtx: AudioContext | null = null;
+  private preferredVoice: SpeechSynthesisVoice | null = null;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.loadVoices();
-      window.speechSynthesis.onvoiceschanged = () => this.loadVoices();
+      this.loadPortugueseVoice();
+      window.speechSynthesis.onvoiceschanged = () => this.loadPortugueseVoice();
     }
   }
 
+  private loadPortugueseVoice(): void {
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices.length) return;
+
+    this.preferredVoice =
+      voices.find((v) => v.lang.toLowerCase() === 'pt-pt' && v.localService) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('pt-pt')) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('pt')) ||
+      null;
+  }
+
   public unlockAudioSession(): void {
-    if (this.isUnlocked) return;
     try {
       const AudioContextClass =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioContextClass && !this.audioCtx) {
+      if (!this.audioCtx && AudioContextClass) {
         this.audioCtx = new AudioContextClass();
       }
       if (this.audioCtx && this.audioCtx.state === 'suspended') {
         this.audioCtx.resume();
       }
-      this.playSilentPulse(50);
 
       if ('speechSynthesis' in window) {
-        const silentUtterance = new SpeechSynthesisUtterance(' ');
+        const silentUtterance = new SpeechSynthesisUtterance('');
         silentUtterance.volume = 0;
         window.speechSynthesis.speak(silentUtterance);
       }
-
-      this.loadVoices();
-      this.isUnlocked = true;
-    } catch (err) {
-      console.warn('[IntercomAudioEngine] Aviso ao desbloquear áudio:', err);
+    } catch (e) {
+      console.warn('[IntercomAudio] iOS unlock warning:', e);
     }
   }
 
-  private loadVoices(): void {
-    if (!('speechSynthesis' in window)) return;
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices.length) return;
-
-    this.ptVoice =
-      voices.find((v) => v.lang.toLowerCase() === 'pt-pt' && v.localService) ||
-      voices.find((v) => v.lang.toLowerCase() === 'pt-pt') ||
-      voices.find((v) => v.lang.toLowerCase().startsWith('pt')) ||
-      null;
-  }
-
-  public enqueue(req: SpeechRequest): void {
-    const { settings } = rideStore.getState();
-    if (!settings.voiceEnabled || !('speechSynthesis' in window)) return;
+  public enqueue(item: Omit<QueuedSpeechItem, 'createdAt'>): void {
+    const { muted } = rideStore.getState().audioSettings;
+    if (muted || !('speechSynthesis' in window)) return;
 
     const now = Date.now();
-    const normalizedText = this.normalizePortugueseText(req.text);
+    if (item.expiresAt <= now) return;
+    if (this.queue.some((q) => q.id === item.id)) return;
 
-    if (
-      this.currentItem?.id === req.id ||
-      this.queue.some((item) => item.id === req.id)
-    ) {
-      return;
-    }
-
-    const item: InternalQueueItem = {
-      ...req,
-      text: normalizedText,
+    const fullItem: QueuedSpeechItem = {
+      ...item,
       createdAt: now,
-      expiresAt: now + (req.ttlMs ?? 8000),
     };
 
-    if (
-      item.priority === AudioPriority.CRITICAL &&
-      this.currentItem &&
-      this.currentItem.priority < AudioPriority.CRITICAL
-    ) {
-      this.abortCurrentSpeech();
+    if (this.isSpeaking && this.currentItem && fullItem.priority < this.currentItem.priority) {
+      this.interruptCurrent();
     }
 
-    this.queue.push(item);
-    this.queue.sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
+    this.queue.push(fullItem);
+    this.queue.sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt);
 
-    this.processNext();
+    if (!this.isSpeaking) {
+      this.processNext();
+    }
   }
 
-  public purgeStaleItems(): void {
-    const now = Date.now();
-    this.queue = this.queue.filter((item) => !this.isItemObsolete(item, now));
-
-    if (this.currentItem && this.isItemObsolete(this.currentItem, now)) {
-      this.abortCurrentSpeech();
+  public cancelManeuverAudio(maneuverIndex: number): void {
+    this.queue = this.queue.filter((item) => item.maneuverIndex !== maneuverIndex);
+    if (this.isSpeaking && this.currentItem?.maneuverIndex === maneuverIndex) {
+      this.interruptCurrent();
     }
   }
 
   public clearAll(): void {
     this.queue = [];
-    this.abortCurrentSpeech();
+    this.interruptCurrent();
   }
 
-  private isItemObsolete(item: InternalQueueItem, now: number): boolean {
-    if (now > item.expiresAt) return true;
-    if (
-      item.abortBelowDistanceM !== undefined &&
-      typeof item.getCurrentDistanceM === 'function'
-    ) {
-      const dist = item.getCurrentDistanceM();
-      if (dist < item.abortBelowDistanceM) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private async processNext(): Promise<void> {
-    if (this.isProcessing) return;
-
-    this.purgeStaleItems();
-    const next = this.queue.shift();
-    if (!next) return;
-
-    this.isProcessing = true;
-    this.currentItem = next;
-
-    const { settings } = rideStore.getState();
-
-    if (settings.bluetoothPreWarmMs > 0) {
-      await this.playSilentPulse(settings.bluetoothPreWarmMs);
-    }
-
-    if (this.isItemObsolete(next, Date.now())) {
-      this.finishCurrentItem();
-      return;
-    }
-
-    try {
-      const utterance = new SpeechSynthesisUtterance(next.text);
-      if (this.ptVoice) {
-        utterance.voice = this.ptVoice;
-      }
-      utterance.lang = 'pt-PT';
-      utterance.volume = settings.voiceVolume;
-      utterance.rate = 1.06;
-      utterance.pitch = 1.0;
-
-      const maxDurationMs = Math.min(10000, Math.max(3500, next.text.length * 120 + 2500));
-      this.watchdogTimer = window.setTimeout(() => {
-        window.speechSynthesis.cancel();
-        this.finishCurrentItem();
-      }, maxDurationMs);
-
-      utterance.onstart = () => {
-        next.onStart?.();
-      };
-
-      utterance.onend = () => {
-        next.onEnd?.();
-        this.finishCurrentItem();
-      };
-
-      utterance.onerror = () => {
-        this.finishCurrentItem();
-      };
-
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      this.finishCurrentItem();
-    }
-  }
-
-  private finishCurrentItem(): void {
+  private interruptCurrent(): void {
     if (this.watchdogTimer !== null) {
-      clearTimeout(this.watchdogTimer);
+      window.clearTimeout(this.watchdogTimer);
       this.watchdogTimer = null;
     }
-    this.currentItem = null;
-    this.isProcessing = false;
-    window.setTimeout(() => this.processNext(), 150);
-  }
-
-  private abortCurrentSpeech(): void {
-    if ('speechSynthesis' in window) {
+    try {
       window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
     }
-    this.finishCurrentItem();
+    this.isSpeaking = false;
+    this.currentItem = null;
   }
 
-  private playSilentPulse(durationMs: number): Promise<void> {
-    return new Promise((resolve) => {
-      try {
-        if (!this.audioCtx) {
-          resolve();
-          return;
-        }
+  private isItemStillValid(item: QueuedSpeechItem): boolean {
+    const now = Date.now();
+    if (now > item.expiresAt) return false;
+
+    const store = rideStore.getState();
+    const telemetry = telemetryBus.getLatest();
+
+    if (item.maneuverIndex !== undefined && item.maneuverIndex !== store.currentManeuverIndex) {
+      return false;
+    }
+
+    if (
+      item.minValidDistanceM !== undefined &&
+      telemetry.distanceToNextManeuverM < item.minValidDistanceM
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private async preWarmBluetoothChannel(): Promise<void> {
+    const { bluetoothPreWarmMs } = rideStore.getState().audioSettings;
+    const idleMs = Date.now() - this.lastSpokenAt;
+
+    if (bluetoothPreWarmMs <= 0 || idleMs < 4000) return;
+
+    try {
+      if (this.audioCtx) {
         if (this.audioCtx.state === 'suspended') {
-          this.audioCtx.resume();
+          await this.audioCtx.resume();
         }
         const oscillator = this.audioCtx.createOscillator();
         const gain = this.audioCtx.createGain();
-        gain.gain.value = 0.0005;
-        oscillator.frequency.value = 220;
+        gain.gain.value = 0.0001;
         oscillator.connect(gain);
         gain.connect(this.audioCtx.destination);
-
         oscillator.start();
-        window.setTimeout(() => {
-          try {
-            oscillator.stop();
-            oscillator.disconnect();
-            gain.disconnect();
-          } catch {
-            // Ignora
-          }
-          resolve();
-        }, durationMs);
-      } catch {
-        resolve();
+        oscillator.stop(this.audioCtx.currentTime + bluetoothPreWarmMs / 1000);
       }
-    });
+    } catch {
+      // Fallback
+    }
+
+    await new Promise((resolve) => window.setTimeout(resolve, bluetoothPreWarmMs));
   }
 
-  private normalizePortugueseText(raw: string): string {
-    return raw
-      .replace(/\bAv\.\s*/gi, 'Avenida ')
-      .replace(/\bR\.\s*/gi, 'Rua ')
-      .replace(/\bTv\.\s*/gi, 'Travessa ')
-      .replace(/\bPct\.\s*/gi, 'Praceta ')
-      .replace(/\bRot\.\s*/gi, 'Rotunda ')
-      .replace(/\bIC(\d+)\b/gi, 'I C $1')
-      .replace(/\bIP(\d+)\b/gi, 'I P $1')
-      .replace(/\bEN(\d+)\b/gi, 'Nacional $1')
-      .replace(/\bN(\d+)\b/gi, 'Nacional $1')
-      .replace(/\bA(\d+)\b/gi, 'A $1')
-      .replace(/\b(\d+)\s*m\b/gi, '$1 metros')
-      .replace(/\b(\d+)\s*km\b/gi, '$1 quilómetros')
-      .replace(/\s+/g, ' ')
-      .trim();
+  private async processNext(): Promise<void> {
+    if (this.isSpeaking) return;
+
+    let nextItem: QueuedSpeechItem | undefined;
+    while (this.queue.length > 0) {
+      const candidate = this.queue.shift()!;
+      if (this.isItemStillValid(candidate)) {
+        nextItem = candidate;
+        break;
+      }
+    }
+
+    if (!nextItem) return;
+
+    this.isSpeaking = true;
+    this.currentItem = nextItem;
+
+    await this.preWarmBluetoothChannel();
+
+    if (!this.isItemStillValid(nextItem)) {
+      this.isSpeaking = false;
+      this.currentItem = null;
+      this.processNext();
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(nextItem.text);
+    utterance.lang = 'pt-PT';
+    utterance.rate = rideStore.getState().audioSettings.voiceRate;
+    utterance.pitch = 1.0;
+    if (this.preferredVoice) {
+      utterance.voice = this.preferredVoice;
+    }
+
+    const finishUtterance = () => {
+      if (this.watchdogTimer !== null) {
+        window.clearTimeout(this.watchdogTimer);
+        this.watchdogTimer = null;
+      }
+      this.lastSpokenAt = Date.now();
+      const finishedItem = this.currentItem;
+      this.isSpeaking = false;
+      this.currentItem = null;
+
+      if (finishedItem?.onSpoken) {
+        finishedItem.onSpoken(finishedItem.text);
+      }
+
+      window.setTimeout(() => this.processNext(), 250);
+    };
+
+    utterance.onend = finishUtterance;
+    utterance.onerror = finishUtterance;
+
+    const wordCount = nextItem.text.split(/\s+/).length;
+    const maxDurationMs = Math.max(3000, wordCount * 480 + 1800);
+    this.watchdogTimer = window.setTimeout(finishUtterance, maxDurationMs);
+
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      finishUtterance();
+    }
   }
 }
 
