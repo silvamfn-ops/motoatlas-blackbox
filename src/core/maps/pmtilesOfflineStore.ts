@@ -27,6 +27,7 @@ const STORE_REGIONS = 'regions';
 const STORE_CHUNKS = 'chunks';
 const PREFS_KEY = 'motoatlas_offline_maps_prefs_v4';
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB por bloco (seguro para RAM do Safari iOS 15.8.8)
+const DELETE_BATCH_SIZE = 64; // Lotes seguros para evitar timeouts em transações IndexedDB no iOS 15
 export const MAX_STORAGE_BYTES = 1.5 * 1024 * 1024 * 1024; // 1.50 GB
 
 function openMapsDb(): Promise<IDBDatabase> {
@@ -91,23 +92,42 @@ export async function listOfflineRegions(): Promise<OfflinePmtilesRegion[]> {
   }
 }
 
+async function deleteChunkBatch(db: IDBDatabase, keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CHUNKS, 'readwrite');
+    const store = tx.objectStore(STORE_CHUNKS);
+    for (const k of keys) {
+      store.delete(k);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Erro ao apagar blocos da região'));
+  });
+}
+
 export async function deleteOfflineRegion(regionId: string): Promise<void> {
   const db = await openMapsDb();
   const regions = await listOfflineRegions();
   const target = regions.find((r) => r.id === regionId);
 
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_REGIONS, STORE_CHUNKS], 'readwrite');
-    tx.objectStore(STORE_REGIONS).delete(regionId);
-    if (target) {
-      const chunkStore = tx.objectStore(STORE_CHUNKS);
-      for (let i = 0; i < target.totalChunks; i++) {
-        chunkStore.delete(`${regionId}:${i}`);
-      }
+  if (target) {
+    const allKeys: string[] = [];
+    for (let i = 0; i < target.totalChunks; i++) {
+      allKeys.push(`${regionId}:${i}`);
     }
+    for (let i = 0; i < allKeys.length; i += DELETE_BATCH_SIZE) {
+      await deleteChunkBatch(db, allKeys.slice(i, i + DELETE_BATCH_SIZE));
+    }
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_REGIONS, 'readwrite');
+    tx.objectStore(STORE_REGIONS).delete(regionId);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error || new Error('Erro ao remover região do catálogo'));
   });
+
+  registeredArchiveIds.delete(regionId);
 
   const prefs = getOfflineMapsPrefs();
   if (prefs.selectedRegionId === regionId) {
@@ -199,6 +219,24 @@ export function getSharedPmtilesProtocol(): Protocol {
     sharedProtocol = new Protocol();
   }
   return sharedProtocol;
+}
+
+export function createPmtilesTileHandler() {
+  const protocol = getSharedPmtilesProtocol();
+  return async (
+    params: { url: string },
+    abortController: AbortController
+  ) => {
+    try {
+      const fn = (protocol as unknown as { tile?: (p: { url: string }, ac: AbortController) => Promise<unknown> }).tile;
+      if (typeof fn === 'function') {
+        return await fn.call(protocol, params, abortController);
+      }
+    } catch (err) {
+      console.warn('[PMTiles] Fallback para rede devido a erro no protocolo local:', err);
+    }
+    throw new Error('PMTiles local indisponível');
+  };
 }
 
 export function ensureRegionRegisteredInProtocol(region: OfflinePmtilesRegion): string {
@@ -303,14 +341,15 @@ export async function importPmtilesFromFile(
  */
 export async function downloadPmtilesFromUrl(
   url: string,
-  onProgress?: (percent: number, label: string) => void
+  onProgress?: (percent: number, label: string) => void,
+  signal?: AbortSignal
 ): Promise<OfflinePmtilesRegion> {
   const cleanUrl = url.trim();
-  if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
-    throw new Error('Introduz um link HTTPS válido terminado em .pmtiles');
+  if (!cleanUrl.startsWith('https://')) {
+    throw new Error('Por segurança no iOS/Safari, introduz um link HTTPS válido terminado em .pmtiles');
   }
 
-  const response = await fetch(cleanUrl);
+  const response = await fetch(cleanUrl, { signal });
   if (!response.ok) {
     throw new Error(`Falha ao descarregar (${response.status} ${response.statusText})`);
   }
@@ -329,84 +368,104 @@ export async function downloadPmtilesFromUrl(
   let totalBytes = 0;
   let chunkIndex = 0;
 
-  if (response.body && typeof response.body.getReader === 'function') {
-    const reader = response.body.getReader();
-    let pending = new Uint8Array(CHUNK_SIZE);
-    let pendingOffset = 0;
+  try {
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      let pending = new Uint8Array(CHUNK_SIZE);
+      let pendingOffset = 0;
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
+      while (true) {
+        if (signal?.aborted) {
+          throw new DOMException('Download cancelado pelo utilizador', 'AbortError');
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
 
-      let srcOffset = 0;
-      while (srcOffset < value.byteLength) {
-        const spaceLeft = CHUNK_SIZE - pendingOffset;
-        const copyLen = Math.min(spaceLeft, value.byteLength - srcOffset);
-        pending.set(value.subarray(srcOffset, srcOffset + copyLen), pendingOffset);
-        pendingOffset += copyLen;
-        srcOffset += copyLen;
-        totalBytes += copyLen;
+        let srcOffset = 0;
+        while (srcOffset < value.byteLength) {
+          const spaceLeft = CHUNK_SIZE - pendingOffset;
+          const copyLen = Math.min(spaceLeft, value.byteLength - srcOffset);
+          pending.set(value.subarray(srcOffset, srcOffset + copyLen), pendingOffset);
+          pendingOffset += copyLen;
+          srcOffset += copyLen;
+          totalBytes += copyLen;
 
-        if (pendingOffset === CHUNK_SIZE) {
-          await writeChunk(db, `${id}:${chunkIndex}`, pending.buffer.slice(0, CHUNK_SIZE));
-          chunkIndex++;
-          pending = new Uint8Array(CHUNK_SIZE);
-          pendingOffset = 0;
+          if (pendingOffset === CHUNK_SIZE) {
+            await writeChunk(db, `${id}:${chunkIndex}`, pending.buffer.slice(0, CHUNK_SIZE));
+            chunkIndex++;
+            pending = new Uint8Array(CHUNK_SIZE);
+            pendingOffset = 0;
+          }
+        }
+
+        const mbDown = (totalBytes / (1024 * 1024)).toFixed(1);
+        if (contentLength > 0) {
+          const pct = Math.min(98, Math.round((totalBytes / contentLength) * 100));
+          const mbTotal = (contentLength / (1024 * 1024)).toFixed(1);
+          onProgress?.(pct, `A descarregar: ${mbDown} / ${mbTotal} MB (${pct}%)`);
+        } else {
+          onProgress?.(50, `A descarregar: ${mbDown} MB...`);
         }
       }
 
-      const mbDown = (totalBytes / (1024 * 1024)).toFixed(1);
-      if (contentLength > 0) {
-        const pct = Math.min(98, Math.round((totalBytes / contentLength) * 100));
-        const mbTotal = (contentLength / (1024 * 1024)).toFixed(1);
-        onProgress?.(pct, `A descarregar: ${mbDown} / ${mbTotal} MB (${pct}%)`);
-      } else {
-        onProgress?.(50, `A descarregar: ${mbDown} MB...`);
+      if (pendingOffset > 0) {
+        await writeChunk(db, `${id}:${chunkIndex}`, pending.buffer.slice(0, pendingOffset));
+        chunkIndex++;
+      }
+    } else {
+      onProgress?.(35, 'A descarregar pacote PMTiles...');
+      const fullBuf = await response.arrayBuffer();
+      totalBytes = fullBuf.byteLength;
+      const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE);
+      for (let i = 0; i < totalChunks; i++) {
+        if (signal?.aborted) {
+          throw new DOMException('Download cancelado pelo utilizador', 'AbortError');
+        }
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(totalBytes, start + CHUNK_SIZE);
+        await writeChunk(db, `${id}:${i}`, fullBuf.slice(start, end));
+        chunkIndex++;
       }
     }
 
-    if (pendingOffset > 0) {
-      await writeChunk(db, `${id}:${chunkIndex}`, pending.buffer.slice(0, pendingOffset));
-      chunkIndex++;
+    if (totalBytes === 0) {
+      throw new Error('O servidor devolveu um ficheiro vazio.');
     }
-  } else {
-    onProgress?.(35, 'A descarregar pacote PMTiles...');
-    const fullBuf = await response.arrayBuffer();
-    totalBytes = fullBuf.byteLength;
-    const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE);
-    for (let i = 0; i < totalChunks; i++) {
-      const start = i * CHUNK_SIZE;
-      const end = Math.min(totalBytes, start + CHUNK_SIZE);
-      await writeChunk(db, `${id}:${i}`, fullBuf.slice(start, end));
-      chunkIndex++;
+
+    const baseMeta: OfflinePmtilesRegion = {
+      id,
+      name: urlFileName.replace(/\.pmtiles$/i, '') || 'mapa-offline',
+      sizeBytes: totalBytes,
+      chunkSize: CHUNK_SIZE,
+      totalChunks: chunkIndex,
+      minLon: -180,
+      minLat: -85,
+      maxLon: 180,
+      maxLat: 85,
+      minZoom: 0,
+      maxZoom: 15,
+      installedAt: Date.now(),
+      sourceUrl: cleanUrl,
+    };
+
+    onProgress?.(99, 'A validar cabeçalho vetorial PMTiles...');
+    const finalized = await inspectAndFinalizeRegion(db, baseMeta);
+    onProgress?.(100, 'Download concluído e guardado offline!');
+    return finalized;
+  } catch (err) {
+    // Limpar blocos parciais em caso de falha ou cancelamento
+    if (chunkIndex > 0) {
+      const partialKeys: string[] = [];
+      for (let i = 0; i < chunkIndex; i++) {
+        partialKeys.push(`${id}:${i}`);
+      }
+      for (let i = 0; i < partialKeys.length; i += DELETE_BATCH_SIZE) {
+        await deleteChunkBatch(db, partialKeys.slice(i, i + DELETE_BATCH_SIZE)).catch(() => {});
+      }
     }
+    throw err;
   }
-
-  if (totalBytes === 0) {
-    throw new Error('O servidor devolveu um ficheiro vazio.');
-  }
-
-  const baseMeta: OfflinePmtilesRegion = {
-    id,
-    name: urlFileName.replace(/\.pmtiles$/i, '') || 'mapa-offline',
-    sizeBytes: totalBytes,
-    chunkSize: CHUNK_SIZE,
-    totalChunks: chunkIndex,
-    minLon: -180,
-    minLat: -85,
-    maxLon: 180,
-    maxLat: 85,
-    minZoom: 0,
-    maxZoom: 15,
-    installedAt: Date.now(),
-    sourceUrl: cleanUrl,
-  };
-
-  onProgress?.(99, 'A validar cabeçalho vetorial PMTiles...');
-  const finalized = await inspectAndFinalizeRegion(db, baseMeta);
-  onProgress?.(100, 'Download concluído e guardado offline!');
-  return finalized;
 }
 
 /**

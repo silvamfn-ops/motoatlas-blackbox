@@ -19,11 +19,13 @@ export const OfflineMapsManager: React.FC = () => {
   const [prefs, setPrefs] = useState<OfflineMapsPrefs>(() => getOfflineMapsPrefs());
   const [urlInput, setUrlInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [progressPct, setProgressPct] = useState(0);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
 
   const refreshRegions = async () => {
     const list = await listOfflineRegions();
@@ -37,7 +39,10 @@ export const OfflineMapsManager: React.FC = () => {
       refreshRegions();
     };
     window.addEventListener('motoatlas:pmtiles-changed', handler);
-    return () => window.removeEventListener('motoatlas:pmtiles-changed', handler);
+    return () => {
+      window.removeEventListener('motoatlas:pmtiles-changed', handler);
+      downloadAbortRef.current?.abort();
+    };
   }, []);
 
   const totalUsedBytes = regions.reduce((acc, r) => acc + r.sizeBytes, 0);
@@ -73,27 +78,43 @@ export const OfflineMapsManager: React.FC = () => {
 
   const handleDownloadUrl = async () => {
     if (!urlInput.trim() || isBusy) return;
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
     setIsBusy(true);
     setErrorMessage(null);
     setProgressPct(5);
     setStatusMessage('A ligar ao servidor de mapas...');
 
     try {
-      await downloadPmtilesFromUrl(urlInput.trim(), (pct, label) => {
-        setProgressPct(pct);
-        setStatusMessage(label);
-      });
+      await downloadPmtilesFromUrl(
+        urlInput.trim(),
+        (pct, label) => {
+          setProgressPct(pct);
+          setStatusMessage(label);
+        },
+        controller.signal
+      );
       setUrlInput('');
       await refreshRegions();
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Erro ao descarregar .pmtiles (verifica ligação e CORS do servidor).'
-      );
+      if (err instanceof Error && err.name === 'AbortError') {
+        setStatusMessage('Download cancelado e blocos temporários limpos.');
+      } else {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao descarregar .pmtiles (verifica ligação HTTPS e CORS do servidor).'
+        );
+      }
     } finally {
+      downloadAbortRef.current = null;
       setIsBusy(false);
     }
+  };
+
+  const handleCancelDownload = () => {
+    downloadAbortRef.current?.abort();
   };
 
   const handleToggleAutoGps = () => {
@@ -115,14 +136,24 @@ export const OfflineMapsManager: React.FC = () => {
   };
 
   const handleDeleteRegion = async (region: OfflinePmtilesRegion) => {
-    if (isBusy) return;
-    await deleteOfflineRegion(region.id);
-    await refreshRegions();
+    if (isBusy || deletingId) return;
+    setDeletingId(region.id);
+    setErrorMessage(null);
+    try {
+      await deleteOfflineRegion(region.id);
+      await refreshRegions();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : `Falha ao apagar ${region.name}.pmtiles`
+      );
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
     <div className="space-y-4">
-      {/* Cartão 1: Estado da Memória Local IndexedDB (idêntico à v3) */}
+      {/* Cartão 1: Estado da Memória Local IndexedDB */}
       <div
         style={{ backgroundColor: '#111722' }}
         className="p-4 rounded-3xl bg-[#111722] border-2 border-slate-800 space-y-3"
@@ -230,17 +261,29 @@ export const OfflineMapsManager: React.FC = () => {
             className="w-full min-h-[52px] px-4 rounded-2xl bg-[#0A0E14] border-2 border-slate-700 focus:border-[#00E5FF] outline-none text-sm font-bold text-white placeholder-slate-500"
           />
 
-          <button
-            type="button"
-            disabled={isBusy || !urlInput.trim()}
-            onClick={handleDownloadUrl}
-            className="w-full min-h-[54px] rounded-2xl bg-[#00A8CC] active:bg-[#00E5FF] disabled:opacity-45 text-[#0A0E14] font-black text-sm uppercase tracking-wider transition-all"
-          >
-            DESCARREGAR
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={isBusy || !urlInput.trim()}
+              onClick={handleDownloadUrl}
+              className="flex-1 min-h-[54px] rounded-2xl bg-[#00A8CC] active:bg-[#00E5FF] disabled:opacity-45 text-[#0A0E14] font-black text-sm uppercase tracking-wider transition-all"
+            >
+              DESCARREGAR
+            </button>
+
+            {isBusy && downloadAbortRef.current && (
+              <button
+                type="button"
+                onClick={handleCancelDownload}
+                className="min-h-[54px] px-4 rounded-2xl bg-[#2A1017] border border-[#FF2A4B] text-[#FF2A4B] font-black text-xs uppercase tracking-wider"
+              >
+                CANCELAR
+              </button>
+            )}
+          </div>
         </div>
 
-        {isBusy && (
+        {(isBusy || statusMessage) && (
           <div
             style={{ backgroundColor: '#0A0E14' }}
             className="p-3.5 rounded-2xl bg-[#0A0E14] border border-[#00E5FF]/60 space-y-2"
@@ -249,12 +292,14 @@ export const OfflineMapsManager: React.FC = () => {
               <span>{statusMessage || 'A processar...'}</span>
               <span className="tabular-nums">{progressPct}%</span>
             </div>
-            <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-[#00E5FF] transition-all duration-200"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
+            {isBusy && (
+              <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-[#00E5FF] transition-all duration-200"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -300,6 +345,7 @@ export const OfflineMapsManager: React.FC = () => {
           <div className="space-y-2.5">
             {regions.map((region) => {
               const isSelected = prefs.selectedRegionId === region.id;
+              const isDeleting = deletingId === region.id;
               const sizeMb = (region.sizeBytes / (1024 * 1024)).toFixed(1);
               return (
                 <div
@@ -331,11 +377,12 @@ export const OfflineMapsManager: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={Boolean(deletingId) || isBusy}
                     onClick={() => handleDeleteRegion(region)}
                     aria-label={`Apagar ${region.name}`}
-                    className="min-w-[46px] min-h-[46px] rounded-xl bg-[#2A1017] border border-[#FF2A4B]/70 text-[#FF2A4B] font-black text-xs flex items-center justify-center shrink-0 active:scale-95"
+                    className="min-w-[46px] min-h-[46px] rounded-xl bg-[#2A1017] border border-[#FF2A4B]/70 text-[#FF2A4B] font-black text-xs flex items-center justify-center shrink-0 active:scale-95 disabled:opacity-50"
                   >
-                    ✕
+                    {isDeleting ? '…' : '✕'}
                   </button>
                 </div>
               );
