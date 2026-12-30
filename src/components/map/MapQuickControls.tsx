@@ -63,8 +63,13 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
     } as Partial<typeof mapUi>);
   };
 
-  // Em retrato: sempre à direita. Em paisagem: lado oposto ao painel/cockpit.
-  const railPositionClass = isLeftSide
+  // Em retrato: sempre à direita.
+  // Em paisagem: sempre no lado oposto ao do painel/cockpit (panelSide === 'ESQUERDA' -> direita; 'DIREITA' -> esquerda).
+  const oppositeSideTopClass = isLeftSide
+    ? 'right-3 sm:right-4'
+    : 'right-3 sm:right-4 landscape:right-auto landscape:left-3 landscape:sm:left-4';
+
+  const oppositeSideRailClass = isLeftSide
     ? 'right-2.5 sm:right-3.5'
     : 'right-2.5 sm:right-3.5 landscape:right-auto landscape:left-2.5 landscape:sm:left-3.5';
 
@@ -74,10 +79,12 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
 
   return (
     <>
-      {/* Barra Superior Direita (Vista | Áudio | Definições | Fechar) */}
+      {/* Barra Superior (Vista | Áudio | Definições | Fechar) — acompanha o lado oposto ao cockpit em horizontal */}
       <div
         style={{ top: 'max(10px, env(safe-area-inset-top))' }}
-        className="fixed right-3 sm:right-4 z-30 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none"
+        className={`fixed ${oppositeSideTopClass} z-30 flex items-center ${
+          !isLeftSide ? 'landscape:flex-row-reverse' : ''
+        } gap-1.5 sm:gap-2 pointer-events-auto select-none`}
       >
         <button
           type="button"
@@ -166,14 +173,14 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         )}
       </div>
 
-      {/* Calha Lateral de Controlos do Mapa (Direita em retrato; oposta ao cockpit em paisagem) */}
+      {/* Calha Lateral / Inferior de Controlos do Mapa */}
       {!hideSideRail && (
         <div
           style={{
             paddingRight: 'env(safe-area-inset-right)',
             paddingLeft: 'env(safe-area-inset-left)',
           }}
-          className={`fixed top-1/2 -translate-y-1/2 landscape:top-auto landscape:translate-y-0 landscape:bottom-4 z-20 flex flex-col landscape:flex-row items-center gap-2 pointer-events-auto select-none ${railPositionClass}`}
+          className={`fixed top-1/2 -translate-y-1/2 landscape:top-auto landscape:translate-y-0 landscape:bottom-4 z-20 flex flex-col landscape:flex-row items-center gap-2 pointer-events-auto select-none ${oppositeSideRailClass}`}
         >
           <button
             type="button"
@@ -239,7 +246,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         </div>
       )}
 
-      {/* Menu Flutuante de Vista do Mapa */}
+      {/* Menu Flutuante de Vista do Mapa — ancorado ao mesmo lado da barra superior */}
       {isMenuOpen && (
         <div
           style={{ top: 'calc(64px + env(safe-area-inset-top))' }}
