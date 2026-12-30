@@ -20,13 +20,11 @@ import { telemetryBus } from './store/telemetryBus';
 import { useInertialSensors } from './hooks/useInertialSensors';
 import { useWakeLock } from './hooks/useWakeLock';
 import { TacticalMapView } from './components/map/TacticalMapView';
-import { MotorsportCockpitDock } from './components/cockpit/MotorsportCockpitDock';
 import { BikeProfileTab } from './components/settings/BikeProfileTab';
 import { OfflineMapsTab } from './components/settings/OfflineMapsTab';
 
 export const App: React.FC = () => {
   const screen = useRideStore((s) => s.screen);
-  const isRecordingBlackbox = useRideStore((s) => s.isRecordingBlackbox);
 
   useWakeLock(screen === 'ACTIVE_RIDE');
 
@@ -127,12 +125,13 @@ export const App: React.FC = () => {
 
       {screen === 'PLANNING' && (
         <RoutePlanningView
-          onCalculateDeterministicRoute={async (destinationQuery, profile) => {
+          onCalculateDeterministicRoute={async (destinationQuery, profile, preference) => {
             const latest = telemetryBus.getLatest();
             return calculateDeterministicRoute(
               { lat: latest.lat, lon: latest.lon },
               destinationQuery,
-              profile
+              profile,
+              preference
             );
           }}
           onImportGpxFromDrive={importDriveGpxAsActiveRoute}
@@ -145,7 +144,6 @@ export const App: React.FC = () => {
       {screen === 'ACTIVE_RIDE' && (
         <ActiveRideHUD
           MapSlot={<TacticalMapView />}
-          CockpitDockSlot={<MotorsportCockpitDock isRecording={isRecordingBlackbox} />}
           onStopAndSyncRide={async () => {
             await rideOrchestrator.finishAndSyncRideSession(
               async (log) => {

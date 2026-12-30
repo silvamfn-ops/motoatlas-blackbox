@@ -1,6 +1,12 @@
 export type AppScreen = 'SPLASH' | 'PLANNING' | 'ACTIVE_RIDE' | 'SETTINGS';
 export type RideMode = 'TURN_BY_TURN' | 'FREE_RIDE';
 export type RiderProfile = 'STANDARD' | 'URBAN_RIDER' | 'TOURING';
+export type RoutePreference = 'RAPIDO' | 'SEM_PORTAGENS' | 'NACIONAIS' | 'TOURING';
+
+export type MapViewMode = '2D' | '3D_SIMPLES' | 'BIRD_VIEW' | 'CARTA_MILITAR';
+export type MapColorScheme = 'NOITE' | 'DIA';
+export type MapOrientationMode = 'MARCHA' | 'NORTE';
+export type PanelHorizontalSide = 'ESQUERDA' | 'DIREITA';
 
 export type ManeuverType =
   | 'DEPART'
@@ -45,6 +51,7 @@ export interface ActiveRouteData {
   source: 'VALHALLA' | 'OSRM' | 'GPX_DRIVE';
   originLabel: string;
   destinationLabel: string;
+  roadSummary?: string;
   totalDistanceM: number;
   baseDurationS: number;
   calibratedEtaS: number;
@@ -105,10 +112,28 @@ export interface ActiveSafetyAlert {
   expiresAt: number;
 }
 
+export interface MapUiConfig {
+  viewMode: MapViewMode;
+  colorScheme: MapColorScheme;
+  orientation: MapOrientationMode;
+  panelSide: PanelHorizontalSide;
+  recenterTrigger: number;
+}
+
+export interface SavedPlaceItem {
+  id: string;
+  label: string;
+  query: string;
+  lat?: number;
+  lon?: number;
+  icon: 'HOME' | 'WORK' | 'STAR';
+}
+
 export interface RideStoreState {
   screen: AppScreen;
   rideMode: RideMode;
   riderProfile: RiderProfile;
+  routePreference: RoutePreference;
   isRecordingBlackbox: boolean;
   activeRideId: string | null;
   activeRoute: ActiveRouteData | null;
@@ -116,6 +141,10 @@ export interface RideStoreState {
   nextManeuver: ManeuverStep | null;
   followingManeuver: ManeuverStep | null;
   activeSafetyAlert: ActiveSafetyAlert | null;
+  lastTouchedMapCoord: RouteCoordinate | null;
+  mapUi: MapUiConfig;
+  favorites: SavedPlaceItem[];
+  recents: SavedPlaceItem[];
   googleAuth: {
     isAuthenticated: boolean;
     userEmail: string | null;

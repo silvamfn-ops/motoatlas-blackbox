@@ -1,167 +1,193 @@
 import React, { useEffect, useRef } from 'react';
-import maplibregl from 'maplibre-gl';
+import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
-import { useRideStore } from '../../store/rideStore';
+import { rideStore, useRideStore } from '../../store/rideStore';
+import { ActiveRouteData, MapColorScheme, MapViewMode } from '../../types/state';
 
-export const TacticalMapView: React.FC = () => {
+interface TacticalMapViewProps {
+  previewRoute?: ActiveRouteData | null;
+  interactiveTouchSelect?: boolean;
+}
+
+function buildMapStyle(viewMode: MapViewMode, colorScheme: MapColorScheme): StyleSpecification {
+  if (viewMode === 'CARTA_MILITAR') {
+    return {
+      version: 8,
+      sources: {
+        opentopo: {
+          type: 'raster',
+          tiles: [
+            'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
+            'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
+            'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
+          ],
+          tileSize: 256,
+          attribution: '© OpenTopoMap © OpenStreetMap',
+        },
+      },
+      layers: [
+        {
+          id: 'opentopo-layer',
+          type: 'raster',
+          source: 'opentopo',
+        },
+      ],
+    };
+  }
+
+  const isNight = colorScheme === 'NOITE';
+  const bg = isNight ? '#090d16' : '#e2e8f0';
+  const water = isNight ? '#0f172a' : '#7dd3fc';
+  const park = isNight ? '#0b1918' : '#bbf7d0';
+  const roadMinor = isNight ? '#1e293b' : '#cbd5e1';
+  const roadSec = isNight ? '#334155' : '#ffffff';
+  const roadPrim = isNight ? '#475569' : '#facc15';
+  const textColor = isNight ? '#cbd5e1' : '#0f172a';
+  const haloColor = isNight ? '#090d16' : '#ffffff';
+
+  return {
+    version: 8,
+    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sources: {
+      openmaptiles: {
+        type: 'vector',
+        url: 'https://tiles.openfreemap.org/planet',
+        attribution: '© OpenFreeMap © OpenStreetMap',
+      },
+    },
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: { 'background-color': bg },
+      },
+      {
+        id: 'water',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'water',
+        paint: { 'fill-color': water },
+      },
+      {
+        id: 'landuse-park',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'park',
+        paint: { 'fill-color': park, 'fill-opacity': 0.65 },
+      },
+      {
+        id: 'roads-minor',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        filter: ['in', 'class', 'minor', 'service', 'track', 'street'],
+        paint: {
+          'line-color': roadMinor,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 4],
+        },
+      },
+      {
+        id: 'roads-secondary',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        filter: ['in', 'class', 'secondary', 'tertiary'],
+        paint: {
+          'line-color': roadSec,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 16, 6],
+        },
+      },
+      {
+        id: 'roads-primary',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        filter: ['in', 'class', 'primary', 'trunk', 'motorway'],
+        paint: {
+          'line-color': roadPrim,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 16, 8],
+        },
+      },
+      {
+        id: 'road-labels',
+        type: 'symbol',
+        source: 'openmaptiles',
+        'source-layer': 'transportation_name',
+        layout: {
+          'symbol-placement': 'line',
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 11,
+        },
+        paint: {
+          'text-color': textColor,
+          'text-halo-color': haloColor,
+          'text-halo-width': 1.5,
+        },
+      },
+      {
+        id: 'place-labels',
+        type: 'symbol',
+        source: 'openmaptiles',
+        'source-layer': 'place',
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 13,
+        },
+        paint: {
+          'text-color': textColor,
+          'text-halo-color': haloColor,
+          'text-halo-width': 2,
+        },
+      },
+    ],
+  };
+}
+
+function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: number } {
+  switch (viewMode) {
+    case '2D':
+      return { pitch: 0, zoom: 15.8 };
+    case 'BIRD_VIEW':
+      return { pitch: 66, zoom: 15.0 };
+    case 'CARTA_MILITAR':
+      return { pitch: 0, zoom: 14.5 };
+    case '3D_SIMPLES':
+    default:
+      return { pitch: 52, zoom: 16.0 };
+  }
+}
+
+export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
+  previewRoute = null,
+  interactiveTouchSelect = false,
+}) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const pinMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const styleSignatureRef = useRef<string>('');
+
   const activeRoute = useRideStore((s) => s.activeRoute);
+  const mapUi = useRideStore((s) => s.mapUi);
+  const lastTouchedMapCoord = useRideStore((s) => s.lastTouchedMapCoord);
 
-  useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+  const mapUiRef = useRef(mapUi);
+  mapUiRef.current = mapUi;
 
-    const initial = telemetryBus.getLatest();
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: {
-        version: 8,
-        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-        sources: {
-          openmaptiles: {
-            type: 'vector',
-            url: 'https://tiles.openfreemap.org/planet',
-            attribution: '© OpenFreeMap © OpenStreetMap',
-          },
-        },
-        layers: [
-          {
-            id: 'background',
-            type: 'background',
-            paint: { 'background-color': '#090d16' },
-          },
-          {
-            id: 'water',
-            type: 'fill',
-            source: 'openmaptiles',
-            'source-layer': 'water',
-            paint: { 'fill-color': '#0f172a' },
-          },
-          {
-            id: 'landuse-park',
-            type: 'fill',
-            source: 'openmaptiles',
-            'source-layer': 'park',
-            paint: { 'fill-color': '#0b1918', 'fill-opacity': 0.6 },
-          },
-          {
-            id: 'roads-minor',
-            type: 'line',
-            source: 'openmaptiles',
-            'source-layer': 'transportation',
-            filter: ['in', 'class', 'minor', 'service', 'track', 'street'],
-            paint: {
-              'line-color': '#1e293b',
-              'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 4],
-            },
-          },
-          {
-            id: 'roads-secondary',
-            type: 'line',
-            source: 'openmaptiles',
-            'source-layer': 'transportation',
-            filter: ['in', 'class', 'secondary', 'tertiary'],
-            paint: {
-              'line-color': '#334155',
-              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 16, 6],
-            },
-          },
-          {
-            id: 'roads-primary',
-            type: 'line',
-            source: 'openmaptiles',
-            'source-layer': 'transportation',
-            filter: ['in', 'class', 'primary', 'trunk', 'motorway'],
-            paint: {
-              'line-color': '#475569',
-              'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 16, 8],
-            },
-          },
-          {
-            id: 'road-labels',
-            type: 'symbol',
-            source: 'openmaptiles',
-            'source-layer': 'transportation_name',
-            layout: {
-              'symbol-placement': 'line',
-              'text-field': ['get', 'name'],
-              'text-font': ['Noto Sans Regular'],
-              'text-size': 11,
-            },
-            paint: {
-              'text-color': '#94a3b8',
-              'text-halo-color': '#090d16',
-              'text-halo-width': 1.5,
-            },
-          },
-          {
-            id: 'place-labels',
-            type: 'symbol',
-            source: 'openmaptiles',
-            'source-layer': 'place',
-            layout: {
-              'text-field': ['get', 'name'],
-              'text-font': ['Noto Sans Bold'],
-              'text-size': 13,
-            },
-            paint: {
-              'text-color': '#cbd5e1',
-              'text-halo-color': '#090d16',
-              'text-halo-width': 2,
-            },
-          },
-        ],
-      },
-      center: [initial.lon, initial.lat],
-      zoom: 16,
-      pitch: 52,
-      bearing: initial.heading,
-      attributionControl: false,
-    });
+  const routeToDraw = activeRoute ?? previewRoute;
+  const routeRef = useRef(routeToDraw);
+  routeRef.current = routeToDraw;
 
-    const el = document.createElement('div');
-    el.className =
-      'w-6 h-6 rounded-full bg-cyan-400 border-4 border-slate-950 shadow-[0_0_16px_#22d3ee]';
-
-    const marker = new maplibregl.Marker({ element: el })
-      .setLngLat([initial.lon, initial.lat])
-      .addTo(map);
-
-    mapRef.current = map;
-    markerRef.current = marker;
-
-    // Câmara desacoplada do React para 60fps fluidos no iPhone 7 Plus
-    const unsub = telemetryBus.subscribe((frame) => {
-      if (!mapRef.current || !markerRef.current) return;
-      const lngLat: [number, number] = [frame.snappedLon, frame.snappedLat];
-      markerRef.current.setLngLat(lngLat);
-      mapRef.current.easeTo({
-        center: lngLat,
-        bearing: frame.heading,
-        duration: 850,
-        easing: (t) => t,
-      });
-    }, 250);
-
-    return () => {
-      unsub();
-      map.remove();
-      mapRef.current = null;
-      markerRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    const drawRoute = () => {
+  const drawRouteOnMap = (map: maplibregl.Map, route: ActiveRouteData | null) => {
+    try {
       if (map.getLayer('active-route-line')) map.removeLayer('active-route-line');
+      if (map.getLayer('active-route-casing')) map.removeLayer('active-route-casing');
       if (map.getSource('active-route')) map.removeSource('active-route');
 
-      if (!activeRoute || activeRoute.polyline.length < 2) return;
+      if (!route || route.polyline.length < 2) return;
 
       map.addSource('active-route', {
         type: 'geojson',
@@ -170,8 +196,20 @@ export const TacticalMapView: React.FC = () => {
           properties: {},
           geometry: {
             type: 'LineString',
-            coordinates: activeRoute.polyline.map((c) => [c.lon, c.lat]),
+            coordinates: route.polyline.map((c) => [c.lon, c.lat]),
           },
+        },
+      });
+
+      map.addLayer({
+        id: 'active-route-casing',
+        type: 'line',
+        source: 'active-route',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#083344',
+          'line-width': 11,
+          'line-opacity': 0.85,
         },
       });
 
@@ -182,18 +220,151 @@ export const TacticalMapView: React.FC = () => {
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
           'line-color': '#22d3ee',
-          'line-width': 7,
-          'line-opacity': 0.9,
+          'line-width': 6,
+          'line-opacity': 0.95,
         },
       });
-    };
-
-    if (map.isStyleLoaded()) {
-      drawRoute();
-    } else {
-      map.once('load', drawRoute);
+    } catch {
+      // Style still transitioning
     }
-  }, [activeRoute]);
+  };
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const initial = telemetryBus.getLatest();
+    const cam = getCameraForViewMode(mapUiRef.current.viewMode);
+    const sig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}`;
+    styleSignatureRef.current = sig;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme),
+      center: [initial.lon, initial.lat],
+      zoom: cam.zoom,
+      pitch: cam.pitch,
+      bearing: mapUiRef.current.orientation === 'NORTE' ? 0 : initial.heading,
+      attributionControl: false,
+    });
+
+    // Marcador tático da mota com seta direcional leve
+    const el = document.createElement('div');
+    el.innerHTML = `
+      <div style="width:44px;height:44px;border-radius:9999px;background:rgba(34,211,238,0.18);border:2px solid #22d3ee;display:flex;align-items:center;justify-content:center;box-shadow:0 0 14px rgba(34,211,238,0.55);">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="#22d3ee">
+          <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/>
+        </svg>
+      </div>
+    `;
+
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat([initial.lon, initial.lat])
+      .addTo(map);
+
+    map.on('style.load', () => {
+      drawRouteOnMap(map, routeRef.current);
+    });
+
+    map.on('click', (e) => {
+      if (!interactiveTouchSelect) return;
+      rideStore.setLastTouchedMapCoord({
+        lat: Number(e.lngLat.lat.toFixed(5)),
+        lon: Number(e.lngLat.lng.toFixed(5)),
+      });
+    });
+
+    mapRef.current = map;
+    markerRef.current = marker;
+
+    const unsub = telemetryBus.subscribe((frame) => {
+      if (!mapRef.current || !markerRef.current) return;
+      const lngLat: [number, number] = [frame.snappedLon, frame.snappedLat];
+      markerRef.current.setLngLat(lngLat);
+
+      const targetBearing =
+        mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading;
+
+      mapRef.current.easeTo({
+        center: lngLat,
+        bearing: targetBearing,
+        duration: 850,
+        easing: (t) => t,
+      });
+    }, 300);
+
+    return () => {
+      unsub();
+      map.remove();
+      mapRef.current = null;
+      markerRef.current = null;
+      pinMarkerRef.current = null;
+    };
+  }, [interactiveTouchSelect]);
+
+  // Atualizar estilo quando muda Modo de Vista ou Dia/Noite
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const nextSig = `${mapUi.viewMode}:${mapUi.colorScheme}`;
+    if (styleSignatureRef.current !== nextSig) {
+      styleSignatureRef.current = nextSig;
+      map.setStyle(buildMapStyle(mapUi.viewMode, mapUi.colorScheme));
+    }
+
+    const cam = getCameraForViewMode(mapUi.viewMode);
+    const latest = telemetryBus.getLatest();
+    map.easeTo({
+      pitch: cam.pitch,
+      zoom: cam.zoom,
+      bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
+      duration: 450,
+    });
+  }, [mapUi.viewMode, mapUi.colorScheme, mapUi.orientation]);
+
+  // Botão "Recentrar na Mota"
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapUi.recenterTrigger === 0) return;
+    const latest = telemetryBus.getLatest();
+    const cam = getCameraForViewMode(mapUi.viewMode);
+    map.easeTo({
+      center: [latest.snappedLon, latest.snappedLat],
+      zoom: cam.zoom,
+      pitch: cam.pitch,
+      bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
+      duration: 500,
+    });
+  }, [mapUi.recenterTrigger]);
+
+  // Desenhar rota ativa ou pré-visualizada
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (map.isStyleLoaded()) {
+      drawRouteOnMap(map, routeToDraw);
+    }
+  }, [routeToDraw]);
+
+  // Pin de ponto tocado no mapa
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (pinMarkerRef.current) {
+      pinMarkerRef.current.remove();
+      pinMarkerRef.current = null;
+    }
+
+    if (lastTouchedMapCoord) {
+      const pinEl = document.createElement('div');
+      pinEl.className =
+        'w-5 h-5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-[0_0_12px_#fbbf24]';
+      pinMarkerRef.current = new maplibregl.Marker({ element: pinEl })
+        .setLngLat([lastTouchedMapCoord.lon, lastTouchedMapCoord.lat])
+        .addTo(map);
+    }
+  }, [lastTouchedMapCoord]);
 
   return <div ref={containerRef} className="h-full w-full" />;
 };

@@ -4,6 +4,7 @@ import {
   ManeuverType,
   RiderProfile,
   RouteCoordinate,
+  RoutePreference,
 } from '../../types/state';
 
 const EARTH_RADIUS_M = 6371000;
@@ -29,17 +30,18 @@ export function buildCumulativeDistances(polyline: RouteCoordinate[]): number[] 
 function applyRiderProfileEtaFactor(
   baseDurationS: number,
   distanceM: number,
-  profile: RiderProfile
+  profile: RiderProfile,
+  preference: RoutePreference
 ): number {
   const avgSpeedKmh = (distanceM / Math.max(1, baseDurationS)) * 3.6;
 
+  let factor = 1.0;
   if (profile === 'URBAN_RIDER' && avgSpeedKmh < 65) {
-    return Math.round(baseDurationS * 0.85);
+    factor = 0.85;
+  } else if (profile === 'TOURING' || preference === 'TOURING' || preference === 'NACIONAIS') {
+    factor = 0.97;
   }
-  if (profile === 'TOURING') {
-    return Math.round(baseDurationS * 0.96);
-  }
-  return Math.round(baseDurationS);
+  return Math.round(baseDurationS * factor);
 }
 
 function mapOsrmManeuverType(type: string, modifier?: string): ManeuverType {
@@ -72,36 +74,71 @@ function mapOsrmManeuverType(type: string, modifier?: string): ManeuverType {
   }
 }
 
+function parseCoordinateQuery(query: string): RouteCoordinate | null {
+  const match = query.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (!match) return null;
+  const lat = parseFloat(match[1]);
+  const lon = parseFloat(match[2]);
+  if (Number.isNaN(lat) || Number.isNaN(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return null;
+  }
+  return { lat, lon };
+}
+
 export async function calculateDeterministicRoute(
   origin: RouteCoordinate,
   destinationQuery: string,
-  profile: RiderProfile
+  profile: RiderProfile,
+  preference: RoutePreference = 'RAPIDO'
 ): Promise<ActiveRouteData> {
-  const geoUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=pt,es&q=${encodeURIComponent(
-    destinationQuery
-  )}`;
-  const geoRes = await fetch(geoUrl, {
-    headers: { 'Accept-Language': 'pt-PT' },
-  });
-  if (!geoRes.ok) throw new Error('Falha na geocodificação do destino.');
+  let destCoord: RouteCoordinate;
+  let destLabel = destinationQuery.trim();
 
-  const geoData = await geoRes.json();
-  if (!Array.isArray(geoData) || geoData.length === 0) {
-    throw new Error('Destino não encontrado.');
+  const directCoord = parseCoordinateQuery(destinationQuery);
+  if (directCoord) {
+    destCoord = directCoord;
+    destLabel = `Ponto no Mapa (${directCoord.lat.toFixed(4)}, ${directCoord.lon.toFixed(4)})`;
+  } else {
+    const geoUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=pt,es&q=${encodeURIComponent(
+      destinationQuery
+    )}`;
+    const geoRes = await fetch(geoUrl, {
+      headers: { 'Accept-Language': 'pt-PT' },
+    });
+    if (!geoRes.ok) throw new Error('Falha na geocodificação do destino.');
+
+    const geoData = await geoRes.json();
+    if (!Array.isArray(geoData) || geoData.length === 0) {
+      throw new Error('Destino não encontrado.');
+    }
+
+    destCoord = {
+      lat: parseFloat(geoData[0].lat),
+      lon: parseFloat(geoData[0].lon),
+    };
+    destLabel = geoData[0].display_name.split(',')[0] || destinationQuery;
   }
 
-  const destCoord: RouteCoordinate = {
-    lat: parseFloat(geoData[0].lat),
-    lon: parseFloat(geoData[0].lon),
-  };
-  const destLabel = geoData[0].display_name.split(',')[0] || destinationQuery;
+  const wantsAvoidMotorway =
+    preference === 'SEM_PORTAGENS' || preference === 'NACIONAIS' || preference === 'TOURING';
+  const excludeParam = wantsAvoidMotorway ? '&exclude=motorway' : '';
+  const alternativesParam = preference === 'TOURING' ? '&alternatives=true' : '';
 
-  const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${destCoord.lon},${destCoord.lat}?overview=full&geometries=geojson&steps=true`;
-  const routeRes = await fetch(osrmUrl);
+  const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${destCoord.lon},${destCoord.lat}?overview=full&geometries=geojson&steps=true${excludeParam}${alternativesParam}`;
+  let routeRes = await fetch(osrmUrl);
+
+  // Fallback sem exclude caso o servidor público OSRM não suporte exclude=motorway na zona
+  if (!routeRes.ok && excludeParam) {
+    routeRes = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${destCoord.lon},${destCoord.lat}?overview=full&geometries=geojson&steps=true`
+    );
+  }
   if (!routeRes.ok) throw new Error('Falha no servidor de rotas OSRM.');
 
   const routeJson = await routeRes.json();
-  const primaryRoute = routeJson.routes?.[0];
+  const routes = routeJson.routes ?? [];
+  const primaryRoute =
+    preference === 'TOURING' && routes.length > 1 ? routes[routes.length - 1] : routes[0];
   if (!primaryRoute) throw new Error('Nenhuma rota encontrada.');
 
   const polyline: RouteCoordinate[] = primaryRoute.geometry.coordinates.map(
@@ -110,6 +147,7 @@ export async function calculateDeterministicRoute(
   const cumulativeDistancesM = buildCumulativeDistances(polyline);
 
   const steps: ManeuverStep[] = [];
+  const majorRoads: string[] = [];
   let runningDistM = 0;
   let polyCursor = 0;
 
@@ -119,6 +157,10 @@ export async function calculateDeterministicRoute(
       lat: rawStep.maneuver.location[1],
       lon: rawStep.maneuver.location[0],
     };
+
+    if (rawStep.name && !majorRoads.includes(rawStep.name) && majorRoads.length < 3) {
+      majorRoads.push(rawStep.name);
+    }
 
     let bestIdx = polyCursor;
     let bestDist = Infinity;
@@ -157,9 +199,10 @@ export async function calculateDeterministicRoute(
     source: 'OSRM',
     originLabel: 'Posição Atual',
     destinationLabel: destLabel,
+    roadSummary: majorRoads.join(' • '),
     totalDistanceM,
     baseDurationS,
-    calibratedEtaS: applyRiderProfileEtaFactor(baseDurationS, totalDistanceM, profile),
+    calibratedEtaS: applyRiderProfileEtaFactor(baseDurationS, totalDistanceM, profile, preference),
     polyline,
     cumulativeDistancesM,
     steps,
