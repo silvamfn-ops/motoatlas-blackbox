@@ -22,6 +22,8 @@ export const BlackboxVaultTab: React.FC<BlackboxVaultTabProps> = ({
   const [showGemini, setShowGemini] = useState(false);
   const [showTomtom, setShowTomtom] = useState(false);
   const [showClientId, setShowClientId] = useState(false);
+  const [folderInput, setFolderInput] = useState<string>(() => vault.driveFolderName || 'MotoAtlas_Logs');
+  const [folderIdInput, setFolderIdInput] = useState<string>(() => localStorage.getItem('motoatlas_drive_folder_id') || '');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
 
@@ -39,11 +41,40 @@ export const BlackboxVaultTab: React.FC<BlackboxVaultTabProps> = ({
     triggerSaved(label);
   };
 
+  const handleSaveDriveDestination = () => {
+    const cleanName = folderInput.trim() || 'MotoAtlas_Logs';
+    const cleanId = folderIdInput.trim();
+    localStorage.setItem('motoatlas_drive_folder_name', cleanName);
+    if (cleanId) {
+      localStorage.setItem('motoatlas_drive_folder_id', cleanId);
+    } else {
+      localStorage.removeItem('motoatlas_drive_folder_id');
+    }
+    handleSaveVault(
+      { driveFolderName: cleanName },
+      `Pasta destino guardada: ${cleanName}`
+    );
+  };
+
   const handleSyncNow = async () => {
     setIsSyncing(true);
     try {
+      const cleanName = folderInput.trim() || 'MotoAtlas_Logs';
+      localStorage.setItem('motoatlas_drive_folder_name', cleanName);
+      if (folderIdInput.trim()) {
+        localStorage.setItem('motoatlas_drive_folder_id', folderIdInput.trim());
+      }
+      window.dispatchEvent(
+        new CustomEvent('motoatlas:drive-sync-requested', {
+          detail: {
+            folderName: cleanName,
+            folderId: folderIdInput.trim() || null,
+            autoSyncOnFinish: vault.autoSyncOnFinish,
+          },
+        })
+      );
       await onForceDriveSync();
-      triggerSaved('Sincronização Google Drive concluída');
+      triggerSaved(`Sincronização concluída em ${cleanName}`);
     } finally {
       setIsSyncing(false);
     }
@@ -249,9 +280,68 @@ export const BlackboxVaultTab: React.FC<BlackboxVaultTabProps> = ({
             Sincronização Google Drive &amp; OAuth
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Pasta destino: <strong className="text-slate-200">{vault.driveFolderName}</strong> ·
+            Pasta destino: <strong className="text-emerald-300">{folderInput.trim() || 'MotoAtlas_Logs'}</strong> ·
             Gravação local em IndexedDB garantida mesmo offline.
           </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-black uppercase tracking-wider text-slate-300 mb-1.5">
+              PASTA DESTINO NO GOOGLE DRIVE
+            </label>
+            <input
+              type="text"
+              value={folderInput}
+              onChange={(e) => setFolderInput(e.target.value)}
+              placeholder="MotoAtlas_Logs"
+              style={{ backgroundColor: '#0A0E14' }}
+              className="w-full min-h-[48px] px-3.5 rounded-2xl bg-[#0A0E14] border-2 border-slate-700 focus:border-emerald-400 outline-none text-xs font-bold text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-black uppercase tracking-wider text-slate-300 mb-1.5">
+              ID DA PASTA DRIVE (OPCIONAL)
+            </label>
+            <input
+              type="text"
+              value={folderIdInput}
+              onChange={(e) => setFolderIdInput(e.target.value)}
+              placeholder="Ex.: 1AbCdEfGhIjKlMnOp"
+              style={{ backgroundColor: '#0A0E14' }}
+              className="w-full min-h-[48px] px-3.5 rounded-2xl bg-[#0A0E14] border-2 border-slate-700 focus:border-[#00E5FF] outline-none text-xs font-bold text-white"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              handleSaveVault(
+                { autoSyncOnFinish: !vault.autoSyncOnFinish },
+                vault.autoSyncOnFinish
+                  ? 'Envio automático ao terminar desativado'
+                  : 'Envio automático ao terminar ativado'
+              )
+            }
+            className={`px-3 py-2 rounded-xl border text-[11px] font-black ${
+              vault.autoSyncOnFinish
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                : 'bg-[#0A0E14] border-slate-700 text-slate-400'
+            }`}
+          >
+            {vault.autoSyncOnFinish ? '✓ Auto-envio ao terminar' : 'Auto-envio desligado'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveDriveDestination}
+            className="px-4 py-2 rounded-xl bg-emerald-400 text-[#0A0E14] font-black text-xs uppercase tracking-wider"
+          >
+            GUARDAR PASTA
+          </button>
         </div>
 
         <div>
