@@ -1,4 +1,5 @@
 import { loadExtendedConfig } from '../core/settings/appConfigStore';
+import { buildDriveLogTitle, getDriveDeviceTag } from './driveLogNaming';
 
 export interface WebhookSyncResult {
   ok: boolean;
@@ -306,13 +307,32 @@ export async function syncLogsViaWebhook(
     };
   }
 
+  const deviceTag = getDriveDeviceTag();
+  const enrichedLogs = logsToSend.map((rec) => {
+    const summary = (rec.summary as { startTime?: string } | undefined) || undefined;
+    const rideId = typeof rec.rideId === 'string' ? rec.rideId : undefined;
+    const routeMode = typeof rec.routeMode === 'string' ? rec.routeMode : 'BlackBox';
+    const fileName = buildDriveLogTitle({
+      rideId,
+      startTime: summary?.startTime,
+      routeMode,
+      ext: 'json',
+    });
+    return {
+      ...rec,
+      deviceTag,
+      driveFileName: fileName,
+    };
+  });
+
   const jsonPayload = JSON.stringify({
     secret,
     folderId,
     folderName,
+    deviceTag,
     pilot: cfg.pilot,
     bike: cfg.bike,
-    logs: logsToSend,
+    logs: enrichedLogs,
   });
 
   // Passo 2: Enviar via formulário nativo + iframe oculto (sem bloqueios fetch/302 do iOS 15.8.8)

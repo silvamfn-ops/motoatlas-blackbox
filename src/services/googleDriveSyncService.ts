@@ -1,5 +1,6 @@
 import { localDatabase } from '../db/localDatabase';
 import { MotoAtlasBlackBoxLogV3 } from './rideOrchestrator';
+import { buildDriveLogTitle } from './driveLogNaming';
 
 const STORAGE_AUTH_KEY = 'motoatlas_google_auth_v4';
 
@@ -78,7 +79,7 @@ class GoogleDriveSyncService {
 
     const folderId = await this.ensureMotoAtlasFolder(this.session.accessToken);
     const metadata = {
-      name: `${log.rideId}.json`,
+      name: buildDriveLogTitle({ rideId: log.rideId, startTime: log.summary?.startTime, routeMode: log.routeMode, ext: 'json' }),
       parents: [folderId],
       mimeType: 'application/json',
     };
