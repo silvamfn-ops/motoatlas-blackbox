@@ -1,28 +1,27 @@
 import React, { useState } from 'react';
 import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
 import { rideStore, useRideStore } from '../store/rideStore';
+import { PilotSettingsTab } from '../components/settings/PilotSettingsTab';
+import { BikeProfileTab } from '../components/settings/BikeProfileTab';
+import { BlackboxVaultTab } from '../components/settings/BlackboxVaultTab';
 import { OfflineMapsManager } from '../components/settings/OfflineMapsManager';
 
 interface SettingsScreenProps {
-  BikeTabSlot: React.ReactNode;
+  BikeTabSlot?: React.ReactNode;
   OfflineMapsTabSlot?: React.ReactNode;
   onGoogleLogin: () => Promise<void>;
   onGoogleLogout: () => Promise<void>;
   onForceDriveSync: () => Promise<void>;
 }
 
-type SettingsTab = 'GOOGLE' | 'BIKE' | 'MAPS' | 'AUDIO';
+type SettingsTab = 'PILOT' | 'BIKE' | 'BLACKBOX' | 'AUDIO' | 'MAPS';
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
-  BikeTabSlot,
   onGoogleLogin,
   onGoogleLogout,
   onForceDriveSync,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('BIKE');
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  const googleAuth = useRideStore((s) => s.googleAuth);
+  const [activeTab, setActiveTab] = useState<SettingsTab>('PILOT');
   const audioSettings = useRideStore((s) => s.audioSettings);
 
   const handleTestVoice = () => {
@@ -33,15 +32,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       text: 'Teste de intercomunicador. Em 300 metros, na rotunda, sai na segunda saída.',
       expiresAt: Date.now() + 6000,
     });
-  };
-
-  const handleSyncNow = async () => {
-    setIsSyncing(true);
-    try {
-      await onForceDriveSync();
-    } finally {
-      setIsSyncing(false);
-    }
   };
 
   return (
@@ -73,13 +63,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </button>
         </div>
 
-        {/* Separadores de 56px para luvas */}
-        <nav className="max-w-3xl mx-auto mt-3 grid grid-cols-4 gap-2">
+        {/* 5 Separadores táteis para luvas */}
+        <nav className="max-w-3xl mx-auto mt-3 grid grid-cols-5 gap-1.5 sm:gap-2">
           {(
             [
-              { id: 'BIKE', label: 'Motociclo' },
+              { id: 'PILOT', label: 'Piloto' },
+              { id: 'BIKE', label: 'Mota' },
+              { id: 'BLACKBOX', label: 'BlackBox' },
               { id: 'AUDIO', label: 'Voz & BT' },
-              { id: 'GOOGLE', label: 'BlackBox' },
               { id: 'MAPS', label: 'Mapas' },
             ] as { id: SettingsTab; label: string }[]
           ).map((tab) => {
@@ -89,7 +80,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[56px] px-2 rounded-2xl border-2 font-black text-xs sm:text-sm tracking-wide transition-all ${
+                className={`min-h-[54px] px-1.5 rounded-2xl border-2 font-black text-[11px] sm:text-sm tracking-tight transition-all ${
                   active
                     ? 'bg-emerald-500 border-emerald-300 text-[#0A0E14] shadow-[0_0_20px_rgba(16,185,129,0.28)]'
                     : 'bg-[#111722] border-slate-800 text-slate-300'
@@ -103,10 +94,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </header>
 
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-5 pb-24 space-y-4">
-        {activeTab === 'BIKE' && BikeTabSlot}
+        {activeTab === 'PILOT' && (
+          <PilotSettingsTab
+            onGoogleLogin={onGoogleLogin}
+            onGoogleLogout={onGoogleLogout}
+          />
+        )}
+
+        {activeTab === 'BIKE' && <BikeProfileTab />}
+
+        {activeTab === 'BLACKBOX' && (
+          <BlackboxVaultTab
+            onGoogleLogin={onGoogleLogin}
+            onGoogleLogout={onGoogleLogout}
+            onForceDriveSync={onForceDriveSync}
+          />
+        )}
 
         {activeTab === 'AUDIO' && (
-          <div className="p-4 rounded-3xl bg-[#111722] border-2 border-slate-800 space-y-5">
+          <div
+            style={{ backgroundColor: '#111722' }}
+            className="p-4 rounded-3xl bg-[#111722] border-2 border-slate-800 space-y-5"
+          >
             <div>
               <h2 className="text-base font-black text-white">
                 Intercomunicador Bluetooth (iOS 15)
@@ -163,57 +172,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             >
               TESTAR VOZ NO CAPACETE
             </button>
-          </div>
-        )}
-
-        {activeTab === 'GOOGLE' && (
-          <div className="p-4 rounded-3xl bg-[#111722] border-2 border-slate-800 space-y-4">
-            <div>
-              <h2 className="text-base font-black text-white">
-                Conta Google &amp; Caixa Negra
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Os logs de telemetria (.json e .gpx) são guardados localmente em IndexedDB e
-                sincronizados com a pasta MotoAtlas_Logs no teu Google Drive.
-              </p>
-            </div>
-
-            {googleAuth.isAuthenticated ? (
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/50 text-sm">
-                  <div className="text-emerald-300 font-black">Sessão Ativa</div>
-                  <div className="text-slate-100 font-bold">{googleAuth.userEmail}</div>
-                  <div className="text-xs text-slate-300 mt-1 tabular-nums">
-                    Logs pendentes de envio: {googleAuth.pendingSyncCount}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncNow}
-                  disabled={isSyncing}
-                  className="w-full min-h-[54px] rounded-2xl bg-[#00E5FF] text-[#0A0E14] font-black text-sm uppercase tracking-wider disabled:opacity-50"
-                >
-                  {isSyncing ? 'A SINCRONIZAR...' : 'SINCRONIZAR LOGS AGORA'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onGoogleLogout}
-                  className="w-full min-h-[50px] rounded-2xl bg-[#0A0E14] border border-slate-700 text-[#FF2A4B] font-black text-sm"
-                >
-                  Terminar Sessão Google
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={onGoogleLogin}
-                className="w-full min-h-[54px] rounded-2xl bg-white text-[#0A0E14] font-black text-sm uppercase tracking-wider"
-              >
-                ENTRAR COM CONTA GOOGLE
-              </button>
-            )}
           </div>
         )}
 

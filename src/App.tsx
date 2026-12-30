@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { intercomAudioEngine } from './core/audio/IntercomAudioEngine';
 import { navigationEngine } from './core/navigation/NavigationEngine';
+import { loadExtendedConfig } from './core/settings/appConfigStore';
 import { ActiveRideHUD } from './screens/ActiveRideHUD';
 import { RoutePlanningView } from './screens/RoutePlanningView';
 import { SettingsScreen } from './screens/SettingsScreen';
@@ -37,6 +38,9 @@ export const App: React.FC = () => {
   });
 
   useEffect(() => {
+    const savedCfg = loadExtendedConfig();
+    rideStore.setRiderProfile(savedCfg.bike.defaultRiderProfile);
+
     const initAuthAndSync = async () => {
       const user = await googleDriveSyncService.restoreSession();
       const pending = await localDatabase.getPendingSyncCount();
