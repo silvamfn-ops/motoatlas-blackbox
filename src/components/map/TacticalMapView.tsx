@@ -3,7 +3,9 @@ import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
-import { ActiveRouteData, MapColorScheme, MapPanelSide, MapViewMode } from '../../types/state';
+import { ActiveRouteData, MapColorScheme, MapViewMode } from '../../types/state';
+
+type PanelSide = 'ESQUERDA' | 'DIREITA';
 
 interface TacticalMapViewProps {
   previewRoute?: ActiveRouteData | null;
@@ -235,7 +237,7 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
  */
 function getCameraPadding(
   container: HTMLElement | null,
-  panelSide: MapPanelSide,
+  panelSide: PanelSide,
   orientation: 'MARCHA' | 'NORTE'
 ): { top: number; bottom: number; left: number; right: number } {
   const width = container?.clientWidth || window.innerWidth;
@@ -353,9 +355,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       zoom: cam.zoom,
       pitch: cam.pitch,
       bearing: mapUiRef.current.orientation === 'NORTE' ? 0 : initial.heading,
-      padding: initialPadding,
       attributionControl: false,
     });
+
+    map.setPadding(initialPadding);
 
     // Marcador Chevron Tático idêntico ao aprovado na v3 (Halo ciano + Chevron branco com contorno ciano)
     const el = document.createElement('div');
