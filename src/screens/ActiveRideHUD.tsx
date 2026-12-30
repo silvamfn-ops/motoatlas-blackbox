@@ -96,18 +96,14 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
         showPanelSideOption={true}
       />
 
-      {/* Coluna do Cockpit Tático */}
+      {/* Coluna do Cockpit Tático (largura unificada para cima e para baixo em paisagem) */}
       <div
-        className={`relative z-10 h-full w-full sm:w-[340px] landscape:w-full px-2.5 pt-14 pb-2 portrait:pt-[76px] portrait:pb-1.5 landscape:p-2 flex flex-col justify-between pointer-events-none ${
+        className={`relative z-10 h-full w-full sm:w-[340px] landscape:w-[315px] px-2.5 pt-14 pb-2 portrait:pt-[76px] portrait:pb-1.5 landscape:p-2 flex flex-col justify-between pointer-events-none ${
           isLeft ? 'mr-auto' : 'ml-auto'
         }`}
       >
         {/* Bloco Superior: Banner Turn-by-Turn ou Free-Ride + Meteorologia + Alertas */}
-        <div
-          className={`space-y-1.5 portrait:space-y-1 pointer-events-auto min-w-0 landscape:max-w-[calc(100%-252px)] ${
-            isLeft ? 'landscape:mr-auto' : 'landscape:ml-auto'
-          }`}
-        >
+        <div className="w-full space-y-1.5 portrait:space-y-1 pointer-events-auto min-w-0">
           {rideMode === 'TURN_BY_TURN' && nextManeuver ? (
             <TurnByTurnHudBanner
               nextManeuver={nextManeuver}
@@ -195,11 +191,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
         </div>
 
         {/* Bloco Inferior: Instrumentação Motorsport */}
-        <div
-          className={`pointer-events-auto shrink-0 w-full sm:w-[340px] landscape:w-[315px] ${
-            isLeft ? 'landscape:mr-auto' : 'landscape:ml-auto'
-          }`}
-        >
+        <div className="pointer-events-auto shrink-0 w-full">
           <MotorsportCockpitDock
             isRecording={isRecordingBlackbox}
             onStopBlackbox={handleEndRide}
