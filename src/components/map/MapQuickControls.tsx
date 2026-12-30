@@ -33,9 +33,31 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   const isDayMode = mapUi.colorScheme === 'DIA';
 
   const handleToggleAudio = () => {
-    const nextMuted = !audioSettings.isMuted;
-    rideStore.updateAudioSettings({ isMuted: nextMuted });
-    intercomAudioEngine.setMuted(nextMuted);
+    const nextMuted = !audioSettings.muted;
+    rideStore.updateAudioSettings({ muted: nextMuted });
+    if (nextMuted) {
+      intercomAudioEngine.clearAll();
+    }
+  };
+
+  const handleAdjustZoom = (delta: number) => {
+    const currentZoomOffset =
+      typeof (mapUi as unknown as { zoomOffset?: number }).zoomOffset === 'number'
+        ? (mapUi as unknown as { zoomOffset: number }).zoomOffset
+        : 0;
+    const nextZoomOffset = Math.max(-4, Math.min(4, Number((currentZoomOffset + delta).toFixed(2))));
+    rideStore.updateMapUi({ zoomOffset: nextZoomOffset } as Partial<typeof mapUi>);
+  };
+
+  const handleRecenter = () => {
+    const currentTick =
+      typeof (mapUi as unknown as { recenterTick?: number }).recenterTick === 'number'
+        ? (mapUi as unknown as { recenterTick: number }).recenterTick
+        : 0;
+    rideStore.updateMapUi({
+      followRider: true,
+      recenterTick: currentTick + 1,
+    } as Partial<typeof mapUi>);
   };
 
   return (
@@ -60,9 +82,9 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         <button
           type="button"
           onClick={handleToggleAudio}
-          aria-label={audioSettings.isMuted ? 'Ativar áudio' : 'Silenciar áudio'}
+          aria-label={audioSettings.muted ? 'Ativar áudio' : 'Silenciar áudio'}
           className={`min-w-[48px] min-h-[48px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
-            audioSettings.isMuted
+            audioSettings.muted
               ? 'bg-[#0D131D] border-slate-700 text-slate-400'
               : 'bg-[#0D131D] border-[#00E5FF] text-[#00E5FF]'
           }`}
@@ -75,7 +97,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             strokeWidth="2.2"
           >
             <path d="M11 5L6 9H2v6h4l5 4V5z" />
-            {!audioSettings.isMuted ? (
+            {!audioSettings.muted ? (
               <>
                 <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
@@ -159,7 +181,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         <div className="flex items-center rounded-2xl bg-[#0D131D] border border-slate-700/90 shadow-lg overflow-hidden">
           <button
             type="button"
-            onClick={() => rideStore.adjustZoom(-0.8)}
+            onClick={() => handleAdjustZoom(-0.8)}
             aria-label="Afastar zoom"
             className="w-11 h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center border-r border-slate-800 active:scale-95 transition-all"
           >
@@ -167,7 +189,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => rideStore.adjustZoom(0.8)}
+            onClick={() => handleAdjustZoom(0.8)}
             aria-label="Aproximar zoom"
             className="w-11 h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center active:scale-95 transition-all"
           >
@@ -177,7 +199,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
 
         <button
           type="button"
-          onClick={() => rideStore.requestRecenter()}
+          onClick={handleRecenter}
           aria-label="Recentrar na mota"
           className="w-11 h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
         >
@@ -393,7 +415,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           <button
             type="button"
             onClick={() => {
-              rideStore.requestRecenter();
+              handleRecenter();
               onToggleMenu();
             }}
             className="w-full min-h-[48px] landscape:min-h-[40px] px-3.5 rounded-2xl bg-[#0F2922] hover:bg-[#14372E] border-2 border-emerald-400/70 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
