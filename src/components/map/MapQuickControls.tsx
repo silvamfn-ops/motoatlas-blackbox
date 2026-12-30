@@ -9,6 +9,8 @@ interface MapQuickControlsProps {
   onCloseOrBack?: () => void;
   showPanelSideOption?: boolean;
   contextLabel?: string;
+  /** Em modo vertical (retrato), permite afastar os controlos inferiores do rodapé/sheet */
+  portraitBottomOffsetPx?: number;
 }
 
 const VIEW_MODES: { id: MapViewMode; label: string; short: string }[] = [
@@ -24,6 +26,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   onCloseOrBack,
   showPanelSideOption = true,
   contextLabel = 'Voltar ao Mapa',
+  portraitBottomOffsetPx = 12,
 }) => {
   const mapUi = useRideStore((s) => s.mapUi);
   const audioSettings = useRideStore((s) => s.audioSettings);
@@ -62,14 +65,17 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
 
   return (
     <>
-      {/* Barra Superior Direita (Idêntica à v3: Vista | Áudio | Definições | Fechar) */}
-      <div className="fixed top-2.5 right-3 sm:right-4 z-30 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none">
+      {/* Barra Superior Direita (respeita safe-area em iOS & Android) */}
+      <div
+        style={{ top: 'max(10px, env(safe-area-inset-top))' }}
+        className="fixed right-3 sm:right-4 z-30 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none"
+      >
         <button
           type="button"
           onClick={onToggleMenu}
           aria-expanded={isMenuOpen}
           aria-label="Opções de Vista do Mapa"
-          className={`min-w-[58px] min-h-[48px] px-2.5 rounded-2xl border-2 font-black text-[11px] uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
+          className={`min-w-[54px] sm:min-w-[58px] min-h-[44px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl border-2 font-black text-[11px] uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
             isMenuOpen
               ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
               : 'bg-[#0D131D] hover:bg-slate-800 border-slate-700 text-amber-300'
@@ -83,7 +89,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           type="button"
           onClick={handleToggleAudio}
           aria-label={audioSettings.muted ? 'Ativar áudio' : 'Silenciar áudio'}
-          className={`min-w-[48px] min-h-[48px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
+          className={`min-w-[44px] sm:min-w-[48px] min-h-[44px] sm:min-h-[48px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
             audioSettings.muted
               ? 'bg-[#0D131D] border-slate-700 text-slate-400'
               : 'bg-[#0D131D] border-[#00E5FF] text-[#00E5FF]'
@@ -112,7 +118,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           type="button"
           onClick={() => rideStore.setScreen('SETTINGS')}
           aria-label="Abrir Definições"
-          className="min-w-[48px] min-h-[48px] px-3 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border-2 border-[#00E5FF]/70 text-white flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-[0_0_20px_rgba(0,229,255,0.2)]"
+          className="min-w-[44px] sm:min-w-[48px] min-h-[44px] sm:min-h-[48px] px-2.5 sm:px-3 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border-2 border-[#00E5FF]/70 text-white flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-[0_0_20px_rgba(0,229,255,0.2)]"
         >
           <svg
             viewBox="0 0 24 24"
@@ -133,7 +139,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             type="button"
             onClick={onCloseOrBack}
             aria-label="Sair ou terminar sessão"
-            className="min-w-[48px] min-h-[48px] rounded-2xl bg-[#1A1016] hover:bg-[#2B141E] border-2 border-[#FF2A4B]/75 text-[#FF2A4B] flex items-center justify-center active:scale-95 transition-all shadow-[0_0_18px_rgba(255,42,75,0.22)]"
+            className="min-w-[44px] sm:min-w-[48px] min-h-[44px] sm:min-h-[48px] rounded-2xl bg-[#1A1016] hover:bg-[#2B141E] border-2 border-[#FF2A4B]/75 text-[#FF2A4B] flex items-center justify-center active:scale-95 transition-all shadow-[0_0_18px_rgba(255,42,75,0.22)]"
           >
             <svg
               viewBox="0 0 24 24"
@@ -151,9 +157,12 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         )}
       </div>
 
-      {/* Controlos Inferiores do Mapa (Orientação | Zoom -/+ | Recentrar — exatamente como na v3) */}
+      {/* Controlos Inferiores do Mapa (em retrato sobem acima do cockpit/sheet para não sobrepor) */}
       <div
-        className={`fixed bottom-2.5 landscape:bottom-3 z-20 flex items-center gap-2 pointer-events-auto select-none ${
+        style={{
+          bottom: `calc(${portraitBottomOffsetPx}px + env(safe-area-inset-bottom))`,
+        }}
+        className={`fixed landscape:!bottom-3 z-20 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none ${
           isLeftSide ? 'right-3 sm:right-4' : 'right-3 sm:right-4 landscape:right-[325px]'
         }`}
       >
@@ -165,7 +174,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             })
           }
           aria-label="Alternar orientação do mapa"
-          className="w-11 h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
         >
           <svg
             viewBox="0 0 24 24"
@@ -183,7 +192,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             type="button"
             onClick={() => handleAdjustZoom(-0.8)}
             aria-label="Afastar zoom"
-            className="w-11 h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center border-r border-slate-800 active:scale-95 transition-all"
+            className="w-10 h-10 sm:w-11 sm:h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center border-r border-slate-800 active:scale-95 transition-all"
           >
             −
           </button>
@@ -191,7 +200,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             type="button"
             onClick={() => handleAdjustZoom(0.8)}
             aria-label="Aproximar zoom"
-            className="w-11 h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center active:scale-95 transition-all"
+            className="w-10 h-10 sm:w-11 sm:h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center active:scale-95 transition-all"
           >
             +
           </button>
@@ -201,7 +210,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           type="button"
           onClick={handleRecenter}
           aria-label="Recentrar na mota"
-          className="w-11 h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
         >
           <svg
             viewBox="0 0 24 24"
@@ -220,12 +229,13 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         </button>
       </div>
 
-      {/* Menu Flutuante de Vista do Mapa (Grelha 2x2 + 3 Quadrados + Recentrar, fiel à v3) */}
+      {/* Menu Flutuante de Vista do Mapa */}
       {isMenuOpen && (
         <div
-          className={`fixed top-16 landscape:top-14 right-3 sm:right-4 ${
+          style={{ top: 'calc(64px + env(safe-area-inset-top))' }}
+          className={`fixed landscape:!top-14 right-3 sm:right-4 ${
             isLeftSide ? 'landscape:right-4' : 'landscape:right-[325px]'
-          } z-40 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-74px)] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#0D131E] border-2 border-slate-700/95 p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.9)] space-y-2.5 landscape:space-y-1.5 pointer-events-auto select-none`}
+          } z-40 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-84px-env(safe-area-inset-top))] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#0D131E] border-2 border-slate-700/95 p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.9)] space-y-2.5 landscape:space-y-1.5 pointer-events-auto select-none`}
         >
           <button
             type="button"
@@ -266,7 +276,6 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             </div>
           </div>
 
-          {/* Grelha compacta de 3 botões quadrados: Lado Horizontal | Dia/Noite | Orientação */}
           <div className="grid grid-cols-3 gap-2 landscape:gap-1.5">
             {showPanelSideOption && (
               <button
