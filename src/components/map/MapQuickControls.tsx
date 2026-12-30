@@ -9,15 +9,17 @@ interface MapQuickControlsProps {
   onCloseOrBack?: () => void;
   showPanelSideOption?: boolean;
   contextLabel?: string;
-  /** Oculta a calha lateral de zoom/orientação/recentrar quando um modal cobre o mapa */
   hideSideRail?: boolean;
 }
 
-const VIEW_MODES: { id: MapViewMode; label: string; short: string }[] = [
+type ExtendedViewMode = MapViewMode | 'OLED_SOL';
+
+const VIEW_MODES: { id: ExtendedViewMode; label: string; short: string }[] = [
   { id: '2D', label: '2D', short: '2D' },
   { id: '3D_SIMPLES', label: '3D Simples', short: '3D' },
   { id: 'BIRD_VIEW', label: 'Bird View', short: 'BIRD' },
   { id: 'CARTA_MILITAR', label: 'Carta Militar', short: 'MIL' },
+  { id: 'OLED_SOL', label: 'OLED / Sol', short: 'OLED' },
 ];
 
 export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
@@ -31,7 +33,8 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   const mapUi = useRideStore((s) => s.mapUi);
   const audioSettings = useRideStore((s) => s.audioSettings);
 
-  const currentMode = VIEW_MODES.find((v) => v.id === mapUi.viewMode) || VIEW_MODES[1];
+  const activeViewMode = mapUi.viewMode as ExtendedViewMode;
+  const currentMode = VIEW_MODES.find((v) => v.id === activeViewMode) || VIEW_MODES[1];
   const isLeftSide = mapUi.panelSide === 'ESQUERDA';
   const isDayMode = mapUi.colorScheme === 'DIA';
 
@@ -63,8 +66,6 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
     } as Partial<typeof mapUi>);
   };
 
-  // Em retrato: sempre à direita.
-  // Em paisagem: sempre no lado oposto ao do painel/cockpit (panelSide === 'ESQUERDA' -> direita; 'DIREITA' -> esquerda).
   const oppositeSideTopClass = isLeftSide
     ? 'right-3 sm:right-4'
     : 'right-3 sm:right-4 landscape:right-auto landscape:left-3 landscape:sm:left-4';
@@ -79,7 +80,6 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
 
   return (
     <>
-      {/* Barra Superior (Vista | Áudio | Definições | Fechar) — acompanha o lado oposto ao cockpit em horizontal */}
       <div
         style={{ top: 'max(10px, env(safe-area-inset-top))' }}
         className={`fixed ${oppositeSideTopClass} z-30 flex items-center ${
@@ -173,8 +173,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         )}
       </div>
 
-      {/* Calha Lateral / Inferior de Controlos do Mapa */}
-      {!hideSideRail && (
+      {!hideSideRail && activeViewMode !== 'OLED_SOL' && (
         <div
           style={{
             paddingRight: 'env(safe-area-inset-right)',
@@ -246,7 +245,6 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         </div>
       )}
 
-      {/* Menu Flutuante de Vista do Mapa — ancorado ao mesmo lado da barra superior */}
       {isMenuOpen && (
         <div
           style={{ top: 'calc(64px + env(safe-area-inset-top))' }}
@@ -272,12 +270,16 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
 
             <div className="grid grid-cols-2 gap-2 landscape:gap-1.5">
               {VIEW_MODES.map((m) => {
-                const active = mapUi.viewMode === m.id;
+                const active = activeViewMode === m.id;
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => rideStore.updateMapUi({ viewMode: m.id })}
+                    onClick={() =>
+                      rideStore.updateMapUi({
+                        viewMode: m.id as MapViewMode,
+                      })
+                    }
                     className={`min-h-[46px] landscape:min-h-[38px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
                       active
                         ? 'bg-amber-400 border-amber-200 text-[#0A0E14] shadow-[0_0_18px_rgba(251,191,36,0.4)]'

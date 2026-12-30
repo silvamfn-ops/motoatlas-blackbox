@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
 import { useTelemetrySelector } from '../hooks/useTelemetrySelector';
 import { rideStore, useRideStore } from '../store/rideStore';
+import { MapViewMode } from '../types/state';
 import { MapQuickControls } from '../components/map/MapQuickControls';
 import { MotorsportCockpitDock } from '../components/cockpit/MotorsportCockpitDock';
 import { TurnByTurnHudBanner } from '../components/hud/TurnByTurnHudBanner';
 import { FreeRideHudBanner } from '../components/hud/FreeRideHudBanner';
+import { OledSolHudView } from '../components/hud/OledSolHudView';
 
 interface ActiveRideHUDProps {
   MapSlot: React.ReactNode;
@@ -23,7 +25,10 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const followingManeuver = useRideStore((s) => s.followingManeuver);
   const activeSafetyAlert = useRideStore((s) => s.activeSafetyAlert);
   const isRecordingBlackbox = useRideStore((s) => s.isRecordingBlackbox);
-  const panelSide = useRideStore((s) => s.mapUi.panelSide);
+  const mapUi = useRideStore((s) => s.mapUi);
+  const panelSide = mapUi.panelSide;
+  const isOledSolMode = (mapUi.viewMode as string) === 'OLED_SOL';
+
   const weather = useRideStore(
     (s) =>
       (
@@ -85,8 +90,28 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
       }}
       className="relative h-[100dvh] min-h-screen w-full bg-[#0A0E14] text-white overflow-hidden select-none"
     >
-      {/* Mapa de ecrã inteiro */}
-      <div className="absolute inset-0 z-0">{MapSlot}</div>
+      {/* Mapa de ecrã inteiro (oculto apenas quando em modo OLED / Sol) */}
+      {!isOledSolMode && <div className="absolute inset-0 z-0">{MapSlot}</div>}
+
+      {/* Vista dedicada de alto contraste: Ecrã Preto OLED & Modo Sol / LCD */}
+      {isOledSolMode && (
+        <OledSolHudView
+          colorScheme={mapUi.colorScheme}
+          rideMode={rideMode}
+          nextManeuver={nextManeuver}
+          followingManeuver={followingManeuver}
+          distanceToManeuverM={distToNextM}
+          remainingDistanceM={distRemainingM}
+          remainingDurationS={etaRemainingS}
+          isOffRoute={isOffRoute}
+          offRouteDistanceM={offRouteDistM}
+          currentRoadName={currentRoadName}
+          onRepeatVoice={handleRepeatVoice}
+          onExitMode={() =>
+            rideStore.updateMapUi({ viewMode: '3D_SIMPLES' as MapViewMode })
+          }
+        />
+      )}
 
       {/* Controlos superiores rápidos e Menu Flutuante de Vista do Mapa */}
       <MapQuickControls
@@ -96,108 +121,105 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
         showPanelSideOption={true}
       />
 
-      {/* Coluna do Cockpit Tático (largura unificada para cima e para baixo em paisagem) */}
-      <div
-        className={`relative z-10 h-full w-full sm:w-[340px] landscape:w-[315px] px-2.5 pt-14 pb-2 portrait:pt-[76px] portrait:pb-1.5 landscape:p-2 flex flex-col justify-between pointer-events-none ${
-          isLeft ? 'mr-auto' : 'ml-auto'
-        }`}
-      >
-        {/* Bloco Superior: Banner Turn-by-Turn ou Free-Ride + Meteorologia + Alertas */}
-        <div className="w-full space-y-1.5 portrait:space-y-1 pointer-events-auto min-w-0">
-          {rideMode === 'TURN_BY_TURN' && nextManeuver ? (
-            <TurnByTurnHudBanner
-              nextManeuver={nextManeuver}
-              followingManeuver={followingManeuver}
-              distanceToManeuverM={distToNextM}
-              remainingDistanceM={distRemainingM}
-              remainingDurationS={etaRemainingS}
-              isOffRoute={isOffRoute}
-              offRouteDistanceM={offRouteDistM}
-              onRepeatVoice={handleRepeatVoice}
-              onStopNavigation={handleEndRide}
-            />
-          ) : (
-            <FreeRideHudBanner
-              currentRoadName={currentRoadName}
-              isRecording={isRecordingBlackbox}
-              onExitFreeRide={handleEndRide}
-            />
-          )}
+      {/* Coluna do Cockpit Tático */}
+      {!isOledSolMode && (
+        <div
+          className={`relative z-10 h-full w-full sm:w-[340px] landscape:w-[315px] px-2.5 pt-14 pb-2 portrait:pt-[76px] portrait:pb-1.5 landscape:p-2 flex flex-col justify-between pointer-events-none ${
+            isLeft ? 'mr-auto' : 'ml-auto'
+          }`}
+        >
+          <div className="w-full space-y-1.5 portrait:space-y-1 pointer-events-auto min-w-0">
+            {rideMode === 'TURN_BY_TURN' && nextManeuver ? (
+              <TurnByTurnHudBanner
+                nextManeuver={nextManeuver}
+                followingManeuver={followingManeuver}
+                distanceToManeuverM={distToNextM}
+                remainingDistanceM={distRemainingM}
+                remainingDurationS={etaRemainingS}
+                isOffRoute={isOffRoute}
+                offRouteDistanceM={offRouteDistM}
+                onRepeatVoice={handleRepeatVoice}
+                onStopNavigation={handleEndRide}
+              />
+            ) : (
+              <FreeRideHudBanner
+                currentRoadName={currentRoadName}
+                isRecording={isRecordingBlackbox}
+                onExitFreeRide={handleEndRide}
+              />
+            )}
 
-          {/* Barra Compacta de Meteorologia & Vento */}
-          <div
-            style={{ backgroundColor: '#0D131D' }}
-            className="w-full rounded-2xl px-3 py-1.5 portrait:py-1 bg-[#0D131D] border border-[#00E5FF]/45 shadow-[0_8px_20px_rgba(0,0,0,0.85)] flex items-center justify-between gap-2 text-[11px] portrait:text-[10px] font-black min-w-0"
-          >
-            <div className="flex items-center gap-1.5 text-slate-100 truncate min-w-0">
-              <span className="text-sky-300 shrink-0">☁</span>
-              <span className="tabular-nums shrink-0">{tempText}</span>
-              <span className="text-slate-300 font-extrabold truncate">{condText}</span>
+            <div
+              style={{ backgroundColor: '#0D131D' }}
+              className="w-full rounded-2xl px-3 py-1.5 portrait:py-1 bg-[#0D131D] border border-[#00E5FF]/45 shadow-[0_8px_20px_rgba(0,0,0,0.85)] flex items-center justify-between gap-2 text-[11px] portrait:text-[10px] font-black min-w-0"
+            >
+              <div className="flex items-center gap-1.5 text-slate-100 truncate min-w-0">
+                <span className="text-sky-300 shrink-0">☁</span>
+                <span className="tabular-nums shrink-0">{tempText}</span>
+                <span className="text-slate-300 font-extrabold truncate">{condText}</span>
+              </div>
+              <div className="flex items-center gap-1 text-cyan-200 shrink-0 tabular-nums">
+                <span className="text-[#00E5FF]">💨</span>
+                <span>{windText}</span>
+              </div>
             </div>
-            <div className="flex items-center gap-1 text-cyan-200 shrink-0 tabular-nums">
-              <span className="text-[#00E5FF]">💨</span>
-              <span>{windText}</span>
-            </div>
+
+            {avgSpeedZone && (
+              <div
+                style={{
+                  backgroundColor: avgSpeedZone.isExceedingThreshold
+                    ? '#2B0C14'
+                    : '#111824',
+                }}
+                className={`rounded-2xl px-3.5 py-2 border-2 flex items-center justify-between font-black text-xs shadow-xl ${
+                  avgSpeedZone.isExceedingThreshold
+                    ? 'bg-[#2B0C14] border-[#FF2A4B] text-rose-100'
+                    : 'bg-[#111824] border-amber-400 text-amber-300'
+                }`}
+              >
+                <span>VEL. MÉDIA (LIM. {avgSpeedZone.speedLimitKmh})</span>
+                <span className="text-sm tabular-nums">
+                  {Math.round(avgSpeedZone.currentAvgKmh)} km/h
+                </span>
+              </div>
+            )}
+
+            {activeSafetyAlert && (
+              <div
+                style={{
+                  backgroundColor:
+                    activeSafetyAlert.severity === 'CRITICAL'
+                      ? '#2B0C14'
+                      : activeSafetyAlert.severity === 'WARNING'
+                      ? '#2A1A08'
+                      : '#0D131D',
+                }}
+                className={`rounded-2xl p-2.5 border-2 shadow-xl ${
+                  activeSafetyAlert.severity === 'CRITICAL'
+                    ? 'bg-[#2B0C14] border-[#FF2A4B] text-white'
+                    : activeSafetyAlert.severity === 'WARNING'
+                    ? 'bg-[#2A1A08] border-amber-400 text-amber-100'
+                    : 'bg-[#0D131D] border-[#00E5FF] text-cyan-100'
+                }`}
+              >
+                <div className="text-[10px] font-black tracking-wider uppercase opacity-90">
+                  {activeSafetyAlert.title}
+                </div>
+                <div className="text-xs font-bold mt-0.5 leading-snug">
+                  {activeSafetyAlert.subtitle}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Alerta de Troço de Velocidade Média */}
-          {avgSpeedZone && (
-            <div
-              style={{
-                backgroundColor: avgSpeedZone.isExceedingThreshold
-                  ? '#2B0C14'
-                  : '#111824',
-              }}
-              className={`rounded-2xl px-3.5 py-2 border-2 flex items-center justify-between font-black text-xs shadow-xl ${
-                avgSpeedZone.isExceedingThreshold
-                  ? 'bg-[#2B0C14] border-[#FF2A4B] text-rose-100'
-                  : 'bg-[#111824] border-amber-400 text-amber-300'
-              }`}
-            >
-              <span>VEL. MÉDIA (LIM. {avgSpeedZone.speedLimitKmh})</span>
-              <span className="text-sm tabular-nums">
-                {Math.round(avgSpeedZone.currentAvgKmh)} km/h
-              </span>
-            </div>
-          )}
-
-          {/* Alerta Crítico / Copiloto IA / Radar */}
-          {activeSafetyAlert && (
-            <div
-              style={{
-                backgroundColor:
-                  activeSafetyAlert.severity === 'CRITICAL'
-                    ? '#2B0C14'
-                    : activeSafetyAlert.severity === 'WARNING'
-                    ? '#2A1A08'
-                    : '#0D131D',
-              }}
-              className={`rounded-2xl p-2.5 border-2 shadow-xl ${
-                activeSafetyAlert.severity === 'CRITICAL'
-                  ? 'bg-[#2B0C14] border-[#FF2A4B] text-white'
-                  : activeSafetyAlert.severity === 'WARNING'
-                  ? 'bg-[#2A1A08] border-amber-400 text-amber-100'
-                  : 'bg-[#0D131D] border-[#00E5FF] text-cyan-100'
-              }`}
-            >
-              <div className="text-[10px] font-black tracking-wider uppercase opacity-90">
-                {activeSafetyAlert.title}
-              </div>
-              <div className="text-xs font-bold mt-0.5 leading-snug">
-                {activeSafetyAlert.subtitle}
-              </div>
-            </div>
-          )}
+          <div className="pointer-events-auto shrink-0 w-full">
+            <MotorsportCockpitDock
+              isRecording={isRecordingBlackbox}
+              onStopBlackbox={handleEndRide}
+            />
+          </div>
         </div>
-
-        {/* Bloco Inferior: Instrumentação Motorsport */}
-        <div className="pointer-events-auto shrink-0 w-full">
-          <MotorsportCockpitDock
-            isRecording={isRecordingBlackbox}
-            onStopBlackbox={handleEndRide}
-          />
-        </div>
-      </div>
+      )}
     </div>
   );
 };
