@@ -103,7 +103,10 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   const activeSafetyAlert = useRideStore((s) => s.activeSafetyAlert);
   const avgSpeedZone = useTelemetrySelector((f) => f.averageSpeedZone, 500);
   const speedKmh = useTelemetrySelector((f) => f.speedKmh, 250);
-  const speedLimitKmh = useTelemetrySelector((f) => f.speedLimitKmh, 500);
+  const speedLimitKmh = useTelemetrySelector(
+    (f) => (f as unknown as { speedLimitKmh?: number }).speedLimitKmh,
+    500
+  );
 
   const isSunLcd = colorScheme === 'DIA';
   const speedRounded = Math.max(0, Math.round(speedKmh || 0));
