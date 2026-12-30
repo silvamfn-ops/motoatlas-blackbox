@@ -4,7 +4,11 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { ActiveRouteData, MapColorScheme, MapViewMode } from '../../types/state';
-import { getSharedPmtilesProtocol, resolveActiveOfflineRegionForCoord } from '../../core/maps/pmtilesOfflineStore';
+import {
+  ensureRegionRegisteredInProtocol,
+  getSharedPmtilesProtocol,
+  resolveActiveOfflineRegionForCoord,
+} from '../../core/maps/pmtilesOfflineStore';
 
 type PanelSide = 'ESQUERDA' | 'DIREITA';
 
@@ -12,6 +16,8 @@ interface TacticalMapViewProps {
   previewRoute?: ActiveRouteData | null;
   interactiveTouchSelect?: boolean;
 }
+
+type MapSourceTier = 'OFFLINE_PMTILES' | 'ONLINE_VECTOR' | 'ONLINE_RASTER_FALLBACK';
 
 let pmtilesProtocolRegistered = false;
 function ensurePmtilesProtocolRegistered() {
@@ -27,6 +33,7 @@ function ensurePmtilesProtocolRegistered() {
 function buildMapStyle(
   viewMode: MapViewMode,
   colorScheme: MapColorScheme,
+  sourceTier: MapSourceTier,
   offlinePmtilesUrl: string | null = null
 ): StyleSpecification {
   if (viewMode === 'CARTA_MILITAR') {
@@ -55,6 +62,39 @@ function buildMapStyle(
   }
 
   const isNight = colorScheme === 'NOITE';
+
+  // Fallback raster de segurança caso os vetores online ou .pmtiles falhem no iOS 15.8.8
+  if (sourceTier === 'ONLINE_RASTER_FALLBACK') {
+    return {
+      version: 8,
+      sources: {
+        carto: {
+          type: 'raster',
+          tiles: isNight
+            ? [
+                'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+                'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+                'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+              ]
+            : [
+                'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+              ],
+          tileSize: 256,
+          attribution: '© OpenStreetMap © CARTO',
+        },
+      },
+      layers: [
+        {
+          id: 'carto-raster-layer',
+          type: 'raster',
+          source: 'carto',
+        },
+      ],
+    };
+  }
+
   const bg = isNight ? '#090d16' : '#e2e8f0';
   const water = isNight ? '#0f172a' : '#7dd3fc';
   const park = isNight ? '#0b1918' : '#bbf7d0';
@@ -66,14 +106,16 @@ function buildMapStyle(
   const textColor = isNight ? '#cbd5e1' : '#0f172a';
   const haloColor = isNight ? '#090d16' : '#ffffff';
 
+  const useOffline = sourceTier === 'OFFLINE_PMTILES' && Boolean(offlinePmtilesUrl);
+
   return {
     version: 8,
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
-      openmaptiles: offlinePmtilesUrl
+      openmaptiles: useOffline
         ? {
             type: 'vector',
-            url: offlinePmtilesUrl,
+            url: offlinePmtilesUrl!,
             attribution: '© MotoAtlas Offline PMTiles © OpenStreetMap',
           }
         : {
@@ -252,11 +294,6 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
   }
 }
 
-/**
- * Calcula o padding assimétrico da câmara para que o marcador da mota
- * fique posicionado na zona inferior-central da área visível do mapa
- * (exatamente como na v3), maximizando a visão da rota à frente.
- */
 function getCameraPadding(
   container: HTMLElement | null,
   panelSide: PanelSide,
@@ -266,8 +303,6 @@ function getCameraPadding(
   const height = container?.clientHeight || window.innerHeight;
   const isLandscape = width > height;
 
-  // Em modo MARCHA (heading-up), empurramos a mota para baixo (top padding maior)
-  // para dar máxima visibilidade do percurso à frente.
   const topPad = orientation === 'MARCHA' ? Math.round(height * 0.36) : Math.round(height * 0.12);
   const bottomPad = orientation === 'MARCHA' ? 28 : Math.round(height * 0.12);
 
@@ -278,7 +313,6 @@ function getCameraPadding(
       : { top: topPad, bottom: bottomPad, left: 20, right: panelWidth };
   }
 
-  // Em retrato (portrait), o cockpit está no fundo e o banner no topo
   return {
     top: Math.round(height * 0.28),
     bottom: Math.round(height * 0.26),
@@ -295,8 +329,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const pinMarkerRef = useRef<maplibregl.Marker | null>(null);
+
   const styleSignatureRef = useRef<string>('');
   const offlineUrlRef = useRef<string | null>(null);
+  const sourceTierRef = useRef<MapSourceTier>('ONLINE_VECTOR');
 
   const activeRoute = useRideStore((s) => s.activeRoute);
   const mapUi = useRideStore((s) => s.mapUi);
@@ -311,22 +347,31 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
   const drawRouteOnMap = (map: maplibregl.Map, route: ActiveRouteData | null) => {
     try {
-      if (map.getLayer('active-route-line')) map.removeLayer('active-route-line');
-      if (map.getLayer('active-route-casing')) map.removeLayer('active-route-casing');
-      if (map.getSource('active-route')) map.removeSource('active-route');
+      if (!route || route.polyline.length < 2) {
+        if (map.getLayer('active-route-line')) map.removeLayer('active-route-line');
+        if (map.getLayer('active-route-casing')) map.removeLayer('active-route-casing');
+        if (map.getSource('active-route')) map.removeSource('active-route');
+        return;
+      }
 
-      if (!route || route.polyline.length < 2) return;
+      const geojsonData: GeoJSON.Feature<GeoJSON.LineString> = {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: route.polyline.map((c) => [c.lon, c.lat]),
+        },
+      };
+
+      const existingSource = map.getSource('active-route') as maplibregl.GeoJSONSource | undefined;
+      if (existingSource) {
+        existingSource.setData(geojsonData);
+        return;
+      }
 
       map.addSource('active-route', {
         type: 'geojson',
-        data: {
-          type: 'Feature',
-          properties: {},
-          geometry: {
-            type: 'LineString',
-            coordinates: route.polyline.map((c) => [c.lon, c.lat]),
-          },
-        },
+        data: geojsonData,
       });
 
       map.addLayer({
@@ -357,14 +402,30 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }
   };
 
+  const applyResolvedStyle = (map: maplibregl.Map) => {
+    const nextSig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}:${sourceTierRef.current}:${offlineUrlRef.current || 'none'}`;
+    if (styleSignatureRef.current === nextSig) return;
+    styleSignatureRef.current = nextSig;
+    map.setStyle(
+      buildMapStyle(
+        mapUiRef.current.viewMode,
+        mapUiRef.current.colorScheme,
+        sourceTierRef.current,
+        offlineUrlRef.current
+      )
+    );
+  };
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     ensurePmtilesProtocolRegistered();
     const initial = telemetryBus.getLatest();
     const cam = getCameraForViewMode(mapUiRef.current.viewMode);
-    const sig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}:${offlineUrlRef.current || 'online'}`;
-    styleSignatureRef.current = sig;
+
+    sourceTierRef.current = 'ONLINE_VECTOR';
+    const initialSig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}:${sourceTierRef.current}:none`;
+    styleSignatureRef.current = initialSig;
 
     const initialPadding = getCameraPadding(
       containerRef.current,
@@ -374,7 +435,12 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme, offlineUrlRef.current),
+      style: buildMapStyle(
+        mapUiRef.current.viewMode,
+        mapUiRef.current.colorScheme,
+        sourceTierRef.current,
+        null
+      ),
       center: [initial.lon, initial.lat],
       zoom: cam.zoom,
       pitch: cam.pitch,
@@ -384,7 +450,6 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
     map.setPadding(initialPadding);
 
-    // Marcador Chevron Tático idêntico ao aprovado na v3 (Halo ciano + Chevron branco com contorno ciano)
     const el = document.createElement('div');
     el.innerHTML = `
       <div style="
@@ -417,6 +482,25 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       drawRouteOnMap(map, routeRef.current);
     });
 
+    // Se a fonte vetorial (offline .pmtiles ou online OpenFreeMap) falhar, desce automaticamente de nível para nunca perder as estradas
+    map.on('error', (evt) => {
+      const errMsg = String((evt as { error?: { message?: string } })?.error?.message || '');
+      const sourceId = (evt as { sourceId?: string })?.sourceId;
+
+      if (sourceId === 'openmaptiles' || errMsg.toLowerCase().includes('pmtiles') || errMsg.toLowerCase().includes('openfreemap')) {
+        if (sourceTierRef.current === 'OFFLINE_PMTILES') {
+          console.warn('[Map] Falha no .pmtiles offline, a ativar fallback vetorial online:', errMsg);
+          offlineUrlRef.current = null;
+          sourceTierRef.current = 'ONLINE_VECTOR';
+          applyResolvedStyle(map);
+        } else if (sourceTierRef.current === 'ONLINE_VECTOR') {
+          console.warn('[Map] Falha no vetor online, a ativar fallback raster de estradas:', errMsg);
+          sourceTierRef.current = 'ONLINE_RASTER_FALLBACK';
+          applyResolvedStyle(map);
+        }
+      }
+    });
+
     map.on('click', (e) => {
       if (!interactiveTouchSelect) return;
       rideStore.setLastTouchedMapCoord({
@@ -429,16 +513,19 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     markerRef.current = marker;
 
     const syncOfflineSource = async (lat: number, lon: number) => {
+      if (!mapRef.current) return;
       const activeRegion = await resolveActiveOfflineRegionForCoord(lat, lon);
-      const nextUrl = activeRegion ? `pmtiles://${activeRegion.id}` : null;
-      if (offlineUrlRef.current !== nextUrl && mapRef.current) {
-        offlineUrlRef.current = nextUrl;
-        const nextSig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}:${nextUrl || 'online'}`;
-        styleSignatureRef.current = nextSig;
-        mapRef.current.setStyle(
-          buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme, nextUrl)
-        );
+      if (activeRegion) {
+        const registeredUrl = ensureRegionRegisteredInProtocol(activeRegion);
+        offlineUrlRef.current = registeredUrl;
+        sourceTierRef.current = 'OFFLINE_PMTILES';
+      } else {
+        offlineUrlRef.current = null;
+        if (sourceTierRef.current === 'OFFLINE_PMTILES') {
+          sourceTierRef.current = 'ONLINE_VECTOR';
+        }
       }
+      applyResolvedStyle(mapRef.current);
     };
 
     syncOfflineSource(initial.lat, initial.lon);
@@ -486,11 +573,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
-    const nextSig = `${mapUi.viewMode}:${mapUi.colorScheme}:${offlineUrlRef.current || 'online'}`;
-    if (styleSignatureRef.current !== nextSig) {
-      styleSignatureRef.current = nextSig;
-      map.setStyle(buildMapStyle(mapUi.viewMode, mapUi.colorScheme, offlineUrlRef.current));
-    }
+    applyResolvedStyle(map);
 
     const cam = getCameraForViewMode(mapUi.viewMode);
     const zoomOffset =
@@ -534,12 +617,14 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     });
   }, [mapUi.recenterTrigger]);
 
-  // Desenhar rota ativa ou pré-visualizada
+  // Desenhar rota ativa ou pré-visualizada (e garantir redesenho após style.load)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     if (map.isStyleLoaded()) {
       drawRouteOnMap(map, routeToDraw);
+    } else {
+      map.once('style.load', () => drawRouteOnMap(map, routeToDraw));
     }
   }, [routeToDraw]);
 
