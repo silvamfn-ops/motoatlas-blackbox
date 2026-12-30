@@ -1,15 +1,28 @@
-import React, { useRef, useState } from 'react';
-import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
-import { navigationEngine } from '../core/navigation/NavigationEngine';
+import React, { useEffect, useState } from 'react';
+import {
+  addFavoriteDestination,
+  loadPlanningShortcuts,
+  removeFavoriteDestination,
+  removeRecentDestination,
+  saveRecentDestination,
+  SavedDestinationItem,
+} from '../core/navigation/planningShortcutsStore';
+import { loadExtendedConfig } from '../core/settings/appConfigStore';
+import {
+  AutocompleteSuggestion,
+  fetchDestinationSuggestions,
+  geocodeDestinationQuery,
+} from '../services/routing/geocodingService';
 import { rideStore, useRideStore } from '../store/rideStore';
+import { telemetryBus } from '../store/telemetryBus';
 import {
   ActiveRouteData,
+  MapColorScheme,
+  MapViewMode,
   RiderProfile,
   RoutePreference,
-  SavedPlaceItem,
 } from '../types/state';
 import { TacticalMapView } from '../components/map/TacticalMapView';
-import { MapQuickControls } from '../components/map/MapQuickControls';
 
 interface RoutePlanningViewProps {
   onCalculateDeterministicRoute: (
@@ -18,17 +31,26 @@ interface RoutePlanningViewProps {
     preference: RoutePreference
   ) => Promise<ActiveRouteData>;
   onImportGpxFromDrive: () => Promise<ActiveRouteData | null>;
-  onStartRecordingBlackbox: (
-    rideId: string,
-    route: ActiveRouteData | null
-  ) => Promise<void>;
+  onStartRecordingBlackbox: (rideId: string, route: ActiveRouteData | null) => Promise<void>;
 }
 
-const ROUTE_PREFERENCES: { id: RoutePreference; label: string }[] = [
+const PREFERENCE_OPTIONS: { id: RoutePreference; label: string }[] = [
   { id: 'RAPIDO', label: 'Rápido' },
   { id: 'SEM_PORTAGENS', label: 'Sem Portagens' },
-  { id: 'NACIONAIS', label: 'Nacionais' },
+  { id: 'NACIONAIS_CURVAS', label: 'Nacionais / Curvas' },
+];
+
+const PROFILE_OPTIONS: { id: RiderProfile; label: string }[] = [
+  { id: 'STANDARD', label: 'Standard' },
+  { id: 'URBAN_RIDER', label: 'Urban Rider' },
   { id: 'TOURING', label: 'Touring' },
+];
+
+const VIEW_MODE_CYCLE: { id: MapViewMode; label: string }[] = [
+  { id: '3D_SIMPLES', label: '3D' },
+  { id: 'BIRD_VIEW', label: 'BIRD' },
+  { id: '2D', label: '2D' },
+  { id: 'CARTA_MILITAR', label: 'CARTA' },
 ];
 
 export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
@@ -36,913 +58,843 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   onImportGpxFromDrive,
   onStartRecordingBlackbox,
 }) => {
-  const riderProfile = useRideStore((s) => s.riderProfile);
-  const routePreference = useRideStore((s) => s.routePreference);
-  const favorites = useRideStore((s) => s.favorites);
-  const recents = useRideStore((s) => s.recents);
-  const lastTouchedMapCoord = useRideStore((s) => s.lastTouchedMapCoord);
-  const panelSide = useRideStore((s) => s.mapUi.panelSide);
-
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [isFavoritesManagerOpen, setIsFavoritesManagerOpen] = useState(false);
-  const [isCompactRoutePreview, setIsCompactRoutePreview] = useState(false);
-  const [isMapMenuOpen, setIsMapMenuOpen] = useState(false);
-
   const [destination, setDestination] = useState('');
-  const [selectedLabel, setSelectedLabel] = useState('');
+  const [destinationSubtitle, setDestinationSubtitle] = useState('');
+  const [preference, setPreference] = useState<RoutePreference>('RAPIDO');
   const [previewRoute, setPreviewRoute] = useState<ActiveRouteData | null>(null);
   const [isCalculating, setIsCalculating] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Recolher/expandir painel inferior em modo vertical (iPhone antigo & Android moderno)
+  const [isSheetCollapsed, setIsSheetCollapsed] = useState(false);
+
+  const [suggestions, setSuggestions] = useState<AutocompleteSuggestion[]>([]);
+  const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
+  const [shortcuts, setShortcuts] = useState(() => loadPlanningShortcuts());
+  const [isManagingFavorites, setIsManagingFavorites] = useState(false);
   const [newFavLabel, setNewFavLabel] = useState('');
   const [newFavQuery, setNewFavQuery] = useState('');
 
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const riderProfile = useRideStore((s) => s.riderProfile);
+  const mapUi = useRideStore((s) => s.mapUi);
+  const lastTouchedMapCoord = useRideStore((s) => s.lastTouchedMapCoord);
+  const isSidebarLeft = mapUi.panelSide === 'ESQUERDA';
 
-  const openExpandedSheet = (openFavs = false) => {
-    setIsCompactRoutePreview(false);
-    setIsFavoritesManagerOpen(openFavs);
-    setIsExpanded(true);
-    if (!openFavs) {
-      window.requestAnimationFrame(() => {
-        searchInputRef.current?.focus();
-      });
+  const currentViewLabel =
+    VIEW_MODE_CYCLE.find((m) => m.id === mapUi.viewMode)?.label ?? '3D';
+
+  useEffect(() => {
+    const trimmed = destination.trim();
+    if (trimmed.length < 2 || trimmed.startsWith('Ponto no Mapa')) {
+      setSuggestions([]);
+      setIsSearchingPlaces(false);
+      return;
     }
+
+    let cancelled = false;
+    setIsSearchingPlaces(true);
+    const timer = window.setTimeout(async () => {
+      const latest = telemetryBus.getLatest();
+      const results = await fetchDestinationSuggestions(trimmed, {
+        lat: latest.snappedLat || latest.lat,
+        lon: latest.snappedLon || latest.lon,
+      });
+      if (!cancelled) {
+        setSuggestions(results);
+        setIsSearchingPlaces(false);
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [destination]);
+
+  const cycleViewMode = () => {
+    const idx = VIEW_MODE_CYCLE.findIndex((m) => m.id === mapUi.viewMode);
+    const next = VIEW_MODE_CYCLE[(idx + 1) % VIEW_MODE_CYCLE.length];
+    rideStore.setMapUi({ viewMode: next.id });
   };
 
-  const runRouteCalculation = async (
-    query: string,
-    displayLabel?: string,
-    prefOverride?: RoutePreference,
-    keepCompactPreview = false
+  const toggleColorScheme = () => {
+    const next: MapColorScheme = mapUi.colorScheme === 'NOITE' ? 'DIA' : 'NOITE';
+    rideStore.setMapUi({ colorScheme: next });
+  };
+
+  const adjustZoom = (delta: number) => {
+    const prevOffset =
+      typeof (mapUi as unknown as { zoomOffset?: number }).zoomOffset === 'number'
+        ? (mapUi as unknown as { zoomOffset: number }).zoomOffset
+        : 0;
+    const nextOffset = Math.max(-4, Math.min(3.5, prevOffset + delta));
+    rideStore.setMapUi({ zoomOffset: nextOffset } as Partial<typeof mapUi>);
+  };
+
+  const calculateRouteForQuery = async (
+    queryText: string,
+    displayTitle?: string,
+    displaySub?: string,
+    overridePref?: RoutePreference,
+    overrideProf?: RiderProfile
   ) => {
-    const cleanQuery = query.trim();
-    if (!cleanQuery || isCalculating) return;
+    const effectivePref = overridePref ?? preference;
+    const effectiveProf = overrideProf ?? riderProfile;
+    const cleaned = queryText.trim();
+    if (!cleaned) return;
 
-    const activePref = prefOverride ?? routePreference;
-    setIsCalculating(true);
     setErrorMsg(null);
-    setDestination(cleanQuery);
-    setSelectedLabel(displayLabel || cleanQuery);
-
-    if (keepCompactPreview) {
-      setIsExpanded(false);
-      setIsFavoritesManagerOpen(false);
-      setIsCompactRoutePreview(true);
-    }
+    setSuggestions([]);
+    setIsCalculating(true);
 
     try {
       const route = await onCalculateDeterministicRoute(
-        cleanQuery,
-        riderProfile,
-        activePref
+        cleaned,
+        effectiveProf,
+        effectivePref
       );
-      setPreviewRoute(route);
-      if (!displayLabel) {
-        setSelectedLabel(route.destinationLabel);
+      const finalName = displayTitle || route.destinationName || cleaned;
+      const finalSub = displaySub || route.destinationSubtitle || '';
+
+      const enrichedRoute: ActiveRouteData = {
+        ...route,
+        destinationName: finalName,
+        destinationSubtitle: finalSub,
+      };
+
+      setPreviewRoute(enrichedRoute);
+      setDestination(finalName);
+      setDestinationSubtitle(finalSub);
+      rideStore.setActiveRoute(enrichedRoute);
+
+      if (!cleaned.startsWith('Ponto no Mapa')) {
+        const updated = saveRecentDestination({
+          label: finalName,
+          subtitle: finalSub,
+          query: cleaned,
+          lat: enrichedRoute.destination.lat,
+          lon: enrichedRoute.destination.lon,
+        });
+        setShortcuts(updated);
       }
-      rideStore.addRecent({
-        label: displayLabel || route.destinationLabel,
-        query: cleanQuery,
-        icon: 'STAR',
-      });
-    } catch {
-      setErrorMsg(
-        'Não foi possível calcular o trajeto. Verifica o destino ou a ligação.'
-      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Falha ao calcular rota.');
     } finally {
       setIsCalculating(false);
     }
   };
 
-  const handleFormSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    void runRouteCalculation(destination);
+  const handleSelectSuggestion = (item: AutocompleteSuggestion) => {
+    setDestination(item.title);
+    setDestinationSubtitle(item.subtitle);
+    setSuggestions([]);
+    calculateRouteForQuery(
+      `${item.lat.toFixed(5)},${item.lon.toFixed(5)}`,
+      item.title,
+      item.subtitle
+    );
   };
 
-  const handleSelectPreference = (pref: RoutePreference) => {
-    rideStore.setRoutePreference(pref);
-    if (destination.trim()) {
-      void runRouteCalculation(
-        destination,
-        selectedLabel || destination,
-        pref,
-        isCompactRoutePreview
-      );
-    }
+  const handleSelectSavedItem = (item: SavedDestinationItem) => {
+    setDestination(item.label);
+    setDestinationSubtitle(item.subtitle || '');
+    const targetQuery =
+      typeof item.lat === 'number' && typeof item.lon === 'number'
+        ? `${item.lat.toFixed(5)},${item.lon.toFixed(5)}`
+        : item.query;
+    calculateRouteForQuery(targetQuery, item.label, item.subtitle || '');
   };
 
-  const handleUseLastTouchedPoint = () => {
+  const handleSelectMapPin = () => {
     if (!lastTouchedMapCoord) return;
-    const coordStr = `${lastTouchedMapCoord.lat.toFixed(5)}, ${lastTouchedMapCoord.lon.toFixed(5)}`;
-    void runRouteCalculation(coordStr, `Ponto no Mapa (${coordStr})`, undefined, true);
+    const coordStr = `${lastTouchedMapCoord.lat.toFixed(5)},${lastTouchedMapCoord.lon.toFixed(5)}`;
+    const title = `Ponto no Mapa (${lastTouchedMapCoord.lat.toFixed(4)}, ${lastTouchedMapCoord.lon.toFixed(4)})`;
+    setDestination(title);
+    setDestinationSubtitle('Coordenada selecionada diretamente no mapa');
+    calculateRouteForQuery(coordStr, title, 'Coordenada selecionada no mapa');
   };
 
-  const handleLoadDriveGpx = async () => {
-    setIsCalculating(true);
+  const handleImportGpx = async () => {
     setErrorMsg(null);
+    setIsCalculating(true);
     try {
       const route = await onImportGpxFromDrive();
       if (route) {
         setPreviewRoute(route);
-        setSelectedLabel(route.destinationLabel);
-        setDestination(route.destinationLabel);
-        setIsExpanded(false);
-        setIsFavoritesManagerOpen(false);
-        setIsCompactRoutePreview(true);
+        setDestination(route.destinationName);
+        setDestinationSubtitle('Traçado GPX importado');
+        rideStore.setActiveRoute(route);
       }
-    } catch {
-      setErrorMsg('Erro ao importar GPX.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao importar GPX.');
     } finally {
       setIsCalculating(false);
     }
   };
 
-  const handleBeginNavigation = async () => {
-    if (!previewRoute) return;
-    intercomAudioEngine.unlockAudioSession();
+  const handleStartRide = async () => {
+    if (isStarting) return;
+    setIsStarting(true);
+    setErrorMsg(null);
+    try {
+      let routeToStart = previewRoute;
+      if (!routeToStart && destination.trim().length > 0) {
+        routeToStart = await onCalculateDeterministicRoute(
+          destination.trim(),
+          riderProfile,
+          preference
+        );
+        setPreviewRoute(routeToStart);
+        rideStore.setActiveRoute(routeToStart);
+      }
 
-    const rideId = `ride_${Date.now()}`;
-    navigationEngine.resetForNewRoute();
-    await onStartRecordingBlackbox(rideId, previewRoute);
-    rideStore.startTurnByTurnRide(previewRoute, rideId);
+      const cfg = loadExtendedConfig();
+      const safeCallsign =
+        cfg.pilot.callsign.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Piloto';
+      const nowIso = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const rideId = `MotoAtlas_${safeCallsign}_${nowIso}`;
 
-    intercomAudioEngine.enqueue({
-      id: `start_${rideId}`,
-      priority: 4,
-      text: `Rota iniciada para ${previewRoute.destinationLabel}. Boa viagem.`,
-      expiresAt: Date.now() + 6000,
+      await onStartRecordingBlackbox(rideId, routeToStart);
+      rideStore.setScreen('ACTIVE_RIDE');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao iniciar viagem.');
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  const handleAddFavorite = async () => {
+    if (!newFavLabel.trim() || !newFavQuery.trim()) return;
+    const latest = telemetryBus.getLatest();
+    const geo = await geocodeDestinationQuery(newFavQuery.trim(), {
+      lat: latest.snappedLat || latest.lat,
+      lon: latest.snappedLon || latest.lon,
     });
-  };
-
-  const handleBeginFreeRide = async () => {
-    intercomAudioEngine.unlockAudioSession();
-
-    const rideId = `freeride_${Date.now()}`;
-    navigationEngine.resetForNewRoute();
-    await onStartRecordingBlackbox(rideId, null);
-    rideStore.startFreeRide(rideId);
-
-    intercomAudioEngine.enqueue({
-      id: `freeride_${rideId}`,
-      priority: 4,
-      text: 'Caixa negra ativa em condução livre. Radares monitorizados.',
-      expiresAt: Date.now() + 6000,
+    const updated = addFavoriteDestination({
+      label: newFavLabel.trim(),
+      subtitle: geo?.subtitle || newFavQuery.trim(),
+      query: newFavQuery.trim(),
+      lat: geo?.coord.lat,
+      lon: geo?.coord.lon,
     });
+    setShortcuts(updated);
+    setNewFavLabel('');
+    setNewFavQuery('');
   };
 
-  const handlePoiQuickSearch = (label: string, query: string) => {
-    void runRouteCalculation(query, label, undefined, true);
+  const clearSelectedRoute = () => {
+    setPreviewRoute(null);
+    setDestination('');
+    setDestinationSubtitle('');
+    setSuggestions([]);
+    setIsSheetCollapsed(false);
+    rideStore.setActiveRoute(null);
   };
-
-  const isCurrentFavorite = favorites.some(
-    (f) =>
-      f.label.toLowerCase() === (selectedLabel || destination).trim().toLowerCase()
-  );
-
-  const isLeftSide = panelSide === 'ESQUERDA';
-
-  const getFavEmoji = (fav: SavedPlaceItem) => {
-    if (fav.icon === 'HOME' || fav.label.toLowerCase().includes('casa')) return '🏠';
-    if (fav.icon === 'WORK' || fav.label.toLowerCase().includes('trabalho'))
-      return '💼';
-    return '★';
-  };
-
-  // Carrossel Horizontal "★ Os Nossos Favoritos" (Idêntico à v3, 100% opaco no Tema Dia e Noite)
-  const renderHorizontalFavoritesStrip = () => (
-    <div className="space-y-1.5 shrink-0">
-      <div className="flex items-center justify-between px-0.5">
-        <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
-          ★ Os Nossos Favoritos
-        </span>
-        <button
-          type="button"
-          onClick={() => openExpandedSheet(true)}
-          className="text-[10px] font-black text-slate-300 hover:text-amber-300 active:opacity-80"
-        >
-          Gerir ›
-        </button>
-      </div>
-
-      <div
-        className="flex items-stretch gap-2 overflow-x-auto pb-1 touch-pan-x"
-        style={{ WebkitOverflowScrolling: 'touch' }}
-      >
-        <button
-          type="button"
-          onClick={() => void handleBeginFreeRide()}
-          className="min-w-[104px] min-h-[62px] px-3 py-2 rounded-2xl bg-[#0F2A22] hover:bg-[#14372D] border-2 border-emerald-400 flex flex-col items-start justify-between shrink-0 active:scale-95 transition-all text-left shadow-md"
-        >
-          <span className="text-base leading-none">🏍️</span>
-          <span className="text-xs font-black text-emerald-200 whitespace-nowrap">
-            Ride Free
-          </span>
-        </button>
-
-        {favorites.map((fav) => {
-          const emoji = getFavEmoji(fav);
-          const borderClass =
-            emoji === '🏠'
-              ? 'border-cyan-400/55'
-              : emoji === '💼'
-              ? 'border-indigo-400/55'
-              : 'border-slate-700';
-          return (
-            <button
-              key={fav.id}
-              type="button"
-              onClick={() =>
-                void runRouteCalculation(fav.query, fav.label, undefined, true)
-              }
-              className={`min-w-[114px] max-w-[162px] min-h-[62px] px-3 py-2 rounded-2xl bg-[#131B2A] hover:bg-slate-800 border ${borderClass} flex flex-col items-start justify-between shrink-0 active:scale-95 transition-all text-left`}
-            >
-              <span className="text-sm leading-none text-amber-400">{emoji}</span>
-              <span className="text-xs font-black text-white w-full truncate">
-                {fav.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  // Fila de 5 Botões Rápidos (Favoritos | Importar GPX | Combustível | Parques | Oficinas)
-  const renderCategoryActionButtons = () => (
-    <div className="grid grid-cols-5 gap-1.5 pt-0.5 shrink-0">
-      <button
-        type="button"
-        onClick={() => setIsFavoritesManagerOpen(true)}
-        className="min-h-[60px] py-2 px-1 rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-amber-400/55 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
-      >
-        <span className="text-base leading-none text-amber-400">★</span>
-        <span className="text-[10px] sm:text-[11px] font-black text-slate-100 truncate max-w-full">
-          Favoritos
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() => void handleLoadDriveGpx()}
-        className="min-h-[60px] py-2 px-1 rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-[#00E5FF]/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all text-cyan-200"
-      >
-        <span className="text-base leading-none text-[#00E5FF]">🗺️</span>
-        <span className="text-[10px] sm:text-[11px] font-black text-cyan-100 truncate max-w-full">
-          Importar GPX
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() =>
-          handlePoiQuickSearch('Posto de Combustível Próximo', 'Posto de Combustível')
-        }
-        className="min-h-[60px] py-2 px-1 rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-emerald-500/45 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all text-slate-100"
-      >
-        <span className="text-base leading-none">⛽</span>
-        <span className="text-[10px] sm:text-[11px] font-black truncate max-w-full">
-          Combustível
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() =>
-          handlePoiQuickSearch('Parque de Estacionamento', 'Parque Estacionamento Motos')
-        }
-        className="min-h-[60px] py-2 px-1 rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-sky-400/45 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all text-slate-100"
-      >
-        <span className="text-base leading-none">🅿️</span>
-        <span className="text-[10px] sm:text-[11px] font-black truncate max-w-full">
-          Parques
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() =>
-          handlePoiQuickSearch('Oficina de Motos Próxima', 'Oficina Motos')
-        }
-        className="min-h-[60px] py-2 px-1 rounded-2xl bg-[#161F30] hover:bg-[#1E293B] border border-slate-700 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all text-slate-100"
-      >
-        <span className="text-base leading-none">🔧</span>
-        <span className="text-[10px] sm:text-[11px] font-black truncate max-w-full">
-          Oficinas
-        </span>
-      </button>
-    </div>
-  );
 
   return (
-    <div className="relative h-full w-full bg-[#0A0E14] text-white overflow-hidden select-none">
-      {/* Mapa Vetorial Interativo */}
+    <div className="relative h-[100dvh] min-h-screen w-screen overflow-hidden bg-[#0A0E14] text-white select-none">
+      {/* 1. MAPA INTERATIVO FULL-SCREEN */}
       <div className="absolute inset-0 z-0">
         <TacticalMapView previewRoute={previewRoute} interactiveTouchSelect={true} />
       </div>
 
-      {/* Controlos Superiores e Inferiores do Mapa */}
-      {!isExpanded && (
-        <MapQuickControls
-          isMenuOpen={isMapMenuOpen}
-          onToggleMenu={() => setIsMapMenuOpen((v) => !v)}
-          showPanelSideOption={true}
-          contextLabel="Voltar ao Mapa"
-        />
-      )}
-
-      {/* ==========================================================================
-          ESTADO 1: PAINEL COLAPSADO / PRÉ-VISUALIZAÇÃO COMPACTA (Grafismo v3 Opaco)
-         ========================================================================== */}
-      {!isExpanded && (
-        <aside
-          className={`relative z-10 h-full w-full flex flex-col justify-end pointer-events-none px-2 sm:px-3 landscape:px-0 landscape:w-[315px] landscape:py-1.5 ${
-            isLeftSide
-              ? 'mr-auto landscape:pl-1.5 landscape:pr-0'
-              : 'ml-auto landscape:pr-1.5 landscape:pl-0'
-          }`}
+      {/* 2. CONTROLOS FLUTUANTES SUPERIORES (Respeitam safe-area-inset-top em iOS & Android) */}
+      <div
+        style={{ paddingTop: 'max(10px, env(safe-area-inset-top))' }}
+        className={`absolute top-0 z-20 px-3 flex items-center gap-2 ${
+          isSidebarLeft ? 'right-0' : 'left-0'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={cycleViewMode}
+          style={{ backgroundColor: '#0E141D' }}
+          className="min-h-[46px] px-3 rounded-2xl bg-[#0E141D] border border-slate-700 flex flex-col items-center justify-center shadow-lg active:scale-95"
         >
-          {isCompactRoutePreview && (selectedLabel || previewRoute) ? (
-            <div
-              className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E] border-t-2 border-x border-[#00E5FF]/70 shadow-[0_-12px_36px_rgba(0,0,0,0.92)] px-3.5 pt-3 pb-3.5 space-y-2.5 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${
-                isLeftSide
-                  ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0'
-                  : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'
-              } landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-between landscape:py-3 landscape:overflow-y-auto`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-[#00E5FF]">
-                    ROTA PRONTA
-                  </span>
-                  <p className="text-base landscape:text-sm font-black text-white truncate">
-                    {selectedLabel || previewRoute?.destinationLabel}
-                  </p>
-                  <p className="text-[11px] font-semibold text-slate-400 truncate">
-                    {previewRoute?.roadSummary || destination}
-                  </p>
-                </div>
+          <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">
+            VISTA
+          </span>
+          <span className="text-xs font-black text-amber-300">{currentViewLabel}</span>
+        </button>
 
+        <button
+          type="button"
+          onClick={toggleColorScheme}
+          style={{ backgroundColor: '#0E141D' }}
+          className="min-h-[46px] px-3 rounded-2xl bg-[#0E141D] border border-slate-700 flex flex-col items-center justify-center shadow-lg active:scale-95"
+        >
+          <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">
+            TEMA
+          </span>
+          <span className="text-xs font-black text-slate-100">
+            {mapUi.colorScheme === 'NOITE' ? 'NOITE' : 'DIA'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => rideStore.setMapUi({ voiceMuted: !mapUi.voiceMuted })}
+          style={{ backgroundColor: '#0E141D' }}
+          className={`min-h-[46px] w-12 rounded-2xl bg-[#0E141D] border flex items-center justify-center shadow-lg active:scale-95 ${
+            mapUi.voiceMuted
+              ? 'border-rose-500/70 text-rose-400'
+              : 'border-[#00E5FF]/60 text-[#00E5FF]'
+          }`}
+          aria-label="Alternar Voz"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M11 5L6 9H2V15H6L11 19V5Z"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+            {mapUi.voiceMuted ? (
+              <path
+                d="M22 9L16 15M16 9L22 15"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+            ) : (
+              <path
+                d="M15.5 8.5C16.8 9.8 16.8 14.2 15.5 15.5"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+            )}
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => rideStore.setScreen('SETTINGS')}
+          style={{ backgroundColor: '#0E141D' }}
+          className="min-h-[46px] w-12 rounded-2xl bg-[#0E141D] border border-slate-700 text-slate-200 flex items-center justify-center shadow-lg active:scale-95"
+          aria-label="Definições MotoAtlas"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="2.2" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+              stroke="currentColor"
+              strokeWidth="1.8"
+            />
+          </svg>
+        </button>
+      </div>
+
+      {/* 3. PAINEL DE DESTINO & ATALHOS (Recolhível em Retrato + Safe-Area Bottom) */}
+      <aside
+        style={{
+          backgroundColor: 'rgba(13, 18, 26, 0.96)',
+          paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+        }}
+        className={`absolute z-20 flex flex-col bg-[#0D121A]/96 backdrop-blur-md border-[#00E5FF]/40 shadow-[0_0_32px_rgba(0,0,0,0.88)] transition-all duration-200 ${
+          isSidebarLeft
+            ? 'bottom-0 left-0 right-0 max-h-[60%] rounded-t-3xl border-t-2 landscape:top-0 landscape:bottom-0 landscape:right-auto landscape:w-[44%] landscape:max-w-[330px] landscape:max-h-none landscape:rounded-none landscape:rounded-r-3xl landscape:border-t-0 landscape:border-r-2'
+            : 'bottom-0 left-0 right-0 max-h-[60%] rounded-t-3xl border-t-2 landscape:top-0 landscape:bottom-0 landscape:left-auto landscape:w-[44%] landscape:max-w-[330px] landscape:max-h-none landscape:rounded-none landscape:rounded-l-3xl landscape:border-t-0 landscape:border-l-2'
+        }`}
+      >
+        {/* Pega superior interativa em Retrato para recolher/expandir e ver o mapa */}
+        <button
+          type="button"
+          onClick={() => setIsSheetCollapsed((v) => !v)}
+          className="landscape:hidden w-full pt-2.5 pb-1 flex flex-col items-center justify-center gap-1"
+          aria-label={isSheetCollapsed ? 'Expandir painel de destino' : 'Recolher painel para ver mapa'}
+        >
+          <div className="w-11 h-1.5 rounded-full bg-slate-600" />
+          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+            {isSheetCollapsed ? '▲ EXPANDIR DESTINO' : '▼ VER MAPA COMPLETO'}
+          </span>
+        </button>
+
+        {/* Barra de Controlos Rápidos do Mapa integrada no topo do painel em Retrato (sem sobrepor o home indicator) */}
+        <div className="landscape:hidden px-3.5 pb-2 flex items-center justify-between gap-1.5">
+          {lastTouchedMapCoord ? (
+            <button
+              type="button"
+              onClick={handleSelectMapPin}
+              style={{ backgroundColor: '#241B08' }}
+              className="flex-1 min-h-[40px] px-2.5 rounded-xl bg-[#241B08] border border-amber-400/80 text-amber-200 font-black text-[11px] flex items-center justify-between gap-1.5 truncate"
+            >
+              <span className="truncate">📍 Ponto no Mapa</span>
+              <span className="text-amber-300 shrink-0">Ir →</span>
+            </button>
+          ) : (
+            <span className="text-[10px] font-bold text-slate-400 truncate">
+              Toca no mapa para marcar ponto
+            </span>
+          )}
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                rideStore.setMapUi({
+                  orientation: mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
+                })
+              }
+              style={{ backgroundColor: '#121923' }}
+              className="w-10 h-10 rounded-xl bg-[#121923] border border-slate-700 text-xs font-black text-[#00E5FF]"
+              aria-label="Alternar Orientação"
+            >
+              {mapUi.orientation === 'MARCHA' ? '🧭' : 'N'}
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(-0.7)}
+              style={{ backgroundColor: '#121923' }}
+              className="w-10 h-10 rounded-xl bg-[#121923] border border-slate-700 text-base font-black text-white"
+              aria-label="Reduzir Zoom"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(+0.7)}
+              style={{ backgroundColor: '#121923' }}
+              className="w-10 h-10 rounded-xl bg-[#121923] border border-slate-700 text-base font-black text-[#00E5FF]"
+              aria-label="Aumentar Zoom"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={() => rideStore.triggerMapRecenter()}
+              style={{ backgroundColor: '#121923' }}
+              className="w-10 h-10 rounded-xl bg-[#121923] border border-[#00E5FF]/60 text-xs font-black text-white"
+              aria-label="Recentrar na Mota"
+            >
+              ◎
+            </button>
+          </div>
+        </div>
+
+        {/* Conteúdo Scrollável (quando recolhido em retrato, mostra apenas a barra Destino? ou Rota Pronta) */}
+        <div className="flex-1 overflow-y-auto px-3.5 pb-2 space-y-2.5 landscape:pt-4">
+          {previewRoute ? (
+            <div
+              style={{ backgroundColor: '#121923' }}
+              className="p-3 rounded-2xl bg-[#121923] border-2 border-[#00E5FF]/60 space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-[#00E5FF]">
+                    ROTA PRONTA
+                  </div>
+                  <div className="text-base font-black text-white truncate">
+                    {previewRoute.destinationName}
+                  </div>
+                  {destinationSubtitle && (
+                    <div className="text-[11px] font-bold text-slate-400 truncate">
+                      {destinationSubtitle}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsCompactRoutePreview(false);
-                    setPreviewRoute(null);
-                  }}
-                  aria-label="Cancelar pré-visualização"
-                  className="min-w-[42px] min-h-[42px] rounded-xl bg-[#161F30] hover:bg-slate-800 border border-slate-700 text-xs font-black text-slate-200 flex items-center justify-center shrink-0 active:scale-95"
+                  onClick={clearSelectedRoute}
+                  style={{ backgroundColor: '#0A0E14' }}
+                  className="min-h-[42px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-xs font-black text-slate-300 shrink-0"
                 >
                   ✕
                 </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
-                {ROUTE_PREFERENCES.map((pref) => {
-                  const active = routePreference === pref.id;
-                  return (
+              {!isSheetCollapsed && (
+                <>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {PREFERENCE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setPreference(opt.id);
+                          calculateRouteForQuery(
+                            `${previewRoute.destination.lat.toFixed(5)},${previewRoute.destination.lon.toFixed(5)}`,
+                            previewRoute.destinationName,
+                            destinationSubtitle,
+                            opt.id,
+                            riderProfile
+                          );
+                        }}
+                        style={{
+                          backgroundColor: preference === opt.id ? '#00E5FF' : '#0A0E14',
+                        }}
+                        className={`min-h-[40px] px-1 rounded-xl font-black text-[10px] truncate transition-all ${
+                          preference === opt.id
+                            ? 'bg-[#00E5FF] text-[#0A0E14]'
+                            : 'bg-[#0A0E14] text-slate-300 border border-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                     <button
-                      key={pref.id}
                       type="button"
-                      onClick={() => handleSelectPreference(pref.id)}
-                      className={`min-h-[40px] px-1.5 rounded-xl border font-black text-[11px] truncate transition-all active:scale-95 ${
-                        active
-                          ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-cyan-200'
-                          : 'bg-[#131B2A] border-slate-800 text-slate-300'
-                      }`}
+                      onClick={() => {
+                        const idx = PROFILE_OPTIONS.findIndex((p) => p.id === riderProfile);
+                        const next = PROFILE_OPTIONS[(idx + 1) % PROFILE_OPTIONS.length];
+                        rideStore.setRiderProfile(next.id);
+                        calculateRouteForQuery(
+                          `${previewRoute.destination.lat.toFixed(5)},${previewRoute.destination.lon.toFixed(5)}`,
+                          previewRoute.destinationName,
+                          destinationSubtitle,
+                          preference,
+                          next.id
+                        );
+                      }}
+                      style={{ backgroundColor: '#0A0E14' }}
+                      className="min-h-[40px] px-1 rounded-xl bg-[#0A0E14] border border-[#00E5FF]/50 text-[10px] font-black text-[#00E5FF] truncate"
                     >
-                      {pref.label}
+                      {PROFILE_OPTIONS.find((p) => p.id === riderProfile)?.label}
                     </button>
-                  );
-                })}
-              </div>
+                  </div>
 
-              {isCalculating ? (
-                <div className="min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#131B2A] border border-slate-800 flex items-center justify-center text-xs font-bold text-[#00E5FF]">
-                  A traçar rota no mapa...
-                </div>
-              ) : errorMsg ? (
-                <div className="p-3 rounded-2xl bg-[#2B0C14] border border-[#FF2A4B] text-xs font-bold text-rose-200">
-                  {errorMsg}
-                </div>
-              ) : (
-                previewRoute && (
-                  <div className="w-full min-h-[56px] px-3.5 py-2 rounded-2xl bg-[#0F2A22] border-2 border-emerald-400 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-black uppercase tracking-wider text-emerald-300 truncate">
-                        PERCURSO OTIMIZADO ({previewRoute.source})
-                      </p>
-                      <p className="text-xs font-semibold text-slate-200 truncate">
-                        {previewRoute.roadSummary || previewRoute.destinationLabel}
-                      </p>
+                  <div
+                    style={{ backgroundColor: '#0A0E14' }}
+                    className="p-2.5 rounded-xl bg-[#0A0E14] border border-emerald-500/40 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-emerald-400 truncate">
+                        {previewRoute.routeSummary || 'PERCURSO OTIMIZADO'}
+                      </div>
+                      <div className="text-xs font-bold text-slate-300 truncate">
+                        {previewRoute.viaSummary || 'Traçado calculado'}
+                      </div>
                     </div>
-                    <div className="text-right shrink-0 tabular-nums">
-                      <p className="text-sm font-black text-white">
-                        {Math.max(1, Math.round(previewRoute.calibratedEtaS / 60))} min
-                      </p>
-                      <p className="text-[11px] font-bold text-[#00E5FF]">
-                        {(previewRoute.totalDistanceM / 1000).toFixed(1)} km
-                      </p>
+                    <div className="text-right shrink-0">
+                      <div className="text-lg font-black text-white tabular-nums leading-tight">
+                        {Math.max(1, Math.round(previewRoute.totalDurationSeconds / 60))} min
+                      </div>
+                      <div className="text-xs font-bold text-[#00E5FF] tabular-nums">
+                        {(previewRoute.totalDistanceMeters / 1000).toFixed(1)} km
+                      </div>
                     </div>
                   </div>
-                )
+                </>
               )}
 
               <button
                 type="button"
-                disabled={!previewRoute || isCalculating}
-                onClick={() => void handleBeginNavigation()}
-                className="w-full min-h-[54px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0A0E14] font-black text-sm sm:text-base tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.4)] active:scale-[0.98] transition-all shrink-0"
+                onClick={handleStartRide}
+                disabled={isStarting}
+                className="w-full min-h-[52px] rounded-2xl bg-emerald-400 active:bg-emerald-300 text-[#0A0E14] font-black text-sm uppercase tracking-wider shadow-[0_0_24px_rgba(52,211,153,0.45)] disabled:opacity-50"
               >
-                INICIAR NAVEGAÇÃO →
+                {isStarting ? 'A ARRANCAR...' : 'INICIAR NAVEGAÇÃO →'}
               </button>
             </div>
           ) : (
-            <div
-              className={`w-full max-w-xl mx-auto rounded-t-[26px] bg-[#0D131E] border-t-2 border-x border-slate-700/95 shadow-[0_-10px_32px_rgba(0,0,0,0.88)] px-3.5 pt-2 pb-3 space-y-2.5 pointer-events-auto landscape:max-w-none landscape:mx-0 landscape:h-full landscape:rounded-none ${
-                isLeftSide
-                  ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0'
-                  : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'
-              } landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto`}
-            >
-              {/* Pega visual superior em Portrait */}
-              <button
-                type="button"
-                onClick={() => openExpandedSheet(false)}
-                aria-label="Expandir pesquisa de destino"
-                className="w-full min-h-[20px] flex items-center justify-center py-0.5 landscape:hidden"
-              >
-                <span className="w-12 h-1.5 rounded-full bg-slate-500/90" />
-              </button>
-
-              {/* 1. Campo "Destino?" com Borda Ciano (Fiel à v3) */}
-              <button
-                type="button"
-                onClick={() => openExpandedSheet(false)}
-                className="w-full min-h-[52px] px-4 rounded-2xl bg-[#161F30] hover:bg-[#1C273C] border-2 border-[#00E5FF] flex items-center gap-3 text-left shadow-inner active:scale-[0.99] transition-all shrink-0"
-              >
-                <span className="w-9 h-9 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/50 flex items-center justify-center shrink-0">
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-5 h-5 text-[#00E5FF]"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
-                </span>
-                <span className="flex-1 text-base landscape:text-sm font-black text-slate-100 truncate">
-                  Destino?
-                </span>
-              </button>
-
-              {/* 2. ★ OS NOSSOS FAVORITOS */}
-              {renderHorizontalFavoritesStrip()}
-
-              {/* 3. RECENTES */}
-              <div className="pt-2 border-t border-slate-800 space-y-1.5 flex-1 min-h-0">
-                <div className="flex items-center justify-between px-0.5">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
-                    🕒 Recentes
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openExpandedSheet(false)}
-                    className="text-[11px] font-black text-[#00E5FF] active:opacity-80"
-                  >
-                    Ver todos / Editar ↑
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-1.5 overflow-y-auto">
-                  {recents.slice(0, 3).map((rec) => (
-                    <button
-                      key={rec.id}
-                      type="button"
-                      onClick={() =>
-                        void runRouteCalculation(
-                          rec.query,
-                          rec.label,
-                          undefined,
-                          true
-                        )
+            <>
+              <div className="relative">
+                <div
+                  style={{ backgroundColor: '#121923' }}
+                  className="flex items-center gap-2.5 min-h-[52px] px-3.5 rounded-2xl bg-[#121923] border-2 border-[#00E5FF]/80 focus-within:border-[#00E5FF]"
+                >
+                  <span className="text-[#00E5FF] text-lg font-black shrink-0">⌕</span>
+                  <input
+                    type="text"
+                    value={destination}
+                    onChange={(e) => {
+                      setDestination(e.target.value);
+                      if (isSheetCollapsed) setIsSheetCollapsed(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && destination.trim()) {
+                        calculateRouteForQuery(destination);
                       }
-                      className="w-full min-h-[42px] px-3 py-1.5 rounded-xl bg-[#131B2A] hover:bg-slate-800 border border-slate-800 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-all"
-                    >
-                      <span className="text-xs font-bold text-slate-100 truncate">
-                        {rec.label}
-                      </span>
-                      <span className="text-[10px] font-black text-cyan-300 shrink-0">
-                        Ir →
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {lastTouchedMapCoord && (
-                <div className="w-full min-h-[44px] rounded-xl bg-[#261D0D] border border-amber-400/80 flex items-center justify-between overflow-hidden shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleUseLastTouchedPoint}
-                    className="flex-1 min-h-[44px] px-2.5 text-left flex items-center justify-between gap-1.5 text-amber-300 font-black text-[11px] active:bg-amber-500/15"
-                  >
-                    <span className="truncate">📍 Ponto no Mapa</span>
-                    <span className="tabular-nums text-[10px] text-amber-200 shrink-0">
-                      {lastTouchedMapCoord.lat.toFixed(4)}, {lastTouchedMapCoord.lon.toFixed(4)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => rideStore.setLastTouchedMapCoord(null)}
-                    aria-label="Cancelar ponto no mapa"
-                    title="Remover ponto do mapa"
-                    className="min-w-[42px] min-h-[44px] border-l border-amber-400/40 text-amber-200 hover:bg-amber-500/20 font-black text-xs flex items-center justify-center shrink-0 active:scale-95"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </aside>
-      )}
-
-      {/* ==========================================================================
-          ESTADO 2: MODAL COMPLETO "DESTINO?" & GESTOR DE FAVORITOS (Grafismo v3)
-         ========================================================================== */}
-      {isExpanded && (
-        <div
-          className="fixed inset-0 z-50 w-full h-full bg-[#0D131E] flex flex-col overflow-y-auto overflow-x-hidden pointer-events-auto"
-          style={{ WebkitOverflowScrolling: 'touch' }}
-        >
-          {/* Cabeçalho Sticky */}
-          <div className="sticky top-0 z-20 px-3.5 sm:px-5 pt-2.5 pb-3 border-b border-slate-800 space-y-2.5 bg-[#0D131E] shrink-0">
-            <div className="w-full flex justify-center py-0.5">
-              <span className="w-12 h-1.5 rounded-full bg-slate-500/80" />
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (isFavoritesManagerOpen) {
-                    setIsFavoritesManagerOpen(false);
-                  } else {
-                    setIsExpanded(false);
-                  }
-                }}
-                className="min-h-[42px] px-3.5 rounded-xl bg-[#161F30] hover:bg-slate-800 border border-slate-700 text-xs font-black text-slate-200 active:scale-95"
-              >
-                {isFavoritesManagerOpen ? '← VOLTAR' : '↓ MAPA'}
-              </button>
-
-              <span className="text-xs font-black uppercase tracking-widest text-[#00E5FF]">
-                {isFavoritesManagerOpen
-                  ? '★ GERIR FAVORITOS'
-                  : previewRoute
-                  ? 'ESCOLHER PERCURSO'
-                  : 'DESTINO?'}
-              </span>
-
-              {previewRoute ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewRoute(null);
-                    setDestination('');
-                  }}
-                  className="min-h-[42px] px-3 rounded-xl bg-[#161F30] border border-slate-700 text-xs font-black text-slate-200 active:scale-95"
-                >
-                  Alterar
-                </button>
-              ) : (
-                <div className="w-[68px]" />
-              )}
-            </div>
-
-            {/* Campo de Pesquisa em Pílula com Lupa Clicável */}
-            {!isFavoritesManagerOpen && (
-              <form onSubmit={handleFormSubmit} className="relative flex items-center">
-                <button
-                  type="submit"
-                  disabled={isCalculating}
-                  aria-label="Pesquisar destino"
-                  className="absolute left-2 w-10 h-10 rounded-xl bg-[#00E5FF]/15 hover:bg-[#00E5FF]/25 border border-[#00E5FF]/50 text-[#00E5FF] flex items-center justify-center active:scale-90 transition-all z-10"
-                >
-                  {isCalculating ? (
-                    <span className="text-xs font-black animate-pulse">...</span>
-                  ) : (
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="w-5 h-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <circle cx="11" cy="11" r="8" />
-                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                    </svg>
-                  )}
-                </button>
-
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
-                  placeholder="Destino? Escreve morada, rua ou local..."
-                  className="w-full min-h-[54px] pl-14 pr-11 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF] text-[16px] font-bold text-white placeholder-slate-400 outline-none"
-                />
-
-                {destination && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDestination('');
-                      setPreviewRoute(null);
-                      searchInputRef.current?.focus();
                     }}
-                    aria-label="Limpar pesquisa"
-                    className="absolute right-2.5 w-8 h-8 rounded-full bg-slate-800 text-slate-200 font-black text-xs flex items-center justify-center"
-                  >
-                    ✕
-                  </button>
-                )}
-              </form>
-            )}
-          </div>
-
-          {/* Corpo com Scroll Vertical */}
-          <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-5 pt-3.5 pb-28 space-y-4">
-            {isFavoritesManagerOpen ? (
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-2xl bg-[#111722] border border-slate-800 space-y-2.5">
-                  <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                    + Adicionar Novo Favorito
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={newFavLabel}
-                      onChange={(e) => setNewFavLabel(e.target.value)}
-                      placeholder="Etiqueta (ex: Casa, Milfontes)"
-                      className="min-h-[46px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-sm font-bold text-white outline-none focus:border-[#00E5FF]"
-                    />
-                    <input
-                      type="text"
-                      value={newFavQuery}
-                      onChange={(e) => setNewFavQuery(e.target.value)}
-                      placeholder="Morada ou Coordenadas"
-                      className="min-h-[46px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-sm font-bold text-white outline-none focus:border-[#00E5FF]"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!newFavLabel.trim() || !newFavQuery.trim()) return;
-                      rideStore.toggleFavorite({
-                        label: newFavLabel.trim(),
-                        query: newFavQuery.trim(),
-                        icon: 'STAR',
-                      });
-                      setNewFavLabel('');
-                      setNewFavQuery('');
-                    }}
-                    className="w-full min-h-[46px] rounded-xl bg-emerald-500 text-[#0A0E14] font-black text-xs uppercase tracking-wider"
-                  >
-                    Guardar Favorito
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {favorites.map((fav) => (
-                    <div
-                      key={fav.id}
-                      className="p-3 rounded-2xl bg-[#111722] border border-slate-800 flex items-center justify-between gap-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void runRouteCalculation(
-                            fav.query,
-                            fav.label,
-                            undefined,
-                            true
-                          )
-                        }
-                        className="flex-1 min-w-0 text-left flex items-center gap-2.5"
-                      >
-                        <span className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-base shrink-0">
-                          {getFavEmoji(fav)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-black text-white truncate">
-                            {fav.label}
-                          </p>
-                          <p className="text-xs font-semibold text-slate-400 truncate">
-                            {fav.query}
-                          </p>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          rideStore.toggleFavorite({
-                            label: fav.label,
-                            query: fav.query,
-                            icon: fav.icon,
-                          })
-                        }
-                        className="min-h-[40px] px-3 rounded-xl bg-[#2B0C14] border border-[#FF2A4B]/50 text-xs font-black text-rose-300"
-                      >
-                        Remover
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <>
-                {lastTouchedMapCoord && (
-                  <div className="w-full min-h-[50px] rounded-2xl bg-[#261D0D] border border-amber-400/75 flex items-center justify-between overflow-hidden">
+                    placeholder="Destino?"
+                    className="flex-1 min-w-0 bg-transparent outline-none text-base font-black text-white placeholder:text-slate-400"
+                  />
+                  {destination && (
                     <button
                       type="button"
-                      onClick={handleUseLastTouchedPoint}
-                      className="flex-1 min-h-[50px] px-4 flex items-center justify-between text-amber-300 font-black text-xs uppercase tracking-wider"
-                    >
-                      <span>📍 Traçar Rota para Ponto no Mapa</span>
-                      <span className="tabular-nums text-[11px] text-amber-200">
-                        {lastTouchedMapCoord.lat.toFixed(4)}, {lastTouchedMapCoord.lon.toFixed(4)}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => rideStore.setLastTouchedMapCoord(null)}
-                      aria-label="Remover ponto tocado no mapa"
-                      className="min-w-[50px] min-h-[50px] border-l border-amber-400/40 text-amber-200 font-black text-sm flex items-center justify-center"
+                      onClick={clearSelectedRoute}
+                      className="text-xs font-black text-slate-400 px-2 py-1"
                     >
                       ✕
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
 
-                {/* 5 Botões Rápidos: Favoritos | Importar GPX | Combustível | Parques | Oficinas */}
-                {renderCategoryActionButtons()}
-
-                {/* Carrossel Horizontal ★ Os Nossos Favoritos */}
-                {renderHorizontalFavoritesStrip()}
-
-                {errorMsg && (
-                  <div className="p-3.5 rounded-2xl bg-[#2B0C14] border border-[#FF2A4B] text-xs font-bold text-rose-200">
-                    {errorMsg}
-                  </div>
-                )}
-
-                {/* Pré-visualização de Rota Calculada no Modal */}
-                {previewRoute && (
-                  <div className="space-y-3 pt-2 border-t border-slate-800">
-                    <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-[#00E5FF]/60 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#00E5FF]">
-                          DESTINO SELECIONADO
-                        </span>
-                        <p className="text-base font-black text-white truncate">
-                          {selectedLabel || previewRoute.destinationLabel}
-                        </p>
+                {(suggestions.length > 0 || isSearchingPlaces) && (
+                  <div
+                    style={{ backgroundColor: '#0E141D' }}
+                    className="mt-1.5 rounded-2xl bg-[#0E141D] border-2 border-[#00E5FF]/60 shadow-2xl overflow-hidden divide-y divide-slate-800"
+                  >
+                    {isSearchingPlaces && suggestions.length === 0 ? (
+                      <div className="p-3 text-xs font-bold text-[#00E5FF]">
+                        A procurar moradas e locais...
                       </div>
+                    ) : (
+                      suggestions.map((sug) => (
+                        <button
+                          key={sug.id}
+                          type="button"
+                          onClick={() => handleSelectSuggestion(sug)}
+                          className="w-full text-left px-3.5 py-2.5 active:bg-[#162232] flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-white truncate">
+                              {sug.title}
+                            </div>
+                            <div className="text-[11px] font-bold text-slate-400 truncate">
+                              {sug.subtitle}
+                            </div>
+                          </div>
+                          {typeof sug.distanceKm === 'number' && (
+                            <span className="text-[11px] font-black text-[#00E5FF] shrink-0">
+                              {sug.distanceKm < 1
+                                ? `${Math.round(sug.distanceKm * 1000)} m`
+                                : `${sug.distanceKm.toFixed(1)} km`}
+                            </span>
+                          )}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {!isSheetCollapsed && (
+                <>
+                  {/* OS NOSSOS FAVORITOS */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                        ★ OS NOSSOS FAVORITOS
+                      </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          const label = (
-                            selectedLabel || previewRoute.destinationLabel
-                          ).trim();
-                          if (!label) return;
-                          rideStore.toggleFavorite({
-                            label,
-                            query: destination || label,
-                            icon: 'STAR',
-                          });
-                        }}
-                        className="min-w-[48px] min-h-[48px] rounded-2xl bg-[#0A0E14] border border-slate-700 text-xl text-amber-400 flex items-center justify-center"
+                        onClick={() => setIsManagingFavorites((v) => !v)}
+                        className="text-[10px] font-black text-slate-400"
                       >
-                        {isCurrentFavorite ? '★' : '☆'}
+                        {isManagingFavorites ? 'Fechar' : 'Gerir ›'}
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {ROUTE_PREFERENCES.map((pref) => {
-                        const active = routePreference === pref.id;
-                        return (
-                          <button
-                            key={pref.id}
-                            type="button"
-                            onClick={() => handleSelectPreference(pref.id)}
-                            className={`min-h-[48px] px-3 rounded-2xl border-2 font-black text-xs transition-all ${
-                              active
-                                ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-cyan-200'
-                                : 'bg-[#111722] border-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {pref.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="p-3.5 rounded-2xl bg-[#0F2A22] border-2 border-emerald-400 flex items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <span className="text-xs font-black uppercase tracking-wider text-emerald-300">
-                          PERCURSO OTIMIZADO ({previewRoute.source})
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={handleStartRide}
+                        disabled={isStarting}
+                        style={{ backgroundColor: '#102620' }}
+                        className="min-h-[58px] p-2 rounded-2xl bg-[#102620] border-2 border-emerald-400/70 text-left flex flex-col justify-between active:scale-95"
+                      >
+                        <span className="text-base">🏍️</span>
+                        <span className="text-xs font-black text-emerald-300 truncate">
+                          Ride Free
                         </span>
-                        <p className="text-xs font-semibold text-slate-200 truncate mt-0.5">
-                          {previewRoute.roadSummary || previewRoute.destinationLabel}
-                        </p>
-                      </div>
-                      <div className="text-right shrink-0 tabular-nums">
-                        <p className="text-base font-black text-white">
-                          {Math.max(1, Math.round(previewRoute.calibratedEtaS / 60))}{' '}
-                          min
-                        </p>
-                        <p className="text-xs font-bold text-[#00E5FF]">
-                          {(previewRoute.totalDistanceM / 1000).toFixed(1)} km
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
+                      </button>
 
-                {/* Secção Recentes */}
-                {!previewRoute && (
-                  <section className="space-y-2 pt-2 border-t border-slate-800">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black uppercase tracking-wider text-slate-300">
-                        🕒 Recentes
-                      </span>
-                      <span className="text-[11px] font-bold text-slate-400">
-                        {recents.length} registos
-                      </span>
+                      {shortcuts.favorites.slice(0, 2).map((fav) => (
+                        <button
+                          key={fav.id}
+                          type="button"
+                          onClick={() => handleSelectSavedItem(fav)}
+                          style={{ backgroundColor: '#121923' }}
+                          className="min-h-[58px] p-2 rounded-2xl bg-[#121923] border border-slate-700 text-left flex flex-col justify-between active:scale-95"
+                        >
+                          <span className="text-base">{fav.icon || '★'}</span>
+                          <span className="text-xs font-black text-white truncate">
+                            {fav.label}
+                          </span>
+                        </button>
+                      ))}
                     </div>
 
-                    {recents.length === 0 ? (
-                      <div className="p-4 rounded-2xl bg-[#111722] border border-slate-800 text-xs font-semibold text-slate-400">
-                        Os teus últimos destinos aparecerão aqui automaticamente assim que iniciares uma rota.
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {recents.map((rec) => (
+                    {isManagingFavorites && (
+                      <div
+                        style={{ backgroundColor: '#121923' }}
+                        className="p-2.5 rounded-2xl bg-[#121923] border border-slate-700 space-y-2"
+                      >
+                        <div className="text-[10px] font-black uppercase text-slate-300">
+                          Guardar Favorito
+                        </div>
+                        <input
+                          type="text"
+                          value={newFavLabel}
+                          onChange={(e) => setNewFavLabel(e.target.value)}
+                          placeholder="Nome (ex.: Casa, Trabalho)"
+                          style={{ backgroundColor: '#0A0E14' }}
+                          className="w-full min-h-[40px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-xs font-bold text-white"
+                        />
+                        <input
+                          type="text"
+                          value={newFavQuery}
+                          onChange={(e) => setNewFavQuery(e.target.value)}
+                          placeholder="Morada ou Coordenadas"
+                          style={{ backgroundColor: '#0A0E14' }}
+                          className="w-full min-h-[40px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-xs font-bold text-white"
+                        />
+                        <div className="flex items-center gap-2">
                           <button
-                            key={rec.id}
                             type="button"
-                            onClick={() =>
-                              void runRouteCalculation(rec.query, rec.label)
-                            }
-                            className="w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-[#111722] hover:bg-slate-800 border border-slate-800 flex items-center justify-between gap-2 text-left"
+                            onClick={handleAddFavorite}
+                            className="flex-1 min-h-[40px] rounded-xl bg-[#00E5FF] text-[#0A0E14] font-black text-xs uppercase"
                           >
-                            <div className="min-w-0">
-                              <p className="text-sm font-black text-white truncate">
-                                {rec.label}
-                              </p>
-                              <p className="text-xs font-semibold text-slate-400 truncate">
-                                {rec.query}
-                              </p>
-                            </div>
-                            <span className="text-xs font-black text-[#00E5FF] shrink-0">
-                              Ir →
-                            </span>
+                            + Adicionar
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            onClick={handleImportGpx}
+                            style={{ backgroundColor: '#0A0E14' }}
+                            className="min-h-[40px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-xs font-black text-slate-200"
+                          >
+                            GPX
+                          </button>
+                        </div>
+                        {shortcuts.favorites.length > 0 && (
+                          <div className="space-y-1 pt-1 border-t border-slate-800">
+                            {shortcuts.favorites.map((fav) => (
+                              <div
+                                key={fav.id}
+                                className="flex items-center justify-between text-xs py-1"
+                              >
+                                <span className="font-bold text-slate-200 truncate">
+                                  {fav.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setShortcuts(removeFavoriteDestination(fav.id))
+                                  }
+                                  className="text-rose-400 font-black px-2"
+                                >
+                                  Apagar
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
-                  </section>
-                )}
-              </>
-            )}
-          </div>
+                  </div>
 
-          {/* Rodapé Sticky de Arranque quando há rota pronta */}
-          {previewRoute && !isFavoritesManagerOpen && (
-            <div className="sticky bottom-0 z-20 p-3.5 sm:px-5 border-t border-slate-800 bg-[#0A0E14] shrink-0">
-              <button
-                type="button"
-                disabled={isCalculating}
-                onClick={() => void handleBeginNavigation()}
-                className="w-full min-h-[58px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0A0E14] font-black text-base tracking-wide shadow-[0_0_24px_rgba(16,185,129,0.4)] active:scale-[0.98] transition-all"
-              >
-                INICIAR NAVEGAÇÃO →
-              </button>
+                  {/* RECENTES */}
+                  {shortcuts.recents.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          🕒 RECENTES
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-500">
+                          {shortcuts.recents.length}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {shortcuts.recents.slice(0, 3).map((rec) => (
+                          <div
+                            key={rec.id}
+                            style={{ backgroundColor: '#121923' }}
+                            className="flex items-center justify-between gap-2 min-h-[44px] px-3 rounded-xl bg-[#121923] border border-slate-800"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectSavedItem(rec)}
+                              className="flex-1 min-w-0 text-left py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-bold text-white truncate">
+                                {rec.label}
+                              </span>
+                              <span className="text-[11px] font-black text-[#00E5FF] shrink-0">
+                                Ir →
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShortcuts(removeRecentDestination(rec.id))
+                              }
+                              className="text-xs font-black text-slate-500 px-1.5"
+                              aria-label="Remover recente"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          )}
+
+          {errorMsg && (
+            <div className="p-2.5 rounded-xl bg-[#2B0C14] border border-[#FF2A4B] text-[11px] font-bold text-rose-100">
+              {errorMsg}
+            </div>
+          )}
+
+          {isCalculating && (
+            <div className="text-center text-xs font-black text-[#00E5FF] py-1">
+              A traçar itinerário...
             </div>
           )}
         </div>
-      )}
+      </aside>
+
+      {/* 4. CONTROLOS FLUTUANTES DO MAPA EM PAISAGEM */}
+      <div
+        className={`hidden landscape:flex absolute bottom-4 z-20 flex-col items-end gap-2 ${
+          isSidebarLeft ? 'right-4' : 'left-4'
+        }`}
+      >
+        {lastTouchedMapCoord && (
+          <button
+            type="button"
+            onClick={handleSelectMapPin}
+            style={{ backgroundColor: '#241B08' }}
+            className="min-h-[44px] px-3.5 rounded-2xl bg-[#241B08] border-2 border-amber-400 text-amber-200 font-black text-xs shadow-xl"
+          >
+            📍 Ponto no Mapa — Ir →
+          </button>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              rideStore.setMapUi({
+                orientation: mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
+              })
+            }
+            style={{ backgroundColor: '#0E141D' }}
+            className="w-11 h-11 rounded-2xl bg-[#0E141D] border border-slate-700 text-sm font-black text-[#00E5FF] shadow-lg"
+          >
+            {mapUi.orientation === 'MARCHA' ? '🧭' : 'N'}
+          </button>
+          <button
+            type="button"
+            onClick={() => adjustZoom(-0.7)}
+            style={{ backgroundColor: '#0E141D' }}
+            className="w-11 h-11 rounded-2xl bg-[#0E141D] border border-slate-700 text-lg font-black text-white shadow-lg"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => adjustZoom(+0.7)}
+            style={{ backgroundColor: '#0E141D' }}
+            className="w-11 h-11 rounded-2xl bg-[#0E141D] border border-slate-700 text-lg font-black text-[#00E5FF] shadow-lg"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => rideStore.triggerMapRecenter()}
+            style={{ backgroundColor: '#0E141D' }}
+            className="w-11 h-11 rounded-2xl bg-[#0E141D] border border-[#00E5FF]/60 text-sm font-black text-white shadow-lg"
+          >
+            ◎
+          </button>
+        </div>
+      </div>
     </div>
   );
 };
