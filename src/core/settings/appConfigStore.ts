@@ -32,6 +32,9 @@ export interface ApiKeysVault {
   tomtomApiKey: string;
   googleClientId: string;
   driveFolderName: string;
+  driveFolderId: string;
+  driveWebhookUrl: string;
+  driveWebhookSecret: string;
   autoSyncOnFinish: boolean;
 }
 
@@ -65,6 +68,9 @@ const DEFAULT_CONFIG: MotoAtlasExtendedConfig = {
     tomtomApiKey: '',
     googleClientId: '',
     driveFolderName: 'MotoAtlas_Logs',
+    driveFolderId: '1taINSGKvFfb2DDXlvJmQCZx3qTmnt-oh',
+    driveWebhookUrl: '',
+    driveWebhookSecret: 'MOTOATLAS_SEGREDO_2026',
     autoSyncOnFinish: true,
   },
 };
@@ -77,7 +83,18 @@ export function loadExtendedConfig(): MotoAtlasExtendedConfig {
     return {
       pilot: { ...DEFAULT_CONFIG.pilot, ...(parsed.pilot || {}) },
       bike: { ...DEFAULT_CONFIG.bike, ...(parsed.bike || {}) },
-      vault: { ...DEFAULT_CONFIG.vault, ...(parsed.vault || {}) },
+      vault: {
+        ...DEFAULT_CONFIG.vault,
+        ...(parsed.vault || {}),
+        driveFolderId:
+          parsed.vault?.driveFolderId ||
+          localStorage.getItem('motoatlas_drive_folder_id') ||
+          DEFAULT_CONFIG.vault.driveFolderId,
+        driveFolderName:
+          parsed.vault?.driveFolderName ||
+          localStorage.getItem('motoatlas_drive_folder_name') ||
+          DEFAULT_CONFIG.vault.driveFolderName,
+      },
     };
   } catch {
     return DEFAULT_CONFIG;
@@ -99,6 +116,10 @@ export function saveExtendedConfig(next: MotoAtlasExtendedConfig): void {
     }
     if (next.vault.googleClientId) {
       localStorage.setItem('motoatlas_google_client_id', next.vault.googleClientId);
+    }
+    localStorage.setItem('motoatlas_drive_folder_name', next.vault.driveFolderName || 'MotoAtlas_Logs');
+    if (next.vault.driveFolderId) {
+      localStorage.setItem('motoatlas_drive_folder_id', next.vault.driveFolderId);
     }
     window.dispatchEvent(new CustomEvent('motoatlas:config-updated', { detail: next }));
   } catch {

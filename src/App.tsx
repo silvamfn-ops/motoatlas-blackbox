@@ -9,6 +9,7 @@ import { SplashScreen } from './screens/SplashScreen';
 import { rideOrchestrator } from './services/rideOrchestrator';
 import { calculateDeterministicRoute } from './services/routing/routingService';
 import { copilotSafetyService } from './services/safety/copilotSafetyService';
+import { syncLogsViaWebhook } from './services/driveWebhookSync';
 import {
   evaluateProximityRadars,
   filterGpsReading,
@@ -43,14 +44,24 @@ export const App: React.FC = () => {
 
     const initAuthAndSync = async () => {
       const user = await googleDriveSyncService.restoreSession();
-      const pending = await localDatabase.getPendingSyncCount();
+      let pending = await localDatabase.getPendingSyncCount();
       rideStore.setGoogleAuth({
         isAuthenticated: Boolean(user),
         userEmail: user?.email ?? null,
         pendingSyncCount: pending,
       });
 
-      if (user && pending > 0) {
+      if (savedCfg.vault.driveWebhookUrl.trim() && savedCfg.vault.autoSyncOnFinish) {
+        try {
+          const res = await syncLogsViaWebhook();
+          if (res.savedCount > 0) {
+            pending = Math.max(0, pending - res.savedCount);
+            rideStore.setGoogleAuth({ pendingSyncCount: pending });
+          }
+        } catch (err) {
+          console.warn('[DriveWebhook] Sincronização automática adiada:', err);
+        }
+      } else if (user && pending > 0) {
         await googleDriveSyncService.syncPendingLogs();
         const updatedPending = await localDatabase.getPendingSyncCount();
         rideStore.setGoogleAuth({ pendingSyncCount: updatedPending });
@@ -146,6 +157,12 @@ export const App: React.FC = () => {
             await rideOrchestrator.finishAndSyncRideSession(
               async (log) => {
                 await persistAndSyncBlackboxLog(log);
+                const cfg = loadExtendedConfig();
+                if (cfg.vault.driveWebhookUrl.trim() && cfg.vault.autoSyncOnFinish) {
+                  await syncLogsViaWebhook(log as unknown as Record<string, unknown>).catch((e) =>
+                    console.warn('[DriveWebhook] Envio ao terminar falhou (ficou em fila local):', e)
+                  );
+                }
               },
               async () => googleDriveSyncService.isAuthenticated()
             );
@@ -178,6 +195,15 @@ export const App: React.FC = () => {
             });
           }}
           onForceDriveSync={async () => {
+            const cfg = loadExtendedConfig();
+            if (cfg.vault.driveWebhookUrl.trim()) {
+              const res = await syncLogsViaWebhook();
+              const currentPending = rideStore.getState().googleAuth.pendingSyncCount;
+              rideStore.setGoogleAuth({
+                pendingSyncCount: Math.max(0, currentPending - res.savedCount),
+              });
+              return;
+            }
             await googleDriveSyncService.syncPendingLogs();
             const pending = await localDatabase.getPendingSyncCount();
             rideStore.setGoogleAuth({ pendingSyncCount: pending });
