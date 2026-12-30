@@ -4,6 +4,7 @@ import { navigationEngine } from './core/navigation/NavigationEngine';
 import { ActiveRideHUD } from './screens/ActiveRideHUD';
 import { RoutePlanningView } from './screens/RoutePlanningView';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { SplashScreen } from './screens/SplashScreen';
 import { rideOrchestrator } from './services/rideOrchestrator';
 import { calculateDeterministicRoute } from './services/routing/routingService';
 import { copilotSafetyService } from './services/safety/copilotSafetyService';
@@ -53,12 +54,7 @@ export const App: React.FC = () => {
     };
 
     initAuthAndSync();
-
-    if (screen === 'SPLASH') {
-      const timer = window.setTimeout(() => rideStore.setScreen('PLANNING'), 800);
-      return () => window.clearTimeout(timer);
-    }
-  }, [screen]);
+  }, []);
 
   useEffect(() => {
     if (!('geolocation' in navigator)) return;
@@ -113,14 +109,12 @@ export const App: React.FC = () => {
   }, []);
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#090D16]">
+    <div className="h-screen w-screen overflow-hidden bg-[#0A0E14]">
       {screen === 'SPLASH' && (
-        <div className="h-full w-full flex flex-col items-center justify-center bg-[#090D16] text-white">
-          <div className="text-3xl font-black tracking-widest text-cyan-400">MOTOATLAS</div>
-          <div className="text-xs font-bold tracking-[0.25em] text-slate-400 mt-1.5">
-            BLACKBOX v4.0 • iOS 15 READY
-          </div>
-        </div>
+        <SplashScreen
+          durationMs={1400}
+          onComplete={() => rideStore.setScreen('PLANNING')}
+        />
       )}
 
       {screen === 'PLANNING' && (

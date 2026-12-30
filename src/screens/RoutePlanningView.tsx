@@ -168,21 +168,21 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   );
 
   const renderFavIcon = (icon: SavedPlaceItem['icon']) => {
-    if (icon === 'HOME') return <Home className="w-4 h-4 text-cyan-400" />;
+    if (icon === 'HOME') return <Home className="w-4 h-4 text-[#00E5FF]" />;
     if (icon === 'WORK') return <Briefcase className="w-4 h-4 text-amber-400" />;
-    return <Star className="w-4 h-4 text-cyan-400" />;
+    return <Star className="w-4 h-4 text-[#00E5FF]" />;
   };
 
   const isLeft = panelSide === 'ESQUERDA';
 
   return (
-    <div className="relative h-full w-full bg-[#090D16] text-slate-100 overflow-hidden select-none">
+    <div className="relative h-full w-full bg-[#0A0E14] text-white overflow-hidden select-none">
       {/* Mapa tático interativo de fundo */}
       <div className="absolute inset-0 z-0">
         <TacticalMapView previewRoute={previewRoute} interactiveTouchSelect={true} />
       </div>
 
-      {/* Controlos superiores do mapa (quando o sheet completo está fechado) */}
+      {/* Controlos superiores do mapa */}
       {!sheetOpen && (
         <MapQuickControls
           isMenuOpen={isMapMenuOpen}
@@ -191,24 +191,24 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
         />
       )}
 
-      {/* ECRÃ 2 (Foto 3): Painel Flutuante de Destino, Favoritos e Recentes sobre o Mapa */}
+      {/* Painel Flutuante de Destino, Favoritos e Recentes (Grafismo v3) */}
       {!sheetOpen && (
         <div
           className={`relative z-10 h-full w-full sm:w-[375px] md:w-[400px] p-2.5 flex flex-col justify-center pointer-events-none ${
             isLeft ? 'mr-auto' : 'ml-auto'
           }`}
         >
-          <div className="rounded-2xl bg-[#0b1322]/95 border border-cyan-400/50 shadow-[0_0_28px_rgba(0,0,0,0.65)] p-3.5 space-y-3.5 pointer-events-auto max-h-full overflow-y-auto">
+          <div className="rounded-3xl bg-[#111722]/96 border-2 border-[#00E5FF]/55 shadow-[0_18px_45px_rgba(0,0,0,0.8)] p-3.5 space-y-3.5 pointer-events-auto max-h-full overflow-y-auto">
             {/* Barra de abertura rápida "Destino?" */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSheetOpen(true)}
-                className="flex-1 h-12 px-3.5 rounded-xl bg-slate-900/95 border border-slate-700 active:border-cyan-400 flex items-center gap-2.5 text-left"
+                className="flex-1 min-h-[52px] px-3.5 rounded-2xl bg-[#0A0E14] border-2 border-slate-700 active:border-[#00E5FF] flex items-center gap-2.5 text-left"
               >
-                <Search className="w-4 h-4 text-cyan-400 shrink-0" />
-                <span className="text-sm font-semibold text-slate-400 truncate">
-                  {destination || 'Destino?'}
+                <Search className="w-4 h-4 text-[#00E5FF] shrink-0" />
+                <span className="text-sm font-bold text-slate-300 truncate">
+                  {destination || 'Selecionar Destino...'}
                 </span>
               </button>
 
@@ -216,7 +216,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                 type="button"
                 onClick={handleLoadDriveGpx}
                 title="Importar GPX"
-                className="h-12 px-3 rounded-xl bg-slate-900/95 border border-slate-700 active:border-cyan-400 text-cyan-400 font-black text-xs flex items-center gap-1 shrink-0"
+                className="min-h-[52px] px-3.5 rounded-2xl bg-[#0A0E14] border-2 border-slate-700 active:border-[#00E5FF] text-[#00E5FF] font-black text-xs flex items-center gap-1.5 shrink-0"
               >
                 <FolderOpen className="w-4 h-4" />
                 <span>GPX</span>
@@ -225,32 +225,30 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
 
             {/* OS NOSSOS FAVORITOS */}
             <div>
-              <div className="text-[10px] font-black tracking-widest text-slate-400 uppercase mb-2">
-                OS NOSSOS FAVORITOS
+              <div className="text-[10px] font-extrabold tracking-[0.18em] text-slate-400 uppercase mb-2">
+                ACESSO RÁPIDO &amp; FAVORITOS
               </div>
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                {/* Cartão Verde "Ride Free" (igual à Foto 3) */}
                 <button
                   type="button"
                   onClick={handleBeginFreeRide}
-                  className="min-w-[82px] h-16 px-2.5 rounded-xl bg-emerald-950/90 border border-emerald-400/80 active:bg-emerald-900 flex flex-col items-center justify-center gap-1 shrink-0 shadow"
+                  className="min-w-[86px] h-16 px-2.5 rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 active:bg-emerald-500/30 flex flex-col items-center justify-center gap-1 shrink-0 shadow"
                 >
-                  <Navigation className="w-4 h-4 text-emerald-400 rotate-45" />
-                  <span className="text-xs font-black text-emerald-300 leading-none">
+                  <Navigation className="w-4 h-4 text-emerald-300 rotate-45" />
+                  <span className="text-xs font-black text-emerald-200 leading-none">
                     Ride Free
                   </span>
                 </button>
 
-                {/* Favoritos guardados (Casa, Trabalho, etc.) */}
                 {favorites.map((fav) => (
                   <button
                     key={fav.id}
                     type="button"
                     onClick={() => runRouteCalculation(fav.query, fav.label)}
-                    className="min-w-[78px] h-16 px-2.5 rounded-xl bg-slate-900/95 border border-slate-800 active:border-cyan-400 flex flex-col items-center justify-center gap-1 shrink-0"
+                    className="min-w-[82px] h-16 px-2.5 rounded-2xl bg-[#0A0E14] border-2 border-slate-800 active:border-[#00E5FF] flex flex-col items-center justify-center gap-1 shrink-0"
                   >
                     {renderFavIcon(fav.icon)}
-                    <span className="text-xs font-bold text-slate-200 truncate max-w-[72px] leading-none">
+                    <span className="text-xs font-black text-slate-200 truncate max-w-[74px] leading-none">
                       {fav.label}
                     </span>
                   </button>
@@ -260,14 +258,14 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
 
             {/* RECENTES */}
             <div>
-              <div className="text-[10px] font-black tracking-widest text-slate-400 uppercase mb-2">
-                RECENTES
+              <div className="text-[10px] font-extrabold tracking-[0.18em] text-slate-400 uppercase mb-2">
+                DESTINOS RECENTES
               </div>
               <div className="space-y-1.5">
                 {recents.slice(0, 4).map((rec) => (
                   <div
                     key={rec.id}
-                    className="h-12 px-3 rounded-xl bg-slate-900/90 border border-slate-800/90 flex items-center justify-between gap-2"
+                    className="min-h-[52px] px-3 rounded-2xl bg-[#0A0E14] border border-slate-800 flex items-center justify-between gap-2"
                   >
                     <button
                       type="button"
@@ -275,7 +273,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
                     >
                       <Clock className="w-4 h-4 text-slate-500 shrink-0" />
-                      <span className="text-sm font-semibold text-slate-200 truncate">
+                      <span className="text-sm font-bold text-slate-200 truncate">
                         {rec.label}
                       </span>
                     </button>
@@ -283,9 +281,9 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                     <button
                       type="button"
                       onClick={() => runRouteCalculation(rec.query, rec.label)}
-                      className="h-9 px-3 rounded-lg bg-cyan-500/15 border border-cyan-400/50 active:bg-cyan-500 active:text-slate-950 text-cyan-300 font-black text-xs flex items-center gap-1 shrink-0"
+                      className="min-h-[40px] px-3.5 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/60 active:bg-[#00E5FF] active:text-[#0A0E14] text-[#00E5FF] font-black text-xs flex items-center gap-1 shrink-0"
                     >
-                      <span>Ir</span>
+                      <span>IR</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -293,19 +291,18 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
               </div>
             </div>
 
-            {/* Dica de toque no mapa */}
             {lastTouchedMapCoord && (
               <button
                 type="button"
                 onClick={handleUseLastTouchedPoint}
-                className="w-full h-11 px-3 rounded-xl bg-amber-950/80 border border-amber-400/70 text-amber-300 font-bold text-xs flex items-center justify-between"
+                className="w-full min-h-[48px] px-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/70 text-amber-300 font-black text-xs flex items-center justify-between"
               >
                 <span className="flex items-center gap-1.5">
                   <MapPin className="w-4 h-4 text-amber-400" />
-                  Ir para ponto tocado no mapa
+                  Ponto Tocado no Mapa
                 </span>
-                <span className="font-mono text-[11px]">
-                  {lastTouchedMapCoord.lat.toFixed(3)}, {lastTouchedMapCoord.lon.toFixed(3)}
+                <span className="tabular-nums text-[11px]">
+                  {lastTouchedMapCoord.lat.toFixed(4)}, {lastTouchedMapCoord.lon.toFixed(4)}
                 </span>
               </button>
             )}
@@ -313,24 +310,28 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
         </div>
       )}
 
-      {/* ECRÃ 3 (Fotos 4 e 5): Sheet Completo "DEFINIR DESTINO" & "PERFIL DE TRAJETO" */}
+      {/* Modal Tátil de Seleção de Destino & Rota (Grafismo RouteSelectorModal da v3) */}
       {sheetOpen && (
-        <div className="relative z-30 h-full w-full bg-[#090D16]/98 flex flex-col justify-between p-3.5 overflow-y-auto">
-          <div className="max-w-2xl w-full mx-auto space-y-3.5">
-            {/* Cabeçalho: ↓ MAPA | DEFINIR DESTINO | ALTERAR */}
-            <header className="flex items-center justify-between">
+        <div className="relative z-30 h-full w-full bg-[#0A0E14]/98 flex flex-col justify-between p-3.5 overflow-y-auto">
+          <div className="max-w-xl w-full mx-auto space-y-3.5">
+            <header className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
               <button
                 type="button"
                 onClick={() => setSheetOpen(false)}
-                className="h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 active:border-cyan-400 text-slate-200 font-black text-xs flex items-center gap-1"
+                className="min-h-[48px] px-3.5 rounded-2xl bg-[#111722] border border-slate-700 active:border-[#00E5FF] text-slate-200 font-black text-xs uppercase tracking-wider flex items-center gap-1"
               >
-                <ChevronDown className="w-4 h-4 text-cyan-400" />
+                <ChevronDown className="w-4 h-4 text-[#00E5FF]" />
                 <span>MAPA</span>
               </button>
 
-              <h1 className="text-sm font-black tracking-widest text-white uppercase">
-                DEFINIR DESTINO
-              </h1>
+              <div className="text-center">
+                <span className="block text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#00E5FF]">
+                  NAVEGAÇÃO TURN-BY-TURN
+                </span>
+                <h1 className="text-base sm:text-lg font-black text-white">
+                  Selecionar Destino &amp; Rota
+                </h1>
+              </div>
 
               <button
                 type="button"
@@ -338,67 +339,53 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                   setDestination('');
                   setPreviewRoute(null);
                 }}
-                className="h-10 px-3 rounded-xl bg-slate-900 border border-cyan-500/40 active:bg-slate-800 text-cyan-400 font-black text-xs"
+                className="min-h-[48px] px-3.5 rounded-2xl bg-[#111722] border border-slate-700 text-slate-300 font-black text-xs uppercase tracking-wider"
               >
                 LIMPAR
               </button>
             </header>
 
-            {/* Barra de Pesquisa + Botão Ciano PROCURAR */}
             <form onSubmit={handleFormSubmit} className="flex gap-2">
-              <div className="flex-1 h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 focus-within:border-cyan-400 flex items-center gap-2">
-                <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                <input
-                  type="text"
-                  value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
-                  placeholder="Morada, localidade ou coordenadas..."
-                  className="w-full bg-transparent text-white placeholder-slate-500 text-sm font-semibold focus:outline-none"
-                />
-              </div>
+              <input
+                type="text"
+                value={destination}
+                onChange={(e) => setDestination(e.target.value)}
+                placeholder="Pesquisar morada, localidade ou lat, lon..."
+                className="flex-1 min-h-[52px] px-4 rounded-2xl bg-[#111722] border-2 border-slate-700 focus:border-[#00E5FF] text-sm sm:text-base font-bold text-white outline-none"
+              />
 
               <button
                 type="submit"
                 disabled={isCalculating || !destination.trim()}
-                className="h-12 px-4 rounded-xl bg-cyan-400 active:bg-cyan-300 text-slate-950 font-black text-xs tracking-wider disabled:opacity-50 shrink-0"
+                className="min-w-[92px] min-h-[52px] px-4 rounded-2xl bg-[#00E5FF] active:bg-cyan-300 text-[#0A0E14] font-black text-xs uppercase tracking-wider disabled:opacity-50 shrink-0"
               >
-                {isCalculating ? 'A CALCULAR...' : 'PROCURAR'}
+                {isCalculating ? '...' : 'PROCURAR'}
               </button>
             </form>
 
-            {/* Faixa Dourada: USAR ÚLTIMO PONTO TOCADO NO MAPA (Foto 4) */}
             {lastTouchedMapCoord && (
               <button
                 type="button"
                 onClick={handleUseLastTouchedPoint}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-amber-950/70 border border-amber-400/70 active:bg-amber-900/70 flex items-center justify-between text-left"
+                className="w-full min-h-[50px] px-4 rounded-2xl bg-amber-500/15 border border-amber-400/60 text-amber-300 font-black text-xs uppercase tracking-wider flex items-center justify-between"
               >
-                <div className="flex items-center gap-2.5">
-                  <MapPin className="w-4 h-4 text-amber-400 shrink-0" />
-                  <div>
-                    <div className="text-[11px] font-black tracking-wider text-amber-300 uppercase">
-                      USAR ÚLTIMO PONTO TOCADO NO MAPA
-                    </div>
-                    <div className="text-xs font-mono text-amber-100/90">
-                      {lastTouchedMapCoord.lat.toFixed(5)}, {lastTouchedMapCoord.lon.toFixed(5)}
-                    </div>
-                  </div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-amber-400" />
+                <span>📍 Usar Último Ponto Tocado no Mapa</span>
+                <span className="tabular-nums text-[11px]">
+                  {lastTouchedMapCoord.lat.toFixed(4)}, {lastTouchedMapCoord.lon.toFixed(4)}
+                </span>
               </button>
             )}
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-red-950/90 border border-red-500 text-red-200 text-xs font-semibold">
+              <div className="p-3 rounded-2xl bg-[#2B0C14] border border-[#FF2A4B] text-rose-200 text-xs font-bold">
                 {errorMsg}
               </div>
             )}
 
-            {/* Cartão DESTINO SELECIONADO com estrela de Favorito (Fotos 4 e 5) */}
             {(selectedLabel || previewRoute) && (
-              <div className="p-3.5 rounded-2xl bg-slate-900/95 border border-slate-800 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-2xl bg-[#111722] border-2 border-slate-800 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-[10px] font-black tracking-widest text-slate-400 uppercase">
+                  <div className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">
                     DESTINO SELECIONADO
                   </div>
                   <div className="text-base font-black text-white truncate mt-0.5">
@@ -417,23 +404,23 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                       icon: 'STAR',
                     });
                   }}
-                  aria-label="Guardar nos Favoritos"
-                  className={`h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                  aria-label="Guardar favorito"
+                  className={`min-w-[48px] min-h-[48px] rounded-xl border-2 flex items-center justify-center text-lg shrink-0 ${
                     isCurrentFavorite
-                      ? 'bg-amber-400/20 border-amber-400 text-amber-400'
-                      : 'bg-slate-950 border-slate-700 text-slate-400'
+                      ? 'bg-amber-400/20 border-amber-400 text-amber-300'
+                      : 'bg-[#0A0E14] border-slate-700 text-slate-400'
                   }`}
                 >
-                  <Star className={`w-5 h-5 ${isCurrentFavorite ? 'fill-current' : ''}`} />
+                  {isCurrentFavorite ? '★' : '☆'}
                 </button>
               </div>
             )}
 
-            {/* Grelha 2x2: PERFIL DE TRAJETO (Fotos 4 e 5) */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-black tracking-widest text-slate-400 uppercase">
-                  PERFIL DE TRAJETO
+            {/* Perfis de Trajeto e Condução */}
+            <div className="space-y-2 pt-1 border-t border-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                  Perfil de Trajeto
                 </span>
                 <div className="flex items-center gap-1">
                   {(['URBAN_RIDER', 'STANDARD', 'TOURING'] as RiderProfile[]).map((rp) => (
@@ -441,10 +428,10 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                       key={rp}
                       type="button"
                       onClick={() => rideStore.setRiderProfile(rp)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-black border ${
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${
                         riderProfile === rp
-                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
-                          : 'bg-slate-900 border-slate-800 text-slate-500'
+                          ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-cyan-200'
+                          : 'bg-[#111722] border-slate-800 text-slate-400'
                       }`}
                     >
                       {rp === 'URBAN_RIDER' ? 'URBAN' : rp === 'STANDARD' ? 'STD' : 'TOUR'}
@@ -453,7 +440,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {ROUTE_PREFERENCES.map((pref) => {
                   const active = routePreference === pref.id;
                   return (
@@ -461,10 +448,10 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                       key={pref.id}
                       type="button"
                       onClick={() => handleSelectPreference(pref.id)}
-                      className={`h-12 px-3 rounded-xl border font-black text-xs flex items-center justify-center gap-1.5 transition-colors ${
+                      className={`min-h-[48px] px-2.5 rounded-xl border-2 font-black text-xs flex items-center justify-center gap-1.5 transition-all ${
                         active
-                          ? 'bg-cyan-950/90 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.18)]'
-                          : 'bg-slate-900/90 border-slate-800 text-slate-400 active:border-slate-600'
+                          ? 'bg-[#00E5FF]/20 border-[#00E5FF] text-cyan-200'
+                          : 'bg-[#111722] border-slate-800 text-slate-300'
                       }`}
                     >
                       {pref.id === 'RAPIDO' && <Zap className="w-3.5 h-3.5" />}
@@ -475,41 +462,40 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
               </div>
             </div>
 
-            {/* ROTAS DISPONÍVEIS (Foto 5) */}
+            {/* Rota Calculada */}
             {previewRoute && (
-              <div>
-                <div className="text-[10px] font-black tracking-widest text-slate-400 uppercase mb-2">
-                  ROTAS DISPONÍVEIS
-                </div>
-                <div className="p-3.5 rounded-2xl bg-cyan-950/40 border border-cyan-400/80 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-base font-black text-cyan-300">
-                      {Math.max(1, Math.round(previewRoute.calibratedEtaS / 60))} min •{' '}
-                      {(previewRoute.totalDistanceM / 1000).toFixed(1)} km
-                    </div>
-                    <div className="text-xs text-slate-300 truncate mt-0.5">
-                      {previewRoute.roadSummary || previewRoute.destinationLabel}
-                    </div>
+              <div className="p-3.5 rounded-2xl bg-emerald-500/15 border-2 border-emerald-400 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                      ROTA OTIMIZADA ({previewRoute.source})
+                    </span>
                   </div>
+                  <p className="text-xs font-semibold text-slate-200 truncate mt-0.5">
+                    {previewRoute.roadSummary || previewRoute.destinationLabel}
+                  </p>
+                </div>
 
-                  <span className="px-2.5 py-1 rounded-lg bg-cyan-400/15 border border-cyan-400/40 text-[10px] font-black text-cyan-300 shrink-0">
-                    {previewRoute.source}
-                  </span>
+                <div className="text-right shrink-0 tabular-nums">
+                  <p className="text-base font-black text-white">
+                    {Math.max(1, Math.round(previewRoute.calibratedEtaS / 60))} min
+                  </p>
+                  <p className="text-xs font-bold text-[#00E5FF]">
+                    {(previewRoute.totalDistanceM / 1000).toFixed(1)} km
+                  </p>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Botão Inferior Verde de Largura Total: ARRANCAR NAVEGAÇÃO (Fotos 4 e 5) */}
-          <div className="max-w-2xl w-full mx-auto pt-3">
+          <div className="max-w-xl w-full mx-auto pt-3">
             <button
               type="button"
               disabled={!previewRoute || isCalculating}
               onClick={handleBeginNavigation}
-              className="w-full h-14 rounded-2xl bg-emerald-500 active:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-base tracking-wider flex items-center justify-center gap-2 shadow-lg"
+              className="w-full min-h-[56px] rounded-2xl bg-emerald-500 active:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-[#0A0E14] font-black text-base uppercase tracking-wider shadow-[0_0_25px_rgba(16,185,129,0.35)] flex items-center justify-center gap-2"
             >
-              <Navigation className="w-5 h-5 fill-current rotate-45" />
-              <span>ARRANCAR NAVEGAÇÃO</span>
+              <span>🧭 ARRANCAR NAVEGAÇÃO</span>
             </button>
           </div>
         </div>
