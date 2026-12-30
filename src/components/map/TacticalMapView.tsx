@@ -3,7 +3,7 @@ import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
-import { ActiveRouteData, MapColorScheme, MapViewMode } from '../../types/state';
+import { ActiveRouteData, MapColorScheme, MapPanelSide, MapViewMode } from '../../types/state';
 
 interface TacticalMapViewProps {
   previewRoute?: ActiveRouteData | null;
@@ -102,7 +102,7 @@ function buildMapStyle(viewMode: MapViewMode, colorScheme: MapColorScheme): Styl
           'line-opacity': 0.92,
         },
       },
-      // Estradas locais não pavimentadas ou municipais secundárias
+      // Estradas locais não pavimentadas
       {
         id: 'roads-minor-unpaved',
         type: 'line',
@@ -219,13 +219,48 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
     case '2D':
       return { pitch: 0, zoom: 15.8 };
     case 'BIRD_VIEW':
-      return { pitch: 66, zoom: 15.2 };
+      return { pitch: 64, zoom: 15.3 };
     case 'CARTA_MILITAR':
       return { pitch: 0, zoom: 14.5 };
     case '3D_SIMPLES':
     default:
-      return { pitch: 52, zoom: 16.0 };
+      return { pitch: 50, zoom: 16.0 };
   }
+}
+
+/**
+ * Calcula o padding assimétrico da câmara para que o marcador da mota
+ * fique posicionado na zona inferior-central da área visível do mapa
+ * (exatamente como na v3), maximizando a visão da rota à frente.
+ */
+function getCameraPadding(
+  container: HTMLElement | null,
+  panelSide: MapPanelSide,
+  orientation: 'MARCHA' | 'NORTE'
+): { top: number; bottom: number; left: number; right: number } {
+  const width = container?.clientWidth || window.innerWidth;
+  const height = container?.clientHeight || window.innerHeight;
+  const isLandscape = width > height;
+
+  // Em modo MARCHA (heading-up), empurramos a mota para baixo (top padding maior)
+  // para dar máxima visibilidade do percurso à frente.
+  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.36) : Math.round(height * 0.12);
+  const bottomPad = orientation === 'MARCHA' ? 28 : Math.round(height * 0.12);
+
+  if (isLandscape) {
+    const panelWidth = Math.min(330, Math.round(width * 0.44));
+    return panelSide === 'ESQUERDA'
+      ? { top: topPad, bottom: bottomPad, left: panelWidth, right: 20 }
+      : { top: topPad, bottom: bottomPad, left: 20, right: panelWidth };
+  }
+
+  // Em retrato (portrait), o cockpit está no fundo e o banner no topo
+  return {
+    top: Math.round(height * 0.28),
+    bottom: Math.round(height * 0.26),
+    left: 16,
+    right: 16,
+  };
 }
 
 export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
@@ -305,6 +340,12 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     const sig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}`;
     styleSignatureRef.current = sig;
 
+    const initialPadding = getCameraPadding(
+      containerRef.current,
+      mapUiRef.current.panelSide,
+      mapUiRef.current.orientation
+    );
+
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme),
@@ -312,19 +353,36 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       zoom: cam.zoom,
       pitch: cam.pitch,
       bearing: mapUiRef.current.orientation === 'NORTE' ? 0 : initial.heading,
+      padding: initialPadding,
       attributionControl: false,
     });
 
+    // Marcador Chevron Tático idêntico ao aprovado na v3 (Halo ciano + Chevron branco com contorno ciano)
     const el = document.createElement('div');
     el.innerHTML = `
-      <div style="width:44px;height:44px;border-radius:9999px;background:rgba(34,211,238,0.18);border:2px solid #22d3ee;display:flex;align-items:center;justify-content:center;box-shadow:0 0 14px rgba(34,211,238,0.55);">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="#22d3ee">
-          <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/>
+      <div style="
+        width: 58px;
+        height: 58px;
+        border-radius: 9999px;
+        background: radial-gradient(circle, rgba(0,229,255,0.42) 0%, rgba(0,229,255,0.12) 55%, rgba(0,229,255,0) 76%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      ">
+        <svg width="36" height="36" viewBox="0 0 36 36" fill="none" style="filter: drop-shadow(0 0 8px rgba(0,229,255,0.95));">
+          <path
+            d="M18 4L30 29L18 23.2L6 29L18 4Z"
+            fill="#FFFFFF"
+            stroke="#00E5FF"
+            stroke-width="3.2"
+            stroke-linejoin="round"
+          />
         </svg>
       </div>
     `;
 
-    const marker = new maplibregl.Marker({ element: el })
+    const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
       .setLngLat([initial.lon, initial.lat])
       .addTo(map);
 
@@ -350,10 +408,16 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
       const targetBearing =
         mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading;
+      const pad = getCameraPadding(
+        containerRef.current,
+        mapUiRef.current.panelSide,
+        mapUiRef.current.orientation
+      );
 
       mapRef.current.easeTo({
         center: lngLat,
         bearing: targetBearing,
+        padding: pad,
         duration: 850,
         easing: (t) => t,
       });
@@ -368,6 +432,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     };
   }, [interactiveTouchSelect]);
 
+  // Atualizar estilo, zoomOffset e padding quando muda Modo de Vista, Dia/Noite, Lado do Painel ou Orientação
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -384,28 +449,43 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         ? (mapUi as unknown as { zoomOffset: number }).zoomOffset
         : 0;
     const latest = telemetryBus.getLatest();
+    const pad = getCameraPadding(
+      containerRef.current,
+      mapUi.panelSide,
+      mapUi.orientation
+    );
+
     map.easeTo({
       pitch: cam.pitch,
       zoom: Math.max(8, Math.min(19.5, cam.zoom + zoomOffset)),
       bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
+      padding: pad,
       duration: 450,
     });
   }, [mapUi]);
 
+  // Botão "Recentrar na Mota"
   useEffect(() => {
     const map = mapRef.current;
     if (!map || mapUi.recenterTrigger === 0) return;
     const latest = telemetryBus.getLatest();
     const cam = getCameraForViewMode(mapUi.viewMode);
+    const pad = getCameraPadding(
+      containerRef.current,
+      mapUi.panelSide,
+      mapUi.orientation
+    );
     map.easeTo({
       center: [latest.snappedLon, latest.snappedLat],
       zoom: cam.zoom,
       pitch: cam.pitch,
       bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
+      padding: pad,
       duration: 500,
     });
   }, [mapUi.recenterTrigger]);
 
+  // Desenhar rota ativa ou pré-visualizada
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -414,6 +494,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }
   }, [routeToDraw]);
 
+  // Pin de ponto tocado no mapa
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;

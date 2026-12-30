@@ -153,34 +153,38 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
   const formattedEta = formatRemainingDuration(remainingDurationS);
 
   return (
-    <div className="w-full rounded-3xl bg-[#111824]/96 border-2 border-[#00E5FF]/65 shadow-[0_18px_45px_rgba(0,0,0,0.85)] overflow-hidden pointer-events-auto">
-      <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2.5">
+    <div
+      style={{ backgroundColor: '#0D131D' }}
+      className="w-full rounded-3xl bg-[#0D131D] border-2 border-[#00E5FF]/75 shadow-[0_18px_45px_rgba(0,0,0,0.92)] overflow-hidden pointer-events-auto"
+    >
+      <div className="p-2.5 sm:p-3 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onRepeatVoice}
           title="Tocar para repetir instrução de voz"
-          className="flex-1 min-w-0 flex items-center gap-3 text-left active:opacity-80 transition-opacity"
+          className="flex-1 min-w-0 flex items-center gap-2.5 text-left active:opacity-80 transition-opacity"
         >
           <div
-            className={`w-16 h-16 rounded-2xl border-2 flex items-center justify-center shrink-0 ${
+            style={{ backgroundColor: isOffRoute ? '#291D0A' : '#0A0E14' }}
+            className={`w-14 h-14 rounded-2xl border-2 flex items-center justify-center shrink-0 ${
               isOffRoute
-                ? 'bg-amber-500/20 border-amber-400'
+                ? 'bg-[#291D0A] border-amber-400'
                 : nextManeuver.type === 'ARRIVE'
-                  ? 'bg-emerald-500/20 border-emerald-400'
-                  : 'bg-[#0A0E14] border-[#00E5FF]/50'
+                  ? 'bg-[#0C261E] border-emerald-400'
+                  : 'bg-[#0A0E14] border-[#00E5FF]/65'
             }`}
           >
             <DynamicManeuverArrowSvg
               maneuverType={nextManeuver.type}
               roundaboutExit={nextManeuver.exitNumber}
-              className="w-11 h-11"
+              className="w-10 h-10"
             />
           </div>
 
           <div className="min-w-0 flex-1">
             {isOffRoute ? (
               <>
-                <p className="text-lg font-black text-amber-300 uppercase tracking-wide leading-tight">
+                <p className="text-base font-black text-amber-300 uppercase tracking-wide leading-tight">
                   Fora de Rota
                 </p>
                 <p className="text-xs font-bold text-slate-200 truncate mt-0.5 tabular-nums">
@@ -190,14 +194,14 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
             ) : (
               <>
                 <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-3xl font-black tracking-tight text-[#00E5FF] leading-none">
+                  <span className="text-2xl sm:text-3xl font-black tracking-tight text-[#00E5FF] leading-none">
                     {formattedDist.value}
                   </span>
-                  <span className="text-base font-black text-cyan-200">
+                  <span className="text-sm font-black text-cyan-200">
                     {formattedDist.unit}
                   </span>
                 </div>
-                <p className="text-sm sm:text-base font-black text-white truncate mt-1 leading-tight">
+                <p className="text-xs sm:text-sm font-black text-white truncate mt-1 leading-tight">
                   {nextManeuver.roadName || nextManeuver.instructionRaw}
                 </p>
               </>
@@ -209,15 +213,19 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
           type="button"
           onClick={onStopNavigation}
           aria-label="Terminar navegação"
-          className="min-w-[52px] min-h-[52px] px-2.5 rounded-2xl bg-[#2A1017] active:bg-[#3A141E] border-2 border-[#FF2A4B]/80 text-rose-100 font-black text-xs uppercase tracking-wider active:scale-95 transition-all shrink-0 flex flex-col items-center justify-center leading-tight"
+          style={{ backgroundColor: '#2A1017' }}
+          className="min-w-[48px] min-h-[48px] px-2 rounded-2xl bg-[#2A1017] active:bg-[#3A141E] border-2 border-[#FF2A4B]/85 text-rose-100 font-black text-xs uppercase tracking-wider active:scale-95 transition-all shrink-0 flex flex-col items-center justify-center leading-tight"
         >
-          <span className="text-[#FF2A4B] text-sm leading-none">✕</span>
-          <span className="text-[10px] mt-1">SAIR</span>
+          <span className="text-[#FF2A4B] text-xs leading-none">✕</span>
+          <span className="text-[9px] mt-1">SAIR</span>
         </button>
       </div>
 
       {/* Barra Secundária: Depois + Restante Total + ETA */}
-      <div className="px-3.5 py-2 bg-[#0A0E14]/95 border-t border-slate-800 flex items-center justify-between gap-2 text-xs font-extrabold">
+      <div
+        style={{ backgroundColor: '#090D16' }}
+        className="px-3 py-1.5 bg-[#090D16] border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] font-extrabold"
+      >
         <div className="flex items-center gap-1.5 text-slate-200 truncate">
           <span className="text-slate-400">Depois:</span>
           {followingManeuver ? (
@@ -225,7 +233,7 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
               <DynamicManeuverArrowSvg
                 maneuverType={followingManeuver.type}
                 roundaboutExit={followingManeuver.exitNumber}
-                className="w-4 h-4 shrink-0"
+                className="w-3.5 h-3.5 shrink-0"
               />
               <span className="truncate">
                 {followingManeuver.roadName || followingManeuver.instructionRaw}

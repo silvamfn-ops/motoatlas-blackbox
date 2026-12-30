@@ -20,14 +20,18 @@ export const FreeRideHudBanner: React.FC<FreeRideHudBannerProps> = ({
     <div
       role="region"
       aria-label="Modo Ride Free Ativo"
-      className="pointer-events-auto w-full rounded-3xl bg-gradient-to-br from-[#0F1824]/96 via-[#0B121C]/96 to-[#080D15]/98 border-2 border-[#00E5FF]/60 shadow-[0_14px_34px_rgba(0,0,0,0.85)] px-3.5 py-2.5 space-y-2"
+      style={{ backgroundColor: '#0D131D' }}
+      className="pointer-events-auto w-full rounded-3xl bg-[#0D131D] border-2 border-[#00E5FF]/70 shadow-[0_14px_34px_rgba(0,0,0,0.92)] px-3 py-2 space-y-1.5"
     >
-      <div className="flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="w-12 h-12 rounded-2xl bg-[#00E5FF]/15 border-2 border-[#00E5FF]/70 flex items-center justify-center shrink-0 text-[#00E5FF]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div
+            style={{ backgroundColor: '#0A0E14' }}
+            className="w-11 h-11 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF]/70 flex items-center justify-center shrink-0 text-[#00E5FF]"
+          >
             <svg
               viewBox="0 0 24 24"
-              className="w-6 h-6"
+              className="w-5 h-5"
               fill="none"
               stroke="currentColor"
               strokeWidth="2.2"
@@ -43,10 +47,10 @@ export const FreeRideHudBanner: React.FC<FreeRideHudBannerProps> = ({
           </div>
 
           <div className="min-w-0 flex-1">
-            <span className="block text-[10px] font-black uppercase tracking-[0.16em] text-[#00E5FF]">
+            <span className="block text-[9px] font-black uppercase tracking-[0.16em] text-[#00E5FF]">
               RIDE FREE · VIA ATUAL
             </span>
-            <p className="text-base sm:text-lg font-black text-white leading-tight truncate mt-0.5">
+            <p className="text-sm sm:text-base font-black text-white leading-tight truncate mt-0.5">
               {displayRoad}
             </p>
           </div>
@@ -56,16 +60,17 @@ export const FreeRideHudBanner: React.FC<FreeRideHudBannerProps> = ({
           type="button"
           onClick={onExitFreeRide}
           aria-label="Sair do modo Ride Free e parar gravação"
-          className="min-w-[54px] min-h-[52px] px-2.5 rounded-2xl bg-[#2A1017] active:bg-[#3A141E] border-2 border-[#FF2A4B]/80 text-rose-100 flex flex-col items-center justify-center leading-none active:scale-95 transition-all shrink-0 shadow-lg"
+          style={{ backgroundColor: '#2A1017' }}
+          className="min-w-[48px] min-h-[48px] px-2 rounded-2xl bg-[#2A1017] active:bg-[#3A141E] border-2 border-[#FF2A4B]/85 text-rose-100 flex flex-col items-center justify-center leading-none active:scale-95 transition-all shrink-0 shadow-lg"
         >
-          <span className="text-sm font-black leading-none text-[#FF2A4B]">✕</span>
-          <span className="text-[10px] font-black uppercase tracking-wider mt-1">
+          <span className="text-xs font-black leading-none text-[#FF2A4B]">✕</span>
+          <span className="text-[9px] font-black uppercase tracking-wider mt-1">
             SAIR
           </span>
         </button>
       </div>
 
-      <div className="pt-1.5 border-t border-slate-800/90 flex items-center justify-between gap-2 text-[11px] font-extrabold">
+      <div className="pt-1.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[10px] font-extrabold">
         <span className="text-slate-300 truncate">
           Condução Livre · Radares &amp; Copiloto IA Ativos
         </span>

@@ -24,6 +24,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const activeSafetyAlert = useRideStore((s) => s.activeSafetyAlert);
   const isRecordingBlackbox = useRideStore((s) => s.isRecordingBlackbox);
   const panelSide = useRideStore((s) => s.mapUi.panelSide);
+  const weather = useRideStore((s) => (s as unknown as { weather?: { tempC?: number; description?: string; windKmh?: number; gustKmh?: number } }).weather);
 
   const distToNextM = useTelemetrySelector((f) => f.distanceToNextManeuverM, 250);
   const distRemainingM = useTelemetrySelector((f) => f.distanceRemainingM, 1000);
@@ -54,6 +55,16 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
 
   const isLeft = panelSide === 'ESQUERDA';
 
+  const tempText =
+    typeof weather?.tempC === 'number' ? `${weather.tempC.toFixed(1)}°C` : '15.0°C';
+  const condText = weather?.description || 'Nublado';
+  const windText =
+    typeof weather?.windKmh === 'number'
+      ? typeof weather?.gustKmh === 'number'
+        ? `${Math.round(weather.windKmh)} (${Math.round(weather.gustKmh)}) km/h`
+        : `${Math.round(weather.windKmh)} km/h`
+      : '5 (11) km/h';
+
   return (
     <div className="relative h-full w-full bg-[#0A0E14] text-white overflow-hidden select-none">
       {/* Mapa de ecrã inteiro */}
@@ -67,14 +78,14 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
         showPanelSideOption={true}
       />
 
-      {/* Coluna do Cockpit Tático */}
+      {/* Coluna do Cockpit Tático (100% opaca e proporcionada como na v3) */}
       <div
-        className={`relative z-10 h-full w-full sm:w-[375px] md:w-[400px] p-2.5 flex flex-col justify-between pointer-events-none ${
+        className={`relative z-10 h-full w-full sm:w-[340px] landscape:w-[315px] p-2.5 landscape:p-2 flex flex-col justify-between pointer-events-none ${
           isLeft ? 'mr-auto' : 'ml-auto'
         }`}
       >
-        {/* Bloco Superior: Banner Turn-by-Turn ou Free-Ride + Alertas */}
-        <div className="space-y-2 pointer-events-auto">
+        {/* Bloco Superior: Banner Turn-by-Turn ou Free-Ride + Meteorologia + Alertas */}
+        <div className="space-y-1.5 pointer-events-auto">
           {rideMode === 'TURN_BY_TURN' && nextManeuver ? (
             <TurnByTurnHudBanner
               nextManeuver={nextManeuver}
@@ -95,13 +106,34 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
             />
           )}
 
+          {/* Barra Compacta de Meteorologia & Vento (aprovada na v3) */}
+          <div
+            style={{ backgroundColor: '#0D131D' }}
+            className="w-full rounded-2xl px-3 py-1.5 bg-[#0D131D] border border-[#00E5FF]/45 shadow-[0_8px_20px_rgba(0,0,0,0.85)] flex items-center justify-between text-[11px] font-black"
+          >
+            <div className="flex items-center gap-1.5 text-slate-100 truncate">
+              <span className="text-sky-300">☁</span>
+              <span className="tabular-nums">{tempText}</span>
+              <span className="text-slate-300 font-extrabold truncate">{condText}</span>
+            </div>
+            <div className="flex items-center gap-1 text-cyan-200 shrink-0 tabular-nums">
+              <span className="text-[#00E5FF]">💨</span>
+              <span>{windText}</span>
+            </div>
+          </div>
+
           {/* Alerta de Troço de Velocidade Média */}
           {avgSpeedZone && (
             <div
-              className={`rounded-2xl px-3.5 py-2.5 border-2 flex items-center justify-between font-black text-xs shadow-xl ${
+              style={{
+                backgroundColor: avgSpeedZone.isExceedingThreshold
+                  ? '#2B0C14'
+                  : '#111824',
+              }}
+              className={`rounded-2xl px-3.5 py-2 border-2 flex items-center justify-between font-black text-xs shadow-xl ${
                 avgSpeedZone.isExceedingThreshold
-                  ? 'bg-[#2B0C14]/96 border-[#FF2A4B] text-rose-100'
-                  : 'bg-[#111824]/96 border-amber-400 text-amber-300'
+                  ? 'bg-[#2B0C14] border-[#FF2A4B] text-rose-100'
+                  : 'bg-[#111824] border-amber-400 text-amber-300'
               }`}
             >
               <span>VEL. MÉDIA (LIM. {avgSpeedZone.speedLimitKmh})</span>
@@ -114,18 +146,26 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
           {/* Alerta Crítico / Copiloto IA / Radar */}
           {activeSafetyAlert && (
             <div
-              className={`rounded-2xl p-3 border-2 shadow-xl ${
+              style={{
+                backgroundColor:
+                  activeSafetyAlert.severity === 'CRITICAL'
+                    ? '#2B0C14'
+                    : activeSafetyAlert.severity === 'WARNING'
+                    ? '#2A1A08'
+                    : '#0D131D',
+              }}
+              className={`rounded-2xl p-2.5 border-2 shadow-xl ${
                 activeSafetyAlert.severity === 'CRITICAL'
-                  ? 'bg-[#2B0C14]/96 border-[#FF2A4B] text-white'
+                  ? 'bg-[#2B0C14] border-[#FF2A4B] text-white'
                   : activeSafetyAlert.severity === 'WARNING'
-                  ? 'bg-amber-950/96 border-amber-400 text-amber-100'
-                  : 'bg-[#111824]/96 border-[#00E5FF] text-cyan-100'
+                  ? 'bg-[#2A1A08] border-amber-400 text-amber-100'
+                  : 'bg-[#0D131D] border-[#00E5FF] text-cyan-100'
               }`}
             >
-              <div className="text-[11px] font-black tracking-wider uppercase opacity-90">
+              <div className="text-[10px] font-black tracking-wider uppercase opacity-90">
                 {activeSafetyAlert.title}
               </div>
-              <div className="text-sm font-bold mt-0.5 leading-snug">
+              <div className="text-xs font-bold mt-0.5 leading-snug">
                 {activeSafetyAlert.subtitle}
               </div>
             </div>

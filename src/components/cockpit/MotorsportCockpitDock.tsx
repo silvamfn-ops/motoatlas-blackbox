@@ -46,8 +46,8 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
 
   const landscapeBorderClass =
     panelSide === 'ESQUERDA'
-      ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0 landscape:shadow-[14px_0_40px_rgba(0,0,0,0.88)]'
-      : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0 landscape:shadow-[-14px_0_40px_rgba(0,0,0,0.88)]';
+      ? 'landscape:rounded-r-[26px] landscape:border-r-2 landscape:border-l-0 landscape:shadow-[14px_0_40px_rgba(0,0,0,0.92)]'
+      : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0 landscape:shadow-[-14px_0_40px_rgba(0,0,0,0.92)]';
 
   const handleQuickReportRadar = () => {
     rideStore.showSafetyAlert(
@@ -65,17 +65,18 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
   return (
     <section
       aria-label="Painel de Instrumentação Motorsport"
+      style={{ backgroundColor: '#0D131D' }}
       className={`
         relative w-full max-w-xl mx-auto
         rounded-t-[30px]
-        bg-gradient-to-b from-[#131922]/96 via-[#0C1017]/98 to-[#080B10]
-        border-t-2 border-slate-700/90
-        shadow-[0_-14px_40px_rgba(0,0,0,0.88)]
+        bg-[#0D131D]
+        border-t-2 border-slate-700/95
+        shadow-[0_-14px_40px_rgba(0,0,0,0.92)]
         px-3.5 pt-2 pb-3
         flex flex-col justify-between gap-1.5 select-none
         landscape:w-full landscape:max-w-none landscape:mx-0
         landscape:rounded-none ${landscapeBorderClass}
-        landscape:border-t landscape:border-slate-700/80
+        landscape:border-t landscape:border-slate-700/90
         landscape:px-2.5 landscape:pt-1.5 landscape:pb-2
       `}
     >
@@ -87,7 +88,10 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
           speedLimitKmh={effectiveLimit}
         />
 
-        <div className="-mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#17202D] border border-slate-700/90 text-[10px] font-black tracking-wider uppercase">
+        <div
+          style={{ backgroundColor: '#17202D' }}
+          className="-mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#17202D] border border-slate-700/90 text-[10px] font-black tracking-wider uppercase"
+        >
           <svg
             viewBox="0 0 24 24"
             className="w-3 h-3 text-[#00E5FF]"
@@ -120,7 +124,10 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
             km/h
           </span>
 
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#151E2B] border border-slate-700/90 text-[8px] font-black tracking-wider uppercase whitespace-nowrap max-w-full">
+          <div
+            style={{ backgroundColor: '#151E2B' }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#151E2B] border border-slate-700/90 text-[8px] font-black tracking-wider uppercase whitespace-nowrap max-w-full"
+          >
             <span
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 isRecording ? 'bg-[#00E5FF] animate-pulse' : 'bg-slate-500'
@@ -138,6 +145,7 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
             type="button"
             onClick={onStopBlackbox}
             aria-pressed={isRecording}
+            style={{ backgroundColor: isRecording ? '#2B0C14' : '#191318' }}
             className={`min-h-[38px] px-2.5 py-1 rounded-xl border flex flex-col items-center justify-center leading-none active:scale-95 transition-all shrink-0 ${
               isRecording
                 ? 'bg-[#2B0C14] border-[#FF2A4B] text-[#FF2A4B] shadow-[0_0_16px_rgba(255,42,75,0.45)]'
