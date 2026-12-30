@@ -60,6 +60,9 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Limita a tira rápida a no máximo 2 favoritos (Casa e Trabalho), mantendo a gestão completa no gestor.
+  const quickFavorites = favorites.slice(0, 2);
+
   const openExpandedSheet = (openFavs = false) => {
     setIsCompactRoutePreview(false);
     setIsPortraitSheetMinimized(false);
@@ -241,7 +244,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
           </span>
         </button>
 
-        {favorites.map((fav) => {
+        {quickFavorites.map((fav) => {
           const emoji = getFavEmoji(fav);
           const borderClass =
             emoji === '🏠'
@@ -256,7 +259,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
               onClick={() =>
                 void runRouteCalculation(fav.query, fav.label, undefined, true)
               }
-              className={`min-w-[110px] max-w-[158px] min-h-[56px] px-3 py-1.5 rounded-2xl bg-[#131B2A] hover:bg-slate-800 border ${borderClass} flex flex-col items-start justify-between shrink-0 active:scale-95 transition-all text-left`}
+              className={`flex-1 min-w-[110px] max-w-[175px] min-h-[56px] px-3 py-1.5 rounded-2xl bg-[#131B2A] hover:bg-slate-800 border ${borderClass} flex flex-col items-start justify-between shrink-0 active:scale-95 transition-all text-left`}
             >
               <span className="text-sm leading-none text-amber-400">{emoji}</span>
               <span className="text-xs font-black text-white w-full truncate">
@@ -347,7 +350,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
         <TacticalMapView previewRoute={previewRoute} interactiveTouchSelect={true} />
       </div>
 
-      {/* Controlos Superiores e Inferiores do Mapa */}
+      {/* Controlos Superiores e Laterais do Mapa */}
       {!isExpanded && (
         <MapQuickControls
           isMenuOpen={isMapMenuOpen}
@@ -481,7 +484,6 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                   : 'landscape:rounded-l-[26px] landscape:border-l-2 landscape:border-r-0'
               } landscape:border-t-0 landscape:flex landscape:flex-col landscape:justify-start landscape:gap-2.5 landscape:pt-2.5 landscape:pb-2.5 landscape:overflow-y-auto`}
             >
-              {/* Pega visual superior em Portrait para recolher/expandir e ver mais mapa */}
               <button
                 type="button"
                 onClick={() => setIsPortraitSheetMinimized((v) => !v)}
@@ -521,7 +523,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
 
               {!isPortraitSheetMinimized && (
                 <>
-                  {/* 2. ★ OS NOSSOS FAVORITOS */}
+                  {/* 2. ★ OS NOSSOS FAVORITOS (Casa e Trabalho) */}
                   {renderHorizontalFavoritesStrip()}
 
                   {/* 3. RECENTES */}
@@ -716,7 +718,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                       type="text"
                       value={newFavLabel}
                       onChange={(e) => setNewFavLabel(e.target.value)}
-                      placeholder="Etiqueta (ex: Casa, Milfontes)"
+                      placeholder="Etiqueta (ex: Casa, Trabalho)"
                       className="min-h-[46px] px-3 rounded-xl bg-[#0A0E14] border border-slate-700 text-sm font-bold text-white outline-none focus:border-[#00E5FF]"
                     />
                     <input
