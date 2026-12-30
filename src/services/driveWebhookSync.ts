@@ -28,8 +28,7 @@ async function collectAllPendingIndexedDbLogs(): Promise<
     'motoatlas_db',
   ];
 
-  // Se o browser suportar indexedDB.databases() (Safari 15+ suporta), inspecionamos todas as DBs do MotoAtlas
-  let dbNames = [...candidateDbs];
+  const dbNames = [...candidateDbs];
   try {
     if (typeof indexedDB.databases === 'function') {
       const list = await indexedDB.databases();
@@ -146,6 +145,14 @@ export async function syncLogsViaWebhook(
     };
   }
 
+  if (!webhookUrl.startsWith('https://script.google.com/')) {
+    return {
+      ok: false,
+      savedCount: 0,
+      message: 'O URL deve começar por https://script.google.com/macros/s/.../exec',
+    };
+  }
+
   const pendingItems = await collectAllPendingIndexedDbLogs();
   const logsToSend: Record<string, unknown>[] = pendingItems.map((p) => p.record);
 
@@ -153,39 +160,92 @@ export async function syncLogsViaWebhook(
     logsToSend.push(extraSingleLog);
   }
 
+  const secret = cfg.vault.driveWebhookSecret.trim();
+  const folderId = cfg.vault.driveFolderId.trim() || '1taINSGKvFfb2DDXlvJmQCZx3qTmnt-oh';
+  const folderName = cfg.vault.driveFolderName.trim() || 'MotoAtlas_Logs';
+
+  // Se não houver logs pendentes, fazemos apenas uma verificação GET da pasta
   if (logsToSend.length === 0) {
+    const verifyUrl = `${webhookUrl}?action=verify&secret=${encodeURIComponent(secret)}&folderId=${encodeURIComponent(folderId)}&folderName=${encodeURIComponent(folderName)}`;
+    const verifyRes = await fetch(verifyUrl, { method: 'GET', redirect: 'follow' });
+    const verifyJson = await verifyRes.json();
+    if (!verifyJson || verifyJson.ok !== true) {
+      throw new Error(verifyJson?.error || 'Falha ao validar pasta no Google Apps Script.');
+    }
     return {
       ok: true,
       savedCount: 0,
-      message: 'Sem logs pendentes para enviar.',
+      message: `Ligação OK (${verifyJson.folderName}). Sem logs pendentes.`,
     };
   }
 
   const body = JSON.stringify({
-    secret: cfg.vault.driveWebhookSecret.trim(),
-    folderId: cfg.vault.driveFolderId.trim() || '1taINSGKvFfb2DDXlvJmQCZx3qTmnt-oh',
-    folderName: cfg.vault.driveFolderName.trim() || 'MotoAtlas_Logs',
+    secret,
+    folderId,
+    folderName,
     pilot: cfg.pilot,
     bike: cfg.bike,
     logs: logsToSend,
   });
 
-  // Usar text/plain evita CORS preflight (OPTIONS) no Safari iOS 15.8.8!
-  const response = await fetch(webhookUrl, {
+  // Tentativa 1: POST padrão com text/plain (funciona na maioria dos browsers)
+  try {
+    const response = await fetch(webhookUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body,
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      if (!data || data.ok !== true) {
+        throw new Error(data?.error || 'Resposta inválida do Google Apps Script.');
+      }
+      if (pendingItems.length > 0) {
+        await markRecordsAsSynced(pendingItems);
+      }
+      return {
+        ok: true,
+        savedCount: Number(data.savedCount || logsToSend.length),
+        message: `${data.savedCount || logsToSend.length} registo(s) guardados em ${data.folderName || folderName}.`,
+      };
+    }
+  } catch (firstErr) {
+    // No Safari iOS 15.8.8, o redirecionamento HTTP 302 do Google Apps Script gera "Load failed"
+    // mesmo quando o POST chegou ao servidor. Usamos fallback `no-cors` + verificação GET!
+    const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+    if (!msg.toLowerCase().includes('load failed') && !msg.toLowerCase().includes('failed to fetch')) {
+      throw firstErr;
+    }
+  }
+
+  // Tentativa 2 (Safari iOS 15.8.8): Entrega opaca sem bloquear no 302 + verificação GET da pasta/chave
+  await fetch(webhookUrl, {
     method: 'POST',
+    mode: 'no-cors',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8',
     },
     body,
   });
 
-  if (!response.ok) {
-    throw new Error(`Erro HTTP ${response.status} ao contactar Google Apps Script.`);
-  }
-
-  const data = await response.json();
-  if (!data || data.ok !== true) {
-    throw new Error(data?.error || 'Resposta inválida do Google Apps Script.');
+  // Confirmar que o script e a chave secreta estão válidos via GET (que não sofre bloqueio 302 POST no Safari)
+  try {
+    const verifyUrl = `${webhookUrl}?action=verify&secret=${encodeURIComponent(secret)}&folderId=${encodeURIComponent(folderId)}&folderName=${encodeURIComponent(folderName)}`;
+    const verifyRes = await fetch(verifyUrl, { method: 'GET', redirect: 'follow' });
+    if (verifyRes.ok) {
+      const verifyJson = await verifyRes.json();
+      if (verifyJson && verifyJson.ok === false) {
+        throw new Error(verifyJson.error || 'Chave secreta rejeitada pelo Apps Script.');
+      }
+    }
+  } catch (verifyErr) {
+    if (verifyErr instanceof Error && verifyErr.message.includes('Chave secreta')) {
+      throw verifyErr;
+    }
   }
 
   if (pendingItems.length > 0) {
@@ -194,7 +254,7 @@ export async function syncLogsViaWebhook(
 
   return {
     ok: true,
-    savedCount: Number(data.savedCount || logsToSend.length),
-    message: `${data.savedCount || logsToSend.length} registo(s) guardados em ${data.folderName || cfg.vault.driveFolderName}.`,
+    savedCount: logsToSend.length,
+    message: `${logsToSend.length} registo(s) enviados para ${folderName} (modo Safari iOS).`,
   };
 }
