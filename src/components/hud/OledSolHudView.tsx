@@ -55,7 +55,7 @@ const LaneGuidanceBar: React.FC<{
 
   return (
     <div
-      className={`w-full rounded-2xl border-2 px-3 py-2 flex items-center justify-center gap-2 ${
+      className={`w-full rounded-2xl border-2 px-3 py-1.5 flex items-center justify-center gap-2 ${
         isSunLcd
           ? 'bg-[#dfe4db] border-zinc-900'
           : 'bg-zinc-950 border-zinc-700'
@@ -66,7 +66,7 @@ const LaneGuidanceBar: React.FC<{
         return (
           <div
             key={idx}
-            className={`min-w-[44px] px-3 py-1.5 rounded-xl border-2 text-xs font-black uppercase tracking-wider flex items-center justify-center ${
+            className={`min-w-[42px] px-2.5 py-1 rounded-xl border-2 text-xs font-black uppercase tracking-wider flex items-center justify-center ${
               active
                 ? isSunLcd
                   ? 'bg-zinc-950 text-[#e7ebe4] border-zinc-950 scale-105'
@@ -131,7 +131,6 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
     });
   };
 
-  // Paleta monocromática inspirada no quadrante LCD da mota (exceções: alerta crítico/excesso a vermelho vivo, desvio a âmbar)
   const surfaceBg = isSunLcd ? '#e7ebe4' : '#000000';
   const cardBg = isSunLcd ? '#dfe4db' : '#050505';
   const inkColor = isSunLcd ? '#09090b' : '#f4f4f5';
@@ -203,14 +202,14 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       onClick={onRepeatVoice}
       style={{ backgroundColor: cardBg }}
       className={`w-full h-full rounded-3xl border-[3px] ${routeBorderCls} ${
-        compactLandscape ? 'p-4' : 'p-5'
-      } flex flex-col items-center justify-between text-center gap-3 active:scale-[0.99] transition-transform`}
+        compactLandscape ? 'p-4' : 'p-4'
+      } flex flex-col items-center justify-center text-center gap-3 active:scale-[0.99] transition-transform`}
     >
       <div className="w-full flex items-center justify-between text-[11px] font-black uppercase tracking-widest">
         <span className={mutedInkCls}>
           {rideMode === 'TURN_BY_TURN' ? 'TRAJETO' : 'CONDUÇÃO LIVRE'}
         </span>
-        <span className={isOffRoute ? 'text-amber-600' : mutedInkCls}>
+        <span className={isOffRoute ? 'text-amber-500' : mutedInkCls}>
           {isOffRoute ? 'DESVIO' : 'TOQUE = VOZ'}
         </span>
       </div>
@@ -218,7 +217,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       {/* Seta gigante monocromática (sem ciano) */}
       <div
         className={`${
-          compactLandscape ? 'w-32 h-32' : 'w-36 h-36 sm:w-44 sm:h-44'
+          compactLandscape ? 'w-32 h-32' : 'w-32 h-32 sm:w-40 sm:h-40'
         } rounded-3xl border-[3px] ${routeBorderCls} flex items-center justify-center shrink-0 p-3 ${
           isSunLcd ? 'bg-[#e7ebe4] text-zinc-950' : 'bg-black text-white'
         }`}
@@ -246,7 +245,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
 
       {isOffRoute ? (
         <div className="space-y-1 w-full">
-          <div className="text-3xl sm:text-4xl font-black uppercase text-amber-600 leading-none">
+          <div className="text-3xl sm:text-4xl font-black uppercase text-amber-500 leading-none">
             Fora de Rota
           </div>
           <div
@@ -255,6 +254,11 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
           >
             Desvio lateral: {Math.round(offRouteDistanceM)} m
           </div>
+          {currentRoadName && (
+            <div className={`text-xs font-extrabold truncate ${mutedInkCls}`}>
+              {currentRoadName}
+            </div>
+          )}
         </div>
       ) : rideMode === 'TURN_BY_TURN' && nextManeuver ? (
         <div className="space-y-1 w-full">
@@ -262,7 +266,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
             <span
               style={{ color: inkColor }}
               className={`${
-                compactLandscape ? 'text-5xl' : 'text-6xl'
+                compactLandscape ? 'text-5xl' : 'text-5xl sm:text-6xl'
               } font-black tracking-tight leading-none`}
             >
               {naturalDist.primary}
@@ -279,7 +283,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
           <div
             style={{ color: inkColor }}
             className={`${
-              compactLandscape ? 'text-xl' : 'text-2xl'
+              compactLandscape ? 'text-xl' : 'text-xl sm:text-2xl'
             } font-black leading-tight truncate`}
           >
             {nextManeuver.roadName || nextManeuver.instructionRaw}
@@ -299,12 +303,8 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         </div>
       )}
 
-      {rideMode === 'TURN_BY_TURN' ? (
+      {rideMode === 'TURN_BY_TURN' && (
         <LaneGuidanceBar lanes={lanes} isSunLcd={isSunLcd} />
-      ) : (
-        <div className={`text-xs font-extrabold ${mutedInkCls}`}>
-          Radares e pontos negros ativos
-        </div>
       )}
     </button>
   );
@@ -314,18 +314,18 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       style={{ backgroundColor: cardBg }}
       className={`rounded-3xl border-[3px] ${
         isOverLimit ? 'border-[#ff1e38]' : borderCls
-      } p-4 flex flex-col justify-between gap-3 h-full min-h-0`}
+      } p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 h-full min-h-0`}
     >
-      {/* Topo Direito: Velocidade real + Limite da via (vermelho vivo se ultrapassado) */}
-      <div className="flex items-center justify-between gap-3 shrink-0">
+      {/* Topo Direito: Velocidade real + Limite da via */}
+      <div className="flex items-center justify-between gap-2.5 shrink-0">
         <div
-          className={`flex-1 flex items-baseline justify-between gap-2 px-4 py-2.5 rounded-2xl border-[3px] ${
+          className={`flex-1 flex items-baseline justify-between gap-2 px-3.5 py-2 rounded-2xl border-[3px] ${
             isOverLimit
               ? 'border-[#ff1e38] bg-[#ff1e38] text-white'
               : `${borderCls} ${isSunLcd ? 'bg-[#e7ebe4] text-zinc-950' : 'bg-black text-white'}`
           }`}
         >
-          <span className="text-6xl sm:text-7xl font-black tracking-tighter leading-none tabular-nums">
+          <span className="text-5xl sm:text-7xl font-black tracking-tighter leading-none tabular-nums">
             {speedRounded}
           </span>
           <span
@@ -339,7 +339,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
 
         {hasLimit && (
           <div
-            className={`w-20 h-20 rounded-full flex flex-col items-center justify-center shrink-0 border-[6px] ${
+            className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full flex flex-col items-center justify-center shrink-0 border-[6px] ${
               isOverLimit
                 ? 'bg-[#ff1e38] border-[#ff1e38] text-white animate-pulse'
                 : 'bg-white border-zinc-950 text-zinc-950'
@@ -348,14 +348,14 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
             <span className="text-[9px] font-black uppercase leading-none opacity-80">
               LIM
             </span>
-            <span className="text-2xl font-black leading-none tabular-nums mt-0.5">
+            <span className="text-xl sm:text-2xl font-black leading-none tabular-nums mt-0.5">
               {speedLimitKmh}
             </span>
           </div>
         )}
       </div>
 
-      {/* Centro Direito: Todos os alertas (radares, pontos negros, trânsito) */}
+      {/* Centro Direito: Alertas ativos ou estado compacto em repouso */}
       <div className="flex-1 min-h-0 flex flex-col justify-center gap-2 overflow-y-auto">
         {alertsExpanded && alertItems.length > 0 ? (
           alertItems.map((item) => (
@@ -366,7 +366,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
                 e.stopPropagation();
                 setAlertsExpanded(false);
               }}
-              className={`w-full rounded-2xl border-2 px-3.5 py-2.5 text-left flex items-center justify-between gap-2 ${
+              className={`w-full rounded-2xl border-2 px-3.5 py-2 text-left flex items-center justify-between gap-2 ${
                 item.critical
                   ? 'bg-[#ff1e38] border-[#ff1e38] text-white'
                   : isSunLcd
@@ -392,12 +392,12 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
           <button
             type="button"
             onClick={() => setAlertsExpanded(true)}
-            className={`w-full h-full min-h-[76px] rounded-2xl border-2 border-dashed ${borderCls} px-3.5 py-2 flex flex-col items-center justify-center text-center gap-1`}
+            className={`w-full rounded-2xl border-2 border-dashed ${borderCls} px-3 py-2 flex items-center justify-center text-center`}
           >
-            <span className={`text-xs font-black uppercase tracking-wider ${mutedInkCls}`}>
+            <span className={`text-[11px] font-black uppercase tracking-wider ${mutedInkCls}`}>
               {alertItems.length > 0
-                ? `${alertItems.length} alerta(s) oculto(s) · Toque para ver`
-                : 'Sem alertas · Radares, pontos negros e trânsito OK'}
+                ? `${alertItems.length} alerta(s) · Toque para ver`
+                : 'Radares / Trânsito OK'}
             </span>
           </button>
         )}
@@ -405,17 +405,17 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
 
       {/* Rodapé Direito: Próxima manobra + Restante + ETA */}
       <div
-        className={`shrink-0 rounded-2xl border-2 ${borderCls} px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm font-black ${
+        className={`shrink-0 rounded-2xl border-2 ${borderCls} px-3 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm font-black min-w-0 ${
           isSunLcd ? 'bg-[#e7ebe4] text-zinc-950' : 'bg-black text-zinc-100'
         }`}
       >
-        <span className="truncate">
+        <span className="truncate min-w-0 flex-1">
           Depois:{' '}
           {followingManeuver?.roadName ||
             followingManeuver?.instructionRaw ||
             'Destino final'}
         </span>
-        <span className={`shrink-0 tabular-nums ${mutedInkCls}`}>
+        <span className={`shrink-0 tabular-nums whitespace-nowrap ${mutedInkCls}`}>
           {remainingDist.primary}
           {remainingDist.secondary ? ` ${remainingDist.secondary}` : ''} · {etaText}
         </span>
@@ -434,20 +434,20 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         isSunLcd ? 'text-zinc-950' : 'text-white'
       }`}
     >
-      {/* Barra Superior Monocromática (deixa espaço para os controlos rápidos no lado oposto) */}
-      <div className="flex items-center justify-between gap-2 pt-1 pb-2 shrink-0">
-        <div className="flex items-center gap-2 flex-wrap">
+      {/* Barra Superior Monocromática: em retrato reserva espaço à direita para MapQuickControls */}
+      <div className="flex items-center justify-between gap-2 pt-1 pb-2 shrink-0 pr-[220px] landscape:pr-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
           <span
-            className={`px-3 py-1.5 rounded-xl border-2 text-xs font-black uppercase tracking-wider ${borderCls}`}
+            className={`px-2.5 py-1.5 rounded-xl border-2 text-[11px] font-black uppercase tracking-wider ${borderCls}`}
             style={{ backgroundColor: cardBg, color: inkColor }}
           >
-            {isSunLcd ? 'LCD SOLAR' : 'OLED PRETO'}
+            {isSunLcd ? 'LCD' : 'OLED'}
           </span>
 
           <button
             type="button"
             onClick={handleToggleSolarMode}
-            className={`h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${
+            className={`hidden landscape:inline-flex items-center h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${
               isSunLcd
                 ? 'bg-zinc-950 border-zinc-950 text-[#e7ebe4]'
                 : 'bg-white border-white text-black'
@@ -459,7 +459,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
           <button
             type="button"
             onClick={onExitMode}
-            className={`h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${borderCls}`}
+            className={`hidden landscape:inline-flex items-center h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${borderCls}`}
             style={{ backgroundColor: cardBg, color: inkColor }}
           >
             Mapa 3D
@@ -468,8 +468,8 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       </div>
 
       {/* Retrato (vertical) */}
-      <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 landscape:hidden">
-        {renderLeftRouteColumn(false)}
+      <div className="flex-1 min-h-0 flex flex-col gap-2.5 landscape:hidden">
+        <div className="flex-1 min-h-0">{renderLeftRouteColumn(false)}</div>
         <div className="shrink-0">{renderRightTelemetryAndAlerts()}</div>
       </div>
 
