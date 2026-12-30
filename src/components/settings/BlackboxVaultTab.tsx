@@ -57,36 +57,38 @@ export const BlackboxVaultTab: React.FC<BlackboxVaultTabProps> = ({
         ? activeRoute.polyline
         : [{ lat: latest.snappedLat || latest.lat, lon: latest.snappedLon || latest.lon }];
 
+    const isoNow = new Date().toISOString();
     const trkpts = points
       .map(
         (p) =>
-          `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><time>${new Date().toISOString()}</time></trkpt>`
+          `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><time>${isoNow}</time></trkpt>`
       )
-      .join('
-');
+      .join('\n');
 
-    const safeCallsign = cfg.pilot.callsign.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Piloto';
-    const gpx = [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      '<gpx version="1.1" creator="MotoAtlas BlackBox v4" xmlns="http://www.topografix.com/GPX/1/1">',
-      '  <metadata>',
-      `    <name>MotoAtlas_${safeCallsign}_${new Date().toISOString().slice(0, 10)}</name>`,
-      `    <desc>Mota: ${cfg.bike.brand} ${cfg.bike.model} | Carga: ${cfg.bike.loadout} | Perfil: ${cfg.bike.defaultRiderProfile}</desc>`,
-      '  </metadata>',
-      '  <trk>',
-      '    <name>Registo MotoAtlas BlackBox</name>',
-      '    <trkseg>',
-      trkpts,
-      '    </trkseg>',
-      '  </trk>',
-      '</gpx>',
-    ].join('\n');
+    const safeCallsign =
+      cfg.pilot.callsign.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Piloto';
+    const dateTag = isoNow.slice(0, 10);
+
+    const gpx =
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<gpx version="1.1" creator="MotoAtlas BlackBox v4" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+      '  <metadata>\n' +
+      `    <name>MotoAtlas_${safeCallsign}_${dateTag}</name>\n` +
+      `    <desc>Mota: ${cfg.bike.brand} ${cfg.bike.model} | Carga: ${cfg.bike.loadout} | Perfil: ${cfg.bike.defaultRiderProfile}</desc>\n` +
+      '  </metadata>\n' +
+      '  <trk>\n' +
+      '    <name>Registo MotoAtlas BlackBox</name>\n' +
+      '    <trkseg>\n' +
+      trkpts +
+      '\n    </trkseg>\n' +
+      '  </trk>\n' +
+      '</gpx>';
 
     const blob = new Blob([gpx], { type: 'application/gpx+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MotoAtlas_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.gpx`;
+    a.download = `MotoAtlas_${safeCallsign}_${isoNow.slice(0, 19).replace(/[:T]/g, '-')}.gpx`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
