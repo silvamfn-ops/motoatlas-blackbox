@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
 import { rideStore, useRideStore } from '../store/rideStore';
+import { OfflineMapsManager } from '../components/settings/OfflineMapsManager';
 
 interface SettingsScreenProps {
   BikeTabSlot: React.ReactNode;
-  OfflineMapsTabSlot: React.ReactNode;
+  OfflineMapsTabSlot?: React.ReactNode;
   onGoogleLogin: () => Promise<void>;
   onGoogleLogout: () => Promise<void>;
   onForceDriveSync: () => Promise<void>;
@@ -14,7 +15,6 @@ type SettingsTab = 'GOOGLE' | 'BIKE' | 'MAPS' | 'AUDIO';
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   BikeTabSlot,
-  OfflineMapsTabSlot,
   onGoogleLogin,
   onGoogleLogout,
   onForceDriveSync,
@@ -50,7 +50,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       style={{ backgroundColor: '#0A0E14', WebkitOverflowScrolling: 'touch' }}
     >
       {/* Cabeçalho Fixo Estilo v3 */}
-      <header className="sticky top-0 z-30 px-4 pt-4 pb-3 bg-[#0A0E14]/96 border-b border-slate-800 shrink-0">
+      <header
+        style={{ backgroundColor: '#0A0E14' }}
+        className="sticky top-0 z-30 px-4 pt-4 pb-3 bg-[#0A0E14] border-b border-slate-800 shrink-0"
+      >
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-black tracking-tight text-white">
@@ -214,7 +217,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         )}
 
-        {activeTab === 'MAPS' && OfflineMapsTabSlot}
+        {activeTab === 'MAPS' && <OfflineMapsManager />}
       </main>
     </div>
   );

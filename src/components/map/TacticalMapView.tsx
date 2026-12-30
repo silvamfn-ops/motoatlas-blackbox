@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { ActiveRouteData, MapColorScheme, MapViewMode } from '../../types/state';
+import { getSharedPmtilesProtocol, resolveActiveOfflineRegionForCoord } from '../../core/maps/pmtilesOfflineStore';
 
 type PanelSide = 'ESQUERDA' | 'DIREITA';
 
@@ -12,7 +13,22 @@ interface TacticalMapViewProps {
   interactiveTouchSelect?: boolean;
 }
 
-function buildMapStyle(viewMode: MapViewMode, colorScheme: MapColorScheme): StyleSpecification {
+let pmtilesProtocolRegistered = false;
+function ensurePmtilesProtocolRegistered() {
+  if (pmtilesProtocolRegistered) return;
+  try {
+    maplibregl.addProtocol('pmtiles', getSharedPmtilesProtocol().tile);
+    pmtilesProtocolRegistered = true;
+  } catch {
+    // Already registered
+  }
+}
+
+function buildMapStyle(
+  viewMode: MapViewMode,
+  colorScheme: MapColorScheme,
+  offlinePmtilesUrl: string | null = null
+): StyleSpecification {
   if (viewMode === 'CARTA_MILITAR') {
     return {
       version: 8,
@@ -54,11 +70,17 @@ function buildMapStyle(viewMode: MapViewMode, colorScheme: MapColorScheme): Styl
     version: 8,
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
-      openmaptiles: {
-        type: 'vector',
-        url: 'https://tiles.openfreemap.org/planet',
-        attribution: '© OpenFreeMap © OpenStreetMap',
-      },
+      openmaptiles: offlinePmtilesUrl
+        ? {
+            type: 'vector',
+            url: offlinePmtilesUrl,
+            attribution: '© MotoAtlas Offline PMTiles © OpenStreetMap',
+          }
+        : {
+            type: 'vector',
+            url: 'https://tiles.openfreemap.org/planet',
+            attribution: '© OpenFreeMap © OpenStreetMap',
+          },
     },
     layers: [
       {
@@ -274,6 +296,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const pinMarkerRef = useRef<maplibregl.Marker | null>(null);
   const styleSignatureRef = useRef<string>('');
+  const offlineUrlRef = useRef<string | null>(null);
 
   const activeRoute = useRideStore((s) => s.activeRoute);
   const mapUi = useRideStore((s) => s.mapUi);
@@ -337,9 +360,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    ensurePmtilesProtocolRegistered();
     const initial = telemetryBus.getLatest();
     const cam = getCameraForViewMode(mapUiRef.current.viewMode);
-    const sig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}`;
+    const sig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}:${offlineUrlRef.current || 'online'}`;
     styleSignatureRef.current = sig;
 
     const initialPadding = getCameraPadding(
@@ -350,7 +374,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme),
+      style: buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme, offlineUrlRef.current),
       center: [initial.lon, initial.lat],
       zoom: cam.zoom,
       pitch: cam.pitch,
@@ -404,6 +428,27 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     mapRef.current = map;
     markerRef.current = marker;
 
+    const syncOfflineSource = async (lat: number, lon: number) => {
+      const activeRegion = await resolveActiveOfflineRegionForCoord(lat, lon);
+      const nextUrl = activeRegion ? `pmtiles://${activeRegion.id}` : null;
+      if (offlineUrlRef.current !== nextUrl && mapRef.current) {
+        offlineUrlRef.current = nextUrl;
+        const nextSig = `${mapUiRef.current.viewMode}:${mapUiRef.current.colorScheme}:${nextUrl || 'online'}`;
+        styleSignatureRef.current = nextSig;
+        mapRef.current.setStyle(
+          buildMapStyle(mapUiRef.current.viewMode, mapUiRef.current.colorScheme, nextUrl)
+        );
+      }
+    };
+
+    syncOfflineSource(initial.lat, initial.lon);
+
+    const onPmtilesChanged = () => {
+      const latest = telemetryBus.getLatest();
+      syncOfflineSource(latest.snappedLat || latest.lat, latest.snappedLon || latest.lon);
+    };
+    window.addEventListener('motoatlas:pmtiles-changed', onPmtilesChanged);
+
     const unsub = telemetryBus.subscribe((frame) => {
       if (!mapRef.current || !markerRef.current) return;
       const lngLat: [number, number] = [frame.snappedLon, frame.snappedLat];
@@ -427,6 +472,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }, 300);
 
     return () => {
+      window.removeEventListener('motoatlas:pmtiles-changed', onPmtilesChanged);
       unsub();
       map.remove();
       mapRef.current = null;
@@ -440,10 +486,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
-    const nextSig = `${mapUi.viewMode}:${mapUi.colorScheme}`;
+    const nextSig = `${mapUi.viewMode}:${mapUi.colorScheme}:${offlineUrlRef.current || 'online'}`;
     if (styleSignatureRef.current !== nextSig) {
       styleSignatureRef.current = nextSig;
-      map.setStyle(buildMapStyle(mapUi.viewMode, mapUi.colorScheme));
+      map.setStyle(buildMapStyle(mapUi.viewMode, mapUi.colorScheme, offlineUrlRef.current));
     }
 
     const cam = getCameraForViewMode(mapUi.viewMode);
