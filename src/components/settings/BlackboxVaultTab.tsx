@@ -65,19 +65,22 @@ export const BlackboxVaultTab: React.FC<BlackboxVaultTabProps> = ({
       .join('
 ');
 
-    const gpx = `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="MotoAtlas BlackBox v4" xmlns="http://www.topografix.com/GPX/1/1">
-  <metadata>
-    <name>MotoAtlas_${cfg.pilot.callsign.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}</name>
-    <desc>Mota: ${cfg.bike.brand} ${cfg.bike.model} | Carga: ${cfg.bike.loadout} | Perfil: ${cfg.bike.defaultRiderProfile}</desc>
-  </metadata>
-  <trk>
-    <name>Registo MotoAtlas BlackBox</name>
-    <trkseg>
-${trkpts}
-    </trkseg>
-  </trk>
-</gpx>`;
+    const safeCallsign = cfg.pilot.callsign.trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Piloto';
+    const gpx = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<gpx version="1.1" creator="MotoAtlas BlackBox v4" xmlns="http://www.topografix.com/GPX/1/1">',
+      '  <metadata>',
+      `    <name>MotoAtlas_${safeCallsign}_${new Date().toISOString().slice(0, 10)}</name>`,
+      `    <desc>Mota: ${cfg.bike.brand} ${cfg.bike.model} | Carga: ${cfg.bike.loadout} | Perfil: ${cfg.bike.defaultRiderProfile}</desc>`,
+      '  </metadata>',
+      '  <trk>',
+      '    <name>Registo MotoAtlas BlackBox</name>',
+      '    <trkseg>',
+      trkpts,
+      '    </trkseg>',
+      '  </trk>',
+      '</gpx>',
+    ].join('\n');
 
     const blob = new Blob([gpx], { type: 'application/gpx+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
