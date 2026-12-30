@@ -1,17 +1,4 @@
 import React from 'react';
-import {
-  Compass,
-  Crosshair,
-  Map as MapIcon,
-  PanelLeft,
-  PanelRight,
-  Settings,
-  Sun,
-  Moon,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
 import { intercomAudioEngine } from '../../core/audio/IntercomAudioEngine';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { MapViewMode } from '../../types/state';
@@ -21,199 +8,338 @@ interface MapQuickControlsProps {
   onToggleMenu: () => void;
   onCloseOrBack?: () => void;
   showPanelSideOption?: boolean;
+  contextLabel?: string;
 }
 
-const VIEW_LABELS: Record<MapViewMode, { short: string; full: string }> = {
-  '2D': { short: '2D', full: '2D' },
-  '3D_SIMPLES': { short: '3D', full: '3D Simples' },
-  BIRD_VIEW: { short: 'BIRD', full: 'Bird View' },
-  CARTA_MILITAR: { short: 'MIL', full: 'Carta Militar' },
-};
+const VIEW_MODES: { id: MapViewMode; label: string; short: string }[] = [
+  { id: '2D', label: '2D', short: '2D' },
+  { id: '3D_SIMPLES', label: '3D Simples', short: '3D' },
+  { id: 'BIRD_VIEW', label: 'Bird View', short: 'BIRD' },
+  { id: 'CARTA_MILITAR', label: 'Carta Militar', short: 'MIL' },
+];
 
 export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   isMenuOpen,
   onToggleMenu,
   onCloseOrBack,
   showPanelSideOption = true,
+  contextLabel = 'Voltar ao Mapa',
 }) => {
   const mapUi = useRideStore((s) => s.mapUi);
-  const muted = useRideStore((s) => s.audioSettings.muted);
-  const isLeft = mapUi.panelSide === 'ESQUERDA';
+  const audioSettings = useRideStore((s) => s.audioSettings);
 
-  const handleToggleMute = () => {
-    const next = !muted;
-    rideStore.updateAudioSettings({ muted: next });
-    if (next) intercomAudioEngine.clearAll();
+  const currentMode = VIEW_MODES.find((v) => v.id === mapUi.viewMode) || VIEW_MODES[1];
+  const isLeftSide = mapUi.panelSide === 'ESQUERDA';
+  const isDayMode = mapUi.colorScheme === 'DIA';
+
+  const handleToggleAudio = () => {
+    const nextMuted = !audioSettings.isMuted;
+    rideStore.updateAudioSettings({ isMuted: nextMuted });
+    intercomAudioEngine.setMuted(nextMuted);
   };
 
   return (
-    <div
-      className={`absolute top-2.5 z-20 flex flex-col gap-2 pointer-events-none ${
-        isLeft ? 'right-2.5 items-end' : 'left-2.5 items-start'
-      }`}
-    >
-      {/* Barra Superior de Pills Táticas (igual às Fotos 1, 2 e 3) */}
-      <div className="flex items-center gap-1.5 pointer-events-auto">
-        {showPanelSideOption && (
-          <button
-            type="button"
-            onClick={() =>
-              rideStore.updateMapUi({
-                panelSide: isLeft ? 'DIREITA' : 'ESQUERDA',
-              })
-            }
-            className="h-11 px-2.5 rounded-xl bg-[#0b1322]/95 border border-slate-700/90 active:border-cyan-400 text-left flex flex-col justify-center shadow-lg"
-          >
-            <span className="text-[9px] font-bold tracking-wider text-slate-400 leading-none">
-              PAINEL
-            </span>
-            <span className="text-[11px] font-black text-cyan-400 leading-tight mt-0.5">
-              {isLeft ? '◀ ESQ' : 'DIR ▶'}
-            </span>
-          </button>
-        )}
-
+    <>
+      {/* Barra Superior Direita (Idêntica à v3: Vista | Áudio | Definições | Fechar) */}
+      <div className="fixed top-2.5 right-3 sm:right-4 z-30 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none">
         <button
           type="button"
           onClick={onToggleMenu}
-          className="h-11 px-2.5 rounded-xl bg-[#0b1322]/95 border border-amber-400/80 active:bg-slate-800 text-left flex flex-col justify-center shadow-lg"
+          aria-expanded={isMenuOpen}
+          aria-label="Opções de Vista do Mapa"
+          className={`min-w-[58px] min-h-[48px] px-2.5 rounded-2xl border-2 font-black text-[11px] uppercase tracking-wider active:scale-95 transition-all shadow-lg flex flex-col items-center justify-center leading-tight ${
+            isMenuOpen
+              ? 'bg-amber-400 border-amber-200 text-[#0A0E14]'
+              : 'bg-[#0D131D] hover:bg-slate-800 border-slate-700 text-amber-300'
+          }`}
         >
-          <span className="text-[9px] font-bold tracking-wider text-slate-400 leading-none">
-            VISTA
-          </span>
-          <span className="text-[11px] font-black text-amber-400 leading-tight mt-0.5">
-            {VIEW_LABELS[mapUi.viewMode].short}
-          </span>
+          <span className="text-[8px] opacity-80">VISTA</span>
+          <span>{currentMode.short}</span>
         </button>
 
         <button
           type="button"
-          onClick={handleToggleMute}
-          aria-label="Alternar Áudio"
-          className={`h-11 w-11 rounded-xl border flex items-center justify-center shadow-lg ${
-            muted
-              ? 'bg-red-950/95 border-red-500 text-red-300'
-              : 'bg-[#0b1322]/95 border-cyan-400/70 text-cyan-300'
+          onClick={handleToggleAudio}
+          aria-label={audioSettings.isMuted ? 'Ativar áudio' : 'Silenciar áudio'}
+          className={`min-w-[48px] min-h-[48px] rounded-2xl border-2 flex items-center justify-center active:scale-95 transition-all shadow-lg ${
+            audioSettings.isMuted
+              ? 'bg-[#0D131D] border-slate-700 text-slate-400'
+              : 'bg-[#0D131D] border-[#00E5FF] text-[#00E5FF]'
           }`}
         >
-          {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+          <svg
+            viewBox="0 0 24 24"
+            className="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          >
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            {!audioSettings.isMuted ? (
+              <>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+              </>
+            ) : (
+              <path d="M23 9l-6 6M17 9l6 6" />
+            )}
+          </svg>
         </button>
 
         <button
           type="button"
           onClick={() => rideStore.setScreen('SETTINGS')}
-          aria-label="Configurações"
-          className="h-11 w-11 rounded-xl bg-[#0b1322]/95 border border-cyan-400/50 active:border-cyan-400 text-slate-200 flex items-center justify-center shadow-lg"
+          aria-label="Abrir Definições"
+          className="min-w-[48px] min-h-[48px] px-3 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border-2 border-[#00E5FF]/70 text-white flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-[0_0_20px_rgba(0,229,255,0.2)]"
         >
-          <Settings className="w-5 h-5" />
+          <svg
+            viewBox="0 0 24 24"
+            className="w-5 h-5 text-[#00E5FF] shrink-0"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
         </button>
 
         {onCloseOrBack && (
           <button
             type="button"
             onClick={onCloseOrBack}
-            aria-label="Sair"
-            className="h-11 w-11 rounded-xl bg-red-950/90 border border-red-500/70 active:bg-red-800 text-red-300 flex items-center justify-center shadow-lg"
+            aria-label="Sair ou terminar sessão"
+            className="min-w-[48px] min-h-[48px] rounded-2xl bg-[#1A1016] hover:bg-[#2B141E] border-2 border-[#FF2A4B]/75 text-[#FF2A4B] flex items-center justify-center active:scale-95 transition-all shadow-[0_0_18px_rgba(255,42,75,0.22)]"
           >
-            <X className="w-5 h-5" />
+            <svg
+              viewBox="0 0 24 24"
+              className="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
           </button>
         )}
       </div>
 
-      {/* Menu Flutuante de Vista do Mapa (Fotos 1 e 2) */}
+      {/* Controlos Inferiores do Mapa (Orientação | Zoom -/+ | Recentrar — exatamente como na v3) */}
+      <div
+        className={`fixed bottom-2.5 landscape:bottom-3 z-20 flex items-center gap-2 pointer-events-auto select-none ${
+          isLeftSide ? 'right-3 sm:right-4' : 'right-3 sm:right-4 landscape:right-[325px]'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            rideStore.updateMapUi({
+              orientation: mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
+            })
+          }
+          aria-label="Alternar orientação do mapa"
+          className="w-11 h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          >
+            <polygon points="3 11 22 2 13 21 11 13 3 11" />
+          </svg>
+        </button>
+
+        <div className="flex items-center rounded-2xl bg-[#0D131D] border border-slate-700/90 shadow-lg overflow-hidden">
+          <button
+            type="button"
+            onClick={() => rideStore.adjustZoom(-0.8)}
+            aria-label="Afastar zoom"
+            className="w-11 h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center border-r border-slate-800 active:scale-95 transition-all"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => rideStore.adjustZoom(0.8)}
+            aria-label="Aproximar zoom"
+            className="w-11 h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center active:scale-95 transition-all"
+          >
+            +
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => rideStore.requestRecenter()}
+          aria-label="Recentrar na mota"
+          className="w-11 h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <circle cx="12" cy="12" r="8" />
+            <line x1="12" y1="2" x2="12" y2="4" />
+            <line x1="12" y1="20" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="4" y2="12" />
+            <line x1="20" y1="12" x2="22" y2="12" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Menu Flutuante de Vista do Mapa (Grelha 2x2 + 3 Quadrados + Recentrar, fiel à v3) */}
       {isMenuOpen && (
-        <div className="w-[310px] sm:w-[340px] rounded-2xl bg-[#0b1322]/95 border border-slate-700 p-3 shadow-2xl space-y-2.5 pointer-events-auto">
+        <div
+          className={`fixed top-16 landscape:top-14 right-3 sm:right-4 ${
+            isLeftSide ? 'landscape:right-4' : 'landscape:right-[325px]'
+          } z-40 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-74px)] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#0D131E] border-2 border-slate-700/95 p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.9)] space-y-2.5 landscape:space-y-1.5 pointer-events-auto select-none`}
+        >
           <button
             type="button"
             onClick={onToggleMenu}
-            className="w-full h-10 rounded-xl bg-slate-900/90 border border-amber-400/60 text-amber-400 font-black text-xs tracking-wider flex items-center justify-center gap-1.5"
+            className="w-full min-h-[44px] landscape:min-h-[36px] px-3.5 rounded-2xl bg-[#251E14] hover:bg-[#312718] border border-amber-400/60 text-amber-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
           >
-            <span>↙ VOLTAR AO COCKPIT</span>
+            <span>↙ {contextLabel}</span>
           </button>
 
-          <div className="flex items-center justify-between text-xs px-1">
-            <span className="font-bold text-slate-300 flex items-center gap-1.5">
-              <MapIcon className="w-3.5 h-3.5 text-cyan-400" />
-              Vista do Mapa
-            </span>
-            <span className="font-bold text-amber-400">
-              {VIEW_LABELS[mapUi.viewMode].full}
-            </span>
+          <div className="p-2.5 landscape:p-2 rounded-2xl bg-[#0A0E14] border border-slate-800 space-y-2 landscape:space-y-1.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-extrabold text-slate-200">
+                🗺️ Vista do Mapa
+              </span>
+              <span className="text-xs font-black text-amber-400">
+                {currentMode.label}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 landscape:gap-1.5">
+              {VIEW_MODES.map((m) => {
+                const active = mapUi.viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => rideStore.updateMapUi({ viewMode: m.id })}
+                    className={`min-h-[46px] landscape:min-h-[38px] px-2.5 rounded-xl font-black text-xs transition-all active:scale-95 border ${
+                      active
+                        ? 'bg-amber-400 border-amber-200 text-[#0A0E14] shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                        : 'bg-[#151d2b] border-slate-800 text-slate-200 hover:border-slate-600'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Grelha 2x2: 2D | 3D Simples | Bird View | Carta Militar */}
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                { id: '2D', label: '2D' },
-                { id: '3D_SIMPLES', label: '3D Simples' },
-                { id: 'BIRD_VIEW', label: 'Bird View' },
-                { id: 'CARTA_MILITAR', label: 'Carta Militar' },
-              ] as { id: MapViewMode; label: string }[]
-            ).map((opt) => {
-              const active = mapUi.viewMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => rideStore.updateMapUi({ viewMode: opt.id })}
-                  className={`h-11 rounded-xl font-black text-xs border transition-colors ${
-                    active
-                      ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-md'
-                      : 'bg-slate-900/90 border-slate-800 text-slate-200 active:border-slate-600'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Linhas de alternância rápidas */}
-          <div className="space-y-1.5 pt-0.5">
+          {/* Grelha compacta de 3 botões quadrados: Lado Horizontal | Dia/Noite | Orientação */}
+          <div className="grid grid-cols-3 gap-2 landscape:gap-1.5">
             {showPanelSideOption && (
               <button
                 type="button"
                 onClick={() =>
                   rideStore.updateMapUi({
-                    panelSide: isLeft ? 'DIREITA' : 'ESQUERDA',
+                    panelSide:
+                      mapUi.panelSide === 'ESQUERDA' ? 'DIREITA' : 'ESQUERDA',
                   })
                 }
-                className="w-full h-10 px-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between text-xs"
+                aria-label="Alternar lado do painel na horizontal"
+                className="aspect-square min-h-[64px] landscape:min-h-[56px] rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 hover:border-[#00E5FF]/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
               >
-                <span className="text-slate-300 font-semibold flex items-center gap-1.5">
-                  {isLeft ? (
-                    <PanelLeft className="w-3.5 h-3.5 text-cyan-400" />
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-[#00E5FF]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                  {isLeftSide ? (
+                    <rect
+                      x="3"
+                      y="4"
+                      width="6.5"
+                      height="16"
+                      rx="1.5"
+                      fill="currentColor"
+                    />
                   ) : (
-                    <PanelRight className="w-3.5 h-3.5 text-cyan-400" />
+                    <rect
+                      x="14.5"
+                      y="4"
+                      width="6.5"
+                      height="16"
+                      rx="1.5"
+                      fill="currentColor"
+                    />
                   )}
-                  Lado na Horizontal
-                </span>
-                <span className="font-black text-cyan-400">
-                  {isLeft ? 'Esquerda' : 'Direita'}
+                </svg>
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-200">
+                  {isLeftSide ? '◀ ESQ' : 'DIR ▶'}
                 </span>
               </button>
             )}
 
             <button
               type="button"
+              disabled={mapUi.viewMode === 'CARTA_MILITAR'}
               onClick={() =>
                 rideStore.updateMapUi({
                   colorScheme: mapUi.colorScheme === 'NOITE' ? 'DIA' : 'NOITE',
                 })
               }
-              className="w-full h-10 px-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between text-xs"
+              aria-label="Alternar tema Dia ou Noite do mapa"
+              className="aspect-square min-h-[64px] landscape:min-h-[56px] rounded-2xl bg-[#0A0E14] hover:bg-slate-900 disabled:opacity-45 border border-slate-800 hover:border-amber-400/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
             >
-              <span className="text-slate-300 font-semibold flex items-center gap-1.5">
-                {mapUi.colorScheme === 'NOITE' ? (
-                  <Moon className="w-3.5 h-3.5 text-amber-400" />
-                ) : (
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                )}
-                Cores do Mapa
-              </span>
-              <span className="font-black text-amber-400">
-                {mapUi.colorScheme === 'NOITE' ? 'Noite' : 'Dia'}
+              {isDayMode ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-amber-400"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="4" fill="currentColor" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-amber-300"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path
+                    d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"
+                    fill="currentColor"
+                  />
+                </svg>
+              )}
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                {mapUi.viewMode === 'CARTA_MILITAR'
+                  ? 'TOPO'
+                  : isDayMode
+                  ? 'DIA'
+                  : 'NOITE'}
               </span>
             </button>
 
@@ -221,17 +347,45 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
               type="button"
               onClick={() =>
                 rideStore.updateMapUi({
-                  orientation: mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
+                  orientation:
+                    mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
                 })
               }
-              className="w-full h-10 px-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between text-xs"
+              aria-label="Alternar orientação do mapa"
+              className="aspect-square min-h-[64px] landscape:min-h-[56px] rounded-2xl bg-[#0A0E14] hover:bg-slate-900 border border-slate-800 hover:border-[#00E5FF]/60 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
             >
-              <span className="text-slate-300 font-semibold flex items-center gap-1.5">
-                <Compass className="w-3.5 h-3.5 text-cyan-400" />
-                Orientação
-              </span>
-              <span className="font-black text-cyan-400">
-                {mapUi.orientation === 'MARCHA' ? 'Marcha' : 'Norte'}
+              {mapUi.orientation === 'MARCHA' ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-[#00E5FF]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polygon points="12 3 19 20 12 16 5 20 12 3" fill="currentColor" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-5 h-5 text-rose-400"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <polygon
+                    points="12 6 14.5 12 12 10.5 9.5 12 12 6"
+                    fill="currentColor"
+                  />
+                  <line x1="12" y1="12" x2="12" y2="18" />
+                </svg>
+              )}
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-200">
+                {mapUi.orientation === 'MARCHA' ? 'MARCHA' : 'NORTE'}
               </span>
             </button>
           </div>
@@ -239,16 +393,15 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           <button
             type="button"
             onClick={() => {
-              rideStore.triggerMapRecenter();
+              rideStore.requestRecenter();
               onToggleMenu();
             }}
-            className="w-full h-11 rounded-xl bg-cyan-950/80 border border-cyan-400/70 active:bg-cyan-900 text-cyan-300 font-black text-xs tracking-wider flex items-center justify-center gap-1.5"
+            className="w-full min-h-[48px] landscape:min-h-[40px] px-3.5 rounded-2xl bg-[#0F2922] hover:bg-[#14372E] border-2 border-emerald-400/70 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
           >
-            <Crosshair className="w-4 h-4" />
-            <span>RECENTRAR NA MOTA</span>
+            <span>◎ Recentrar na Mota</span>
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 };
