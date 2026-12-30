@@ -542,7 +542,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                     </div>
 
                     <div className="flex flex-col gap-1.5 overflow-y-auto">
-                      {recents.slice(0, 3).map((rec) => (
+                      {recents.slice(0, 2).map((rec) => (
                         <button
                           key={rec.id}
                           type="button"
