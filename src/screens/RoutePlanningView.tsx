@@ -518,7 +518,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                 </div>
 
                 <div className="flex flex-col gap-1.5 overflow-y-auto">
-                  {recents.slice(0, 4).map((rec) => (
+                  {recents.slice(0, 3).map((rec) => (
                     <button
                       key={rec.id}
                       type="button"
@@ -544,17 +544,27 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
               </div>
 
               {lastTouchedMapCoord && (
-                <button
-                  type="button"
-                  onClick={handleUseLastTouchedPoint}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#261D0D] border border-amber-400/70 text-amber-300 font-black text-[11px] flex items-center justify-between shrink-0"
-                >
-                  <span>📍 Ponto Tocado no Mapa</span>
-                  <span className="tabular-nums">
-                    {lastTouchedMapCoord.lat.toFixed(4)},{' '}
-                    {lastTouchedMapCoord.lon.toFixed(4)}
-                  </span>
-                </button>
+                <div className="w-full min-h-[44px] rounded-xl bg-[#261D0D] border border-amber-400/80 flex items-center justify-between overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleUseLastTouchedPoint}
+                    className="flex-1 min-h-[44px] px-2.5 text-left flex items-center justify-between gap-1.5 text-amber-300 font-black text-[11px] active:bg-amber-500/15"
+                  >
+                    <span className="truncate">📍 Ponto no Mapa</span>
+                    <span className="tabular-nums text-[10px] text-amber-200 shrink-0">
+                      {lastTouchedMapCoord.lat.toFixed(4)}, {lastTouchedMapCoord.lon.toFixed(4)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => rideStore.setLastTouchedMapCoord(null)}
+                    aria-label="Cancelar ponto no mapa"
+                    title="Remover ponto do mapa"
+                    className="min-w-[42px] min-h-[44px] border-l border-amber-400/40 text-amber-200 hover:bg-amber-500/20 font-black text-xs flex items-center justify-center shrink-0 active:scale-95"
+                  >
+                    ✕
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -762,6 +772,29 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
               </div>
             ) : (
               <>
+                {lastTouchedMapCoord && (
+                  <div className="w-full min-h-[50px] rounded-2xl bg-[#261D0D] border border-amber-400/75 flex items-center justify-between overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={handleUseLastTouchedPoint}
+                      className="flex-1 min-h-[50px] px-4 flex items-center justify-between text-amber-300 font-black text-xs uppercase tracking-wider"
+                    >
+                      <span>📍 Traçar Rota para Ponto no Mapa</span>
+                      <span className="tabular-nums text-[11px] text-amber-200">
+                        {lastTouchedMapCoord.lat.toFixed(4)}, {lastTouchedMapCoord.lon.toFixed(4)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => rideStore.setLastTouchedMapCoord(null)}
+                      aria-label="Remover ponto tocado no mapa"
+                      className="min-w-[50px] min-h-[50px] border-l border-amber-400/40 text-amber-200 font-black text-sm flex items-center justify-center"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
                 {/* 5 Botões Rápidos: Favoritos | Importar GPX | Combustível | Parques | Oficinas */}
                 {renderCategoryActionButtons()}
 

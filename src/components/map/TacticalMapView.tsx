@@ -40,9 +40,11 @@ function buildMapStyle(viewMode: MapViewMode, colorScheme: MapColorScheme): Styl
   const bg = isNight ? '#090d16' : '#e2e8f0';
   const water = isNight ? '#0f172a' : '#7dd3fc';
   const park = isNight ? '#0b1918' : '#bbf7d0';
-  const roadMinor = isNight ? '#1e293b' : '#cbd5e1';
-  const roadSec = isNight ? '#334155' : '#ffffff';
-  const roadPrim = isNight ? '#475569' : '#facc15';
+  const roadTrack = isNight ? '#2d4159' : '#94a3b8';
+  const roadUnpaved = isNight ? '#364d68' : '#78889b';
+  const roadMinor = isNight ? '#263549' : '#cbd5e1';
+  const roadSec = isNight ? '#3b4e68' : '#ffffff';
+  const roadPrim = isNight ? '#526885' : '#facc15';
   const textColor = isNight ? '#cbd5e1' : '#0f172a';
   const haloColor = isNight ? '#090d16' : '#ffffff';
 
@@ -76,37 +78,103 @@ function buildMapStyle(viewMode: MapViewMode, colorScheme: MapColorScheme): Styl
         'source-layer': 'park',
         paint: { 'fill-color': park, 'fill-opacity': 0.65 },
       },
+      // Caminhos rurais, terra batida, trilhos e acessos agrícolas (estilo Waze)
+      {
+        id: 'roads-tracks-unpaved',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        minzoom: 12,
+        filter: [
+          'any',
+          ['in', 'class', 'track', 'path'],
+          ['in', 'subclass', 'track', 'bridleway', 'byway'],
+          ['==', 'surface', 'unpaved'],
+        ],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': roadTrack,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.2, 15, 2.8, 17, 4.5],
+          'line-dasharray': [2.2, 1.6],
+          'line-opacity': 0.92,
+        },
+      },
+      // Estradas locais não pavimentadas ou municipais secundárias
+      {
+        id: 'roads-minor-unpaved',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        minzoom: 12,
+        filter: [
+          'all',
+          ['in', 'class', 'minor', 'service', 'street'],
+          ['==', 'surface', 'unpaved'],
+        ],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': roadUnpaved,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 16, 4.5],
+          'line-dasharray': [3, 1.5],
+        },
+      },
+      // Estradas locais pavimentadas e vias de serviço
       {
         id: 'roads-minor',
         type: 'line',
         source: 'openmaptiles',
         'source-layer': 'transportation',
-        filter: ['in', 'class', 'minor', 'service', 'track', 'street'],
+        minzoom: 12,
+        filter: [
+          'all',
+          ['in', 'class', 'minor', 'service', 'street'],
+          ['!=', 'surface', 'unpaved'],
+        ],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
         paint: {
           'line-color': roadMinor,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 4],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.4, 16, 4.8],
         },
       },
+      // Estradas nacionais / regionais / municipais principais
       {
         id: 'roads-secondary',
         type: 'line',
         source: 'openmaptiles',
         'source-layer': 'transportation',
         filter: ['in', 'class', 'secondary', 'tertiary'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
         paint: {
           'line-color': roadSec,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 16, 6],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.8, 16, 6.5],
         },
       },
+      // Itinerários Principais / Autoestradas
       {
         id: 'roads-primary',
         type: 'line',
         source: 'openmaptiles',
         'source-layer': 'transportation',
         filter: ['in', 'class', 'primary', 'trunk', 'motorway'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
         paint: {
           'line-color': roadPrim,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 16, 8],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2.2, 16, 8.5],
         },
       },
       {
@@ -151,7 +219,7 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
     case '2D':
       return { pitch: 0, zoom: 15.8 };
     case 'BIRD_VIEW':
-      return { pitch: 66, zoom: 15.0 };
+      return { pitch: 66, zoom: 15.2 };
     case 'CARTA_MILITAR':
       return { pitch: 0, zoom: 14.5 };
     case '3D_SIMPLES':
@@ -247,7 +315,6 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       attributionControl: false,
     });
 
-    // Marcador tático da mota com seta direcional leve
     const el = document.createElement('div');
     el.innerHTML = `
       <div style="width:44px;height:44px;border-radius:9999px;background:rgba(34,211,238,0.18);border:2px solid #22d3ee;display:flex;align-items:center;justify-content:center;box-shadow:0 0 14px rgba(34,211,238,0.55);">
@@ -301,7 +368,6 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     };
   }, [interactiveTouchSelect]);
 
-  // Atualizar estilo quando muda Modo de Vista ou Dia/Noite
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -313,16 +379,19 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }
 
     const cam = getCameraForViewMode(mapUi.viewMode);
+    const zoomOffset =
+      typeof (mapUi as unknown as { zoomOffset?: number }).zoomOffset === 'number'
+        ? (mapUi as unknown as { zoomOffset: number }).zoomOffset
+        : 0;
     const latest = telemetryBus.getLatest();
     map.easeTo({
       pitch: cam.pitch,
-      zoom: cam.zoom,
+      zoom: Math.max(8, Math.min(19.5, cam.zoom + zoomOffset)),
       bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
       duration: 450,
     });
-  }, [mapUi.viewMode, mapUi.colorScheme, mapUi.orientation]);
+  }, [mapUi]);
 
-  // Botão "Recentrar na Mota"
   useEffect(() => {
     const map = mapRef.current;
     if (!map || mapUi.recenterTrigger === 0) return;
@@ -337,7 +406,6 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     });
   }, [mapUi.recenterTrigger]);
 
-  // Desenhar rota ativa ou pré-visualizada
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -346,7 +414,6 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }
   }, [routeToDraw]);
 
-  // Pin de ponto tocado no mapa
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -359,7 +426,12 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     if (lastTouchedMapCoord) {
       const pinEl = document.createElement('div');
       pinEl.className =
-        'w-5 h-5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-[0_0_12px_#fbbf24]';
+        'w-5 h-5 rounded-full bg-amber-400 border-2 border-slate-950 shadow-[0_0_12px_#fbbf24] cursor-pointer';
+      pinEl.title = 'Tocar para remover ponto do mapa';
+      pinEl.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        rideStore.setLastTouchedMapCoord(null);
+      });
       pinMarkerRef.current = new maplibregl.Marker({ element: pinEl })
         .setLngLat([lastTouchedMapCoord.lon, lastTouchedMapCoord.lat])
         .addTo(map);
