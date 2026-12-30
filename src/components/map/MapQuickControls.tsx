@@ -9,8 +9,8 @@ interface MapQuickControlsProps {
   onCloseOrBack?: () => void;
   showPanelSideOption?: boolean;
   contextLabel?: string;
-  /** Em modo vertical (retrato), permite afastar os controlos inferiores do rodapé/sheet */
-  portraitBottomOffsetPx?: number;
+  /** Oculta a calha lateral de zoom/orientação/recentrar quando um modal cobre o mapa */
+  hideSideRail?: boolean;
 }
 
 const VIEW_MODES: { id: MapViewMode; label: string; short: string }[] = [
@@ -26,7 +26,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   onCloseOrBack,
   showPanelSideOption = true,
   contextLabel = 'Voltar ao Mapa',
-  portraitBottomOffsetPx = 12,
+  hideSideRail = false,
 }) => {
   const mapUi = useRideStore((s) => s.mapUi);
   const audioSettings = useRideStore((s) => s.audioSettings);
@@ -63,9 +63,18 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
     } as Partial<typeof mapUi>);
   };
 
+  // Em retrato: sempre à direita. Em paisagem: lado oposto ao painel/cockpit.
+  const railPositionClass = isLeftSide
+    ? 'right-2.5 sm:right-3.5'
+    : 'right-2.5 sm:right-3.5 landscape:right-auto landscape:left-2.5 landscape:sm:left-3.5';
+
+  const menuPositionClass = isLeftSide
+    ? 'right-3 sm:right-4'
+    : 'right-3 sm:right-4 landscape:right-auto landscape:left-3 landscape:sm:left-4';
+
   return (
     <>
-      {/* Barra Superior Direita (respeita safe-area em iOS & Android) */}
+      {/* Barra Superior Direita (Vista | Áudio | Definições | Fechar) */}
       <div
         style={{ top: 'max(10px, env(safe-area-inset-top))' }}
         className="fixed right-3 sm:right-4 z-30 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none"
@@ -157,85 +166,84 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
         )}
       </div>
 
-      {/* Controlos Inferiores do Mapa (em retrato sobem acima do cockpit/sheet para não sobrepor) */}
-      <div
-        style={{
-          bottom: `calc(${portraitBottomOffsetPx}px + env(safe-area-inset-bottom))`,
-        }}
-        className={`fixed landscape:!bottom-3 z-20 flex items-center gap-1.5 sm:gap-2 pointer-events-auto select-none ${
-          isLeftSide ? 'right-3 sm:right-4' : 'right-3 sm:right-4 landscape:right-[325px]'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() =>
-            rideStore.updateMapUi({
-              orientation: mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
-            })
-          }
-          aria-label="Alternar orientação do mapa"
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
+      {/* Calha Lateral de Controlos do Mapa (Direita em retrato; oposta ao cockpit em paisagem) */}
+      {!hideSideRail && (
+        <div
+          style={{
+            paddingRight: 'env(safe-area-inset-right)',
+            paddingLeft: 'env(safe-area-inset-left)',
+          }}
+          className={`fixed top-1/2 -translate-y-1/2 landscape:top-auto landscape:translate-y-0 landscape:bottom-4 z-20 flex flex-col landscape:flex-row items-center gap-2 pointer-events-auto select-none ${railPositionClass}`}
         >
-          <svg
-            viewBox="0 0 24 24"
-            className="w-5 h-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-          >
-            <polygon points="3 11 22 2 13 21 11 13 3 11" />
-          </svg>
-        </button>
-
-        <div className="flex items-center rounded-2xl bg-[#0D131D] border border-slate-700/90 shadow-lg overflow-hidden">
           <button
             type="button"
-            onClick={() => handleAdjustZoom(-0.8)}
-            aria-label="Afastar zoom"
-            className="w-10 h-10 sm:w-11 sm:h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center border-r border-slate-800 active:scale-95 transition-all"
+            onClick={() =>
+              rideStore.updateMapUi({
+                orientation: mapUi.orientation === 'MARCHA' ? 'NORTE' : 'MARCHA',
+              })
+            }
+            aria-label="Alternar orientação do mapa"
+            className="w-11 h-11 rounded-2xl bg-[#0D131D]/95 hover:bg-slate-800 border border-slate-700/90 text-[#00E5FF] flex items-center justify-center shadow-lg active:scale-95 transition-all"
           >
-            −
+            <svg
+              viewBox="0 0 24 24"
+              className="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+            >
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
+            </svg>
           </button>
+
+          <div className="flex flex-col landscape:flex-row rounded-2xl bg-[#0D131D]/95 border border-slate-700/90 shadow-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => handleAdjustZoom(0.8)}
+              aria-label="Aproximar zoom"
+              className="w-11 h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center border-b landscape:border-b-0 landscape:border-r border-slate-800 active:scale-95 transition-all"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAdjustZoom(-0.8)}
+              aria-label="Afastar zoom"
+              className="w-11 h-11 hover:bg-slate-800 text-slate-100 font-black text-xl flex items-center justify-center active:scale-95 transition-all"
+            >
+              −
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => handleAdjustZoom(0.8)}
-            aria-label="Aproximar zoom"
-            className="w-10 h-10 sm:w-11 sm:h-11 hover:bg-slate-800 text-[#00E5FF] font-black text-xl flex items-center justify-center active:scale-95 transition-all"
+            onClick={handleRecenter}
+            aria-label="Recentrar na mota"
+            className="w-11 h-11 rounded-2xl bg-[#0D131D]/95 hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
           >
-            +
+            <svg
+              viewBox="0 0 24 24"
+              className="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <circle cx="12" cy="12" r="8" />
+              <line x1="12" y1="2" x2="12" y2="4" />
+              <line x1="12" y1="20" x2="12" y2="22" />
+              <line x1="2" y1="12" x2="4" y2="12" />
+              <line x1="20" y1="12" x2="22" y2="12" />
+            </svg>
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={handleRecenter}
-          aria-label="Recentrar na mota"
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#0D131D] hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center shadow-lg active:scale-95 transition-all"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            className="w-5 h-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-          >
-            <circle cx="12" cy="12" r="3" />
-            <circle cx="12" cy="12" r="8" />
-            <line x1="12" y1="2" x2="12" y2="4" />
-            <line x1="12" y1="20" x2="12" y2="22" />
-            <line x1="2" y1="12" x2="4" y2="12" />
-            <line x1="20" y1="12" x2="22" y2="12" />
-          </svg>
-        </button>
-      </div>
+      )}
 
       {/* Menu Flutuante de Vista do Mapa */}
       {isMenuOpen && (
         <div
           style={{ top: 'calc(64px + env(safe-area-inset-top))' }}
-          className={`fixed landscape:!top-14 right-3 sm:right-4 ${
-            isLeftSide ? 'landscape:right-4' : 'landscape:right-[325px]'
-          } z-40 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-84px-env(safe-area-inset-top))] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#0D131E] border-2 border-slate-700/95 p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.9)] space-y-2.5 landscape:space-y-1.5 pointer-events-auto select-none`}
+          className={`fixed landscape:!top-14 ${menuPositionClass} z-40 w-[300px] landscape:w-[315px] max-h-[calc(100dvh-84px-env(safe-area-inset-top))] landscape:max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-3xl bg-[#0D131E] border-2 border-slate-700/95 p-3.5 landscape:p-2.5 shadow-[0_20px_50px_rgba(0,0,0,0.9)] space-y-2.5 landscape:space-y-1.5 pointer-events-auto select-none`}
         >
           <button
             type="button"
