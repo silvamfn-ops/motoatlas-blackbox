@@ -207,6 +207,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
     >
       <div className="w-full flex items-center justify-between text-[11px] font-black uppercase tracking-widest">
         <span className={mutedInkCls}>
+          {isSunLcd ? 'LCD · ' : 'OLED · '}
           {rideMode === 'TURN_BY_TURN' ? 'TRAJETO' : 'CONDUÇÃO LIVRE'}
         </span>
         <span className={isOffRoute ? 'text-amber-500' : mutedInkCls}>
@@ -434,20 +435,20 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         isSunLcd ? 'text-zinc-950' : 'text-white'
       }`}
     >
-      {/* Barra Superior Monocromática: em retrato reserva espaço à direita para MapQuickControls */}
-      <div className="flex items-center justify-between gap-2 pt-1 pb-2 shrink-0 pr-[220px] landscape:pr-0">
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+      {/* Barra Superior apenas em paisagem (em retrato o MapQuickControls já ocupa a faixa superior sem sobreposição) */}
+      <div className="hidden landscape:flex items-center justify-between gap-2 pt-1 pb-2 shrink-0">
+        <div className="flex items-center gap-2 flex-wrap">
           <span
-            className={`px-2.5 py-1.5 rounded-xl border-2 text-[11px] font-black uppercase tracking-wider ${borderCls}`}
+            className={`px-3 py-1.5 rounded-xl border-2 text-xs font-black uppercase tracking-wider ${borderCls}`}
             style={{ backgroundColor: cardBg, color: inkColor }}
           >
-            {isSunLcd ? 'LCD' : 'OLED'}
+            {isSunLcd ? 'LCD SOLAR' : 'OLED PRETO'}
           </span>
 
           <button
             type="button"
             onClick={handleToggleSolarMode}
-            className={`hidden landscape:inline-flex items-center h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${
+            className={`inline-flex items-center h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${
               isSunLcd
                 ? 'bg-zinc-950 border-zinc-950 text-[#e7ebe4]'
                 : 'bg-white border-white text-black'
@@ -459,7 +460,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
           <button
             type="button"
             onClick={onExitMode}
-            className={`hidden landscape:inline-flex items-center h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${borderCls}`}
+            className={`inline-flex items-center h-9 px-3 rounded-xl border-2 text-xs font-black uppercase tracking-wider active:scale-95 transition-transform ${borderCls}`}
             style={{ backgroundColor: cardBg, color: inkColor }}
           >
             Mapa 3D
@@ -467,8 +468,8 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         </div>
       </div>
 
-      {/* Retrato (vertical) */}
-      <div className="flex-1 min-h-0 flex flex-col gap-2.5 landscape:hidden">
+      {/* Retrato (vertical): reserva espaço superior para o MapQuickControls */}
+      <div className="flex-1 min-h-0 flex flex-col gap-2.5 pt-14 landscape:hidden">
         <div className="flex-1 min-h-0">{renderLeftRouteColumn(false)}</div>
         <div className="shrink-0">{renderRightTelemetryAndAlerts()}</div>
       </div>
