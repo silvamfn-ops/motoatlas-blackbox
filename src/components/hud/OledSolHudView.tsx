@@ -121,7 +121,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   return (
     <div
       style={{ backgroundColor: bg, color: fg }}
-      className="relative z-20 h-full w-full flex flex-col px-3 sm:px-5 pt-14 pb-3 select-none overflow-hidden"
+      className="relative z-20 h-full w-full flex flex-col px-3 sm:px-5 pt-14 pb-5 select-none overflow-hidden"
     >
 
 
@@ -208,7 +208,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
 
           <div
             style={{ color: mutedFg }}
-            className="text-sm font-bold truncate"
+            className="text-sm font-bold truncate text-center landscape:text-left"
           >
             {isOffRoute
               ? `Desvio ${Math.round(offRouteDistanceM)} m`
@@ -223,7 +223,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         {/* Coluna 2: Eixo vertical minimalista + Estrada atual (sem mapa) */}
         <div
           style={{ borderColor: dividerColor }}
-          className="relative flex flex-col items-center justify-between py-4 px-3 landscape:border-r min-w-0"
+          className="relative flex flex-col items-center justify-between py-3 px-3 landscape:border-r min-w-0"
         >
           <div className="h-7 flex items-center justify-center">
             {radar && (
@@ -259,11 +259,11 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         </div>
 
         {/* Coluna 3: Velocidade, Limite e Radar/Trânsito */}
-        <div className="flex flex-col justify-between py-4 px-2 sm:px-5 min-w-0">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-baseline gap-2 tabular-nums">
+        <div className="flex flex-col justify-between py-3 px-2 sm:px-5 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-baseline gap-1.5 tabular-nums">
               <span
-                className={`text-6xl sm:text-7xl font-black leading-none tracking-tighter ${
+                className={`text-5xl sm:text-6xl font-black leading-none tracking-tighter ${
                   isOverLimit ? 'text-[#FF2A4B]' : ''
                 }`}
               >
@@ -271,7 +271,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
               </span>
               <span
                 style={{ color: mutedFg }}
-                className="text-lg font-bold lowercase"
+                className="text-base font-bold lowercase"
               >
                 km/h
               </span>
@@ -283,17 +283,17 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
                   backgroundColor: bg,
                   color: isOverLimit ? '#FF2A4B' : fg,
                 }}
-                className="w-12 h-12 rounded-full border-[4px] border-[#FF2A4B] flex items-center justify-center text-base font-black tabular-nums shrink-0"
+                className="w-11 h-11 rounded-full border-[4px] border-[#FF2A4B] flex items-center justify-center text-sm font-black tabular-nums shrink-0"
               >
                 {effectiveLimit}
               </div>
             )}
           </div>
 
-          <div className="space-y-2 tabular-nums">
+          <div className="space-y-1.5 tabular-nums">
             <div
               style={{ color: mutedFg }}
-              className="text-xs font-extrabold uppercase tracking-widest"
+              className="text-[11px] font-extrabold uppercase tracking-widest"
             >
               {radar
                 ? `RADAR ${radar.speedLimitKmh} KM/H`
@@ -302,7 +302,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
                 : 'RADAR / TRÂNSITO'}
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-xs font-bold">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold leading-tight">
               <span style={{ color: mutedFg }} className="truncate">
                 {followingManeuver?.roadName ||
                   followingManeuver?.instructionRaw ||
