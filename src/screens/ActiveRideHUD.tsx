@@ -47,6 +47,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const distRemainingM = useTelemetrySelector((f) => f.distanceRemainingM, 1000);
   const etaRemainingS = useTelemetrySelector((f) => f.etaSecondsRemaining, 1000);
   const isOffRoute = useTelemetrySelector((f) => f.isOffRoute, 500);
+  const isJoiningRoute = useTelemetrySelector((f) => Boolean(f.isJoiningRoute), 500);
   const offRouteDistM = useTelemetrySelector((f) => f.offRouteDistanceM, 500);
   const currentRoadName = useTelemetrySelector((f) => f.currentRoadName, 500);
   const avgSpeedZone = useTelemetrySelector((f) => f.averageSpeedZone, 500);

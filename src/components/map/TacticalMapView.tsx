@@ -536,10 +536,55 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     };
     window.addEventListener('motoatlas:pmtiles-changed', onPmtilesChanged);
 
+    const updateJoiningLine = (
+      map: maplibregl.Map,
+      frame: { lon: number; lat: number; snappedLon: number; snappedLat: number; isJoiningRoute?: boolean }
+    ) => {
+      const showJoin = Boolean(frame.isJoiningRoute) && Boolean(routeRef.current);
+      const joinData: GeoJSON.Feature<GeoJSON.LineString> = {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: showJoin
+            ? [
+                [frame.lon, frame.lat],
+                [frame.snappedLon, frame.snappedLat],
+              ]
+            : [],
+        },
+      };
+
+      const src = map.getSource('joining-route') as maplibregl.GeoJSONSource | undefined;
+      if (src) {
+        src.setData(joinData);
+      } else if (showJoin) {
+        map.addSource('joining-route', { type: 'geojson', data: joinData });
+        map.addLayer({
+          id: 'joining-route-line',
+          type: 'line',
+          source: 'joining-route',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#f59e0b',
+            'line-width': 4,
+            'line-dasharray': [2.2, 2.2],
+            'line-opacity': 0.95,
+          },
+        });
+      }
+    };
+
     const unsub = telemetryBus.subscribe((frame) => {
       if (!mapRef.current || !markerRef.current) return;
-      const lngLat: [number, number] = [frame.snappedLon, frame.snappedLat];
+      const useRawPos = Boolean(frame.isJoiningRoute);
+      const lngLat: [number, number] = useRawPos
+        ? [frame.lon, frame.lat]
+        : [frame.snappedLon, frame.snappedLat];
       markerRef.current.setLngLat(lngLat);
+      if (mapRef.current.isStyleLoaded()) {
+        updateJoiningLine(mapRef.current, frame);
+      }
 
       const targetBearing =
         mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading;

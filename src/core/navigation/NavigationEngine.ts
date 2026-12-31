@@ -53,6 +53,7 @@ class NavigationEngine {
   private lastMatchedSegment = 0;
   private spokenStages: Map<number, { preWarn: boolean; execute: boolean }> = new Map();
   private offRouteCounter = 0;
+  private hasJoinedRoute = false;
   private onRerouteNeededCallback: ((pos: RouteCoordinate, heading: number) => void) | null = null;
 
   public setRerouteHandler(cb: (pos: RouteCoordinate, heading: number) => void): void {
@@ -63,6 +64,7 @@ class NavigationEngine {
     this.lastMatchedSegment = 0;
     this.spokenStages.clear();
     this.offRouteCounter = 0;
+    this.hasJoinedRoute = false;
     intercomAudioEngine.clearAll();
   }
 
@@ -92,8 +94,22 @@ class NavigationEngine {
     const route = store.activeRoute;
     const match = this.findBestRouteProjection(pos, route);
 
-    const isOffRoute = match.crossTrackDistanceM > Math.max(55, accuracyM * 1.5);
-    if (isOffRoute) {
+    const joinCaptureRadiusM = Math.max(35, accuracyM * 1.2);
+    const offRouteThresholdM = Math.max(55, accuracyM * 1.5);
+
+    if (!this.hasJoinedRoute && match.crossTrackDistanceM <= joinCaptureRadiusM) {
+      this.hasJoinedRoute = true;
+    }
+
+    const isJoiningRoute =
+      !this.hasJoinedRoute && match.crossTrackDistanceM > joinCaptureRadiusM;
+
+    const isOffRoute =
+      !isJoiningRoute && match.crossTrackDistanceM > offRouteThresholdM;
+
+    if (isJoiningRoute) {
+      this.offRouteCounter = 0;
+    } else if (isOffRoute) {
       this.offRouteCounter++;
       if (this.offRouteCounter === 3 && this.onRerouteNeededCallback) {
         intercomAudioEngine.clearAll();
@@ -153,6 +169,7 @@ class NavigationEngine {
       distanceRemainingM,
       etaSecondsRemaining,
       isOffRoute,
+      isJoiningRoute,
       offRouteDistanceM: match.crossTrackDistanceM,
       currentRoadName: targetStep?.roadName ?? '',
       currentSpeedLimitKmh: targetStep?.speedLimitKmh ?? null,
@@ -180,6 +197,18 @@ class NavigationEngine {
         bestSegment = i;
         bestSnapped = proj.snapped;
         bestT = proj.t;
+      }
+    }
+
+    if (!this.hasJoinedRoute || bestCrossTrack > 120) {
+      for (let i = 0; i <= poly.length - 2; i++) {
+        const proj = projectPointOnSegment(pos, poly[i], poly[i + 1]);
+        if (proj.distanceM < bestCrossTrack) {
+          bestCrossTrack = proj.distanceM;
+          bestSegment = i;
+          bestSnapped = proj.snapped;
+          bestT = proj.t;
+        }
       }
     }
 

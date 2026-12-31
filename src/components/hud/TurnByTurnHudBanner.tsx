@@ -8,6 +8,7 @@ export interface TurnByTurnHudBannerProps {
   remainingDistanceM: number;
   remainingDurationS: number;
   isOffRoute?: boolean;
+  isJoiningRoute?: boolean;
   offRouteDistanceM?: number;
   onRepeatVoice: () => void;
   onStopNavigation: () => void;
@@ -144,6 +145,7 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
   remainingDistanceM,
   remainingDurationS,
   isOffRoute = false,
+  isJoiningRoute = false,
   offRouteDistanceM = 0,
   onRepeatVoice,
   onStopNavigation,
@@ -165,9 +167,11 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
           className="flex-1 min-w-0 flex items-center gap-2.5 text-left active:opacity-80 transition-opacity"
         >
           <div
-            style={{ backgroundColor: isOffRoute ? '#291D0A' : '#0A0E14' }}
+            style={{
+              backgroundColor: isOffRoute || isJoiningRoute ? '#291D0A' : '#0A0E14',
+            }}
             className={`w-14 h-14 rounded-2xl border-2 flex items-center justify-center shrink-0 ${
-              isOffRoute
+              isOffRoute || isJoiningRoute
                 ? 'bg-[#291D0A] border-amber-400'
                 : nextManeuver.type === 'ARRIVE'
                   ? 'bg-[#0C261E] border-emerald-400'
@@ -189,6 +193,16 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
                 </p>
                 <p className="text-xs font-bold text-slate-200 truncate mt-0.5 tabular-nums">
                   Desvio lateral: {Math.round(offRouteDistanceM)} m
+                </p>
+              </>
+            ) : isJoiningRoute ? (
+              <>
+                <p className="text-base font-black text-amber-300 uppercase tracking-wide leading-tight">
+                  Aproximação à Via
+                </p>
+                <p className="text-xs font-bold text-slate-200 truncate mt-0.5 tabular-nums">
+                  Siga para a estrada · {formatHudDistance(offRouteDistanceM).value}{' '}
+                  {formatHudDistance(offRouteDistanceM).unit}
                 </p>
               </>
             ) : (
