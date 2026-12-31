@@ -2,7 +2,7 @@ import React from 'react';
 import { RadarWarningState } from '../../types/state';
 
 export interface SpeedLimitAndRadarRowProps {
-  effectiveLimit: number;
+  effectiveLimit: number | null;
   isOverLimit: boolean;
   activeRadar: RadarWarningState | null;
   roadBadgeLabel: string;
@@ -38,7 +38,7 @@ export const SpeedLimitAndRadarRow: React.FC<SpeedLimitAndRadarRowProps> = ({
               : `${Math.max(10, Math.round(activeRadar.distanceM))}m`}
           </span>
         </div>
-      ) : (
+      ) : effectiveLimit !== null ? (
         <button
           type="button"
           onClick={onQuickReportRadar}
@@ -49,6 +49,17 @@ export const SpeedLimitAndRadarRow: React.FC<SpeedLimitAndRadarRowProps> = ({
         >
           <span className="text-[19px] landscape:text-[17px] font-black text-[#0A0E14] leading-none tabular-nums">
             {effectiveLimit}
+          </span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onQuickReportRadar}
+          aria-label="Limite de velocidade indisponível"
+          className="w-[54px] h-[54px] landscape:w-[48px] landscape:h-[48px] rounded-full bg-[#131B26] border-[3px] border-slate-600/80 flex flex-col items-center justify-center shadow-[0_6px_20px_rgba(0,0,0,0.55)] active:scale-95 transition-transform shrink-0"
+        >
+          <span className="text-[17px] landscape:text-[15px] font-black text-slate-400 leading-none">
+            --
           </span>
         </button>
       )}

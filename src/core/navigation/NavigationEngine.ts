@@ -172,7 +172,7 @@ class NavigationEngine {
       isJoiningRoute,
       offRouteDistanceM: match.crossTrackDistanceM,
       currentRoadName: targetStep?.roadName ?? '',
-      currentSpeedLimitKmh: targetStep?.speedLimitKmh ?? null,
+      currentSpeedLimitKmh: isOffRoute || isJoiningRoute ? null : (targetStep?.speedLimitKmh ?? null),
     });
 
     if (!isOffRoute && targetStep) {

@@ -47,6 +47,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const distRemainingM = useTelemetrySelector((f) => f.distanceRemainingM, 1000);
   const etaRemainingS = useTelemetrySelector((f) => f.etaSecondsRemaining, 1000);
   const isOffRoute = useTelemetrySelector((f) => f.isOffRoute, 500);
+  const isJoiningRoute = useTelemetrySelector((f) => Boolean(f.isJoiningRoute), 500);
   const offRouteDistM = useTelemetrySelector((f) => f.offRouteDistanceM, 500);
   const currentRoadName = useTelemetrySelector((f) => f.currentRoadName, 500);
   const avgSpeedZone = useTelemetrySelector((f) => f.averageSpeedZone, 500);
@@ -128,7 +129,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
             isLeft ? 'mr-auto' : 'ml-auto'
           }`}
         >
-          <div className="w-full space-y-1.5 portrait:space-y-1 pointer-events-auto min-w-0">
+          <div className="w-full space-y-1.5 portrait:space-y-1 pointer-events-auto min-w-0 shrink">
             {rideMode === 'TURN_BY_TURN' && nextManeuver ? (
               <TurnByTurnHudBanner
                 nextManeuver={nextManeuver}
@@ -137,6 +138,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
                 remainingDistanceM={distRemainingM}
                 remainingDurationS={etaRemainingS}
                 isOffRoute={isOffRoute}
+                isJoiningRoute={isJoiningRoute}
                 offRouteDistanceM={offRouteDistM}
                 onRepeatVoice={handleRepeatVoice}
                 onStopNavigation={handleEndRide}
@@ -149,32 +151,17 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
               />
             )}
 
-            <div
-              style={{ backgroundColor: '#0D131D' }}
-              className="w-full rounded-2xl px-3 py-1.5 portrait:py-1 bg-[#0D131D] border border-[#00E5FF]/45 shadow-[0_8px_20px_rgba(0,0,0,0.85)] flex items-center justify-between gap-2 text-[11px] portrait:text-[10px] font-black min-w-0"
-            >
-              <div className="flex items-center gap-1.5 text-slate-100 truncate min-w-0">
-                <span className="text-sky-300 shrink-0">☁</span>
-                <span className="tabular-nums shrink-0">{tempText}</span>
-                <span className="text-slate-300 font-extrabold truncate">{condText}</span>
-              </div>
-              <div className="flex items-center gap-1 text-cyan-200 shrink-0 tabular-nums">
-                <span className="text-[#00E5FF]">💨</span>
-                <span>{windText}</span>
-              </div>
-            </div>
-
             {avgSpeedZone && (
               <div
                 style={{
                   backgroundColor: avgSpeedZone.isExceedingThreshold
-                    ? '#2B0C14'
-                    : '#111824',
+                    ? 'rgba(43, 12, 20, 0.88)'
+                    : 'rgba(17, 24, 36, 0.86)',
                 }}
-                className={`rounded-2xl px-3.5 py-2 border-2 flex items-center justify-between font-black text-xs shadow-xl ${
+                className={`rounded-2xl px-3.5 py-2 backdrop-blur-md border-2 flex items-center justify-between font-black text-xs shadow-xl ${
                   avgSpeedZone.isExceedingThreshold
-                    ? 'bg-[#2B0C14] border-[#FF2A4B] text-rose-100'
-                    : 'bg-[#111824] border-amber-400 text-amber-300'
+                    ? 'bg-[#2B0C14]/90 border-[#FF2A4B] text-rose-100'
+                    : 'bg-[#111824]/85 border-amber-400 text-amber-300'
                 }`}
               >
                 <span>VEL. MÉDIA (LIM. {avgSpeedZone.speedLimitKmh})</span>
@@ -189,17 +176,17 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
                 style={{
                   backgroundColor:
                     activeSafetyAlert.severity === 'CRITICAL'
-                      ? '#2B0C14'
+                      ? 'rgba(43, 12, 20, 0.88)'
                       : activeSafetyAlert.severity === 'WARNING'
-                      ? '#2A1A08'
-                      : '#0D131D',
+                      ? 'rgba(42, 26, 8, 0.88)'
+                      : 'rgba(13, 19, 29, 0.86)',
                 }}
-                className={`rounded-2xl p-2.5 border-2 shadow-xl ${
+                className={`rounded-2xl p-2.5 backdrop-blur-md border-2 shadow-xl ${
                   activeSafetyAlert.severity === 'CRITICAL'
-                    ? 'bg-[#2B0C14] border-[#FF2A4B] text-white'
+                    ? 'bg-[#2B0C14]/90 border-[#FF2A4B] text-white'
                     : activeSafetyAlert.severity === 'WARNING'
-                    ? 'bg-[#2A1A08] border-amber-400 text-amber-100'
-                    : 'bg-[#0D131D] border-[#00E5FF] text-cyan-100'
+                    ? 'bg-[#2A1A08]/90 border-amber-400 text-amber-100'
+                    : 'bg-[#0D131D]/85 border-[#00E5FF] text-cyan-100'
                 }`}
               >
                 <div className="text-[10px] font-black tracking-wider uppercase opacity-90">
@@ -212,7 +199,23 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
             )}
           </div>
 
-          <div className="pointer-events-auto shrink-0 w-full">
+          <div className="pointer-events-auto shrink-0 w-full space-y-1.5 portrait:space-y-1">
+            {/* Gaveta climatérica posicionada imediatamente acima do cockpit */}
+            <div
+              style={{ backgroundColor: 'rgba(13, 19, 29, 0.85)' }}
+              className="w-full rounded-2xl px-3 py-1.5 portrait:py-1 bg-[#0D131D]/85 backdrop-blur-md border border-[#00E5FF]/45 shadow-[0_8px_20px_rgba(0,0,0,0.75)] flex items-center justify-between gap-2 text-[11px] portrait:text-[10px] font-black min-w-0"
+            >
+              <div className="flex items-center gap-1.5 text-slate-100 truncate min-w-0">
+                <span className="text-sky-300 shrink-0">☁</span>
+                <span className="tabular-nums shrink-0">{tempText}</span>
+                <span className="text-slate-300 font-extrabold truncate">{condText}</span>
+              </div>
+              <div className="flex items-center gap-1 text-cyan-200 shrink-0 tabular-nums">
+                <span className="text-[#00E5FF]">💨</span>
+                <span>{windText}</span>
+              </div>
+            </div>
+
             <MotorsportCockpitDock
               isRecording={isRecordingBlackbox}
               onStopBlackbox={handleEndRide}
