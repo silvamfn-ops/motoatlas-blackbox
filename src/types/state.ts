@@ -49,6 +49,7 @@ export interface ManeuverStep {
 export interface ActiveRouteData {
   id: string;
   source: 'VALHALLA' | 'OSRM' | 'GPX_DRIVE';
+  preference?: RoutePreference;
   originLabel: string;
   destinationLabel: string;
   roadSummary?: string;

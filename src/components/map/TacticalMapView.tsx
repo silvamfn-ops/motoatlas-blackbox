@@ -3,7 +3,7 @@ import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
-import { ActiveRouteData, MapColorScheme, MapViewMode } from '../../types/state';
+import { ActiveRouteData, MapColorScheme, MapViewMode, RoutePreference } from '../../types/state';
 import {
   ensureRegionRegisteredInProtocol,
   getSharedPmtilesProtocol,
@@ -14,6 +14,8 @@ type PanelSide = 'ESQUERDA' | 'DIREITA';
 
 interface TacticalMapViewProps {
   previewRoute?: ActiveRouteData | null;
+  alternativeRoutes?: ActiveRouteData[];
+  onSelectAlternativeRoute?: (route: ActiveRouteData) => void;
   interactiveTouchSelect?: boolean;
 }
 
@@ -322,6 +324,8 @@ function getCameraPadding(
 
 export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   previewRoute = null,
+  alternativeRoutes = [],
+  onSelectAlternativeRoute,
   interactiveTouchSelect = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -347,12 +351,97 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const lastCameraApplyRef = useRef(0);
   routeRef.current = routeToDraw;
 
+  const altRoutesRef = useRef<ActiveRouteData[]>(alternativeRoutes);
+  altRoutesRef.current = alternativeRoutes;
+  const selectAltRef = useRef(onSelectAlternativeRoute);
+  selectAltRef.current = onSelectAlternativeRoute;
+
+  const drawAlternativeRoutesOnMap = (
+    map: maplibregl.Map,
+    alts: ActiveRouteData[],
+    selectedRoute: ActiveRouteData | null
+  ) => {
+    try {
+      const filtered = alts.filter(
+        (r) => r && r.polyline.length >= 2 && r.id !== selectedRoute?.id
+      );
+
+      if (filtered.length === 0) {
+        if (map.getLayer('alt-routes-line')) map.removeLayer('alt-routes-line');
+        if (map.getLayer('alt-routes-casing')) map.removeLayer('alt-routes-casing');
+        if (map.getSource('alt-routes')) map.removeSource('alt-routes');
+        return;
+      }
+
+      const collection: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
+        type: 'FeatureCollection',
+        features: filtered.map((r, idx) => ({
+          type: 'Feature',
+          id: idx,
+          properties: { preference: r.preference || '', routeId: r.id },
+          geometry: {
+            type: 'LineString',
+            coordinates: r.polyline.map((c) => [c.lon, c.lat]),
+          },
+        })),
+      };
+
+      const existingSource = map.getSource('alt-routes') as maplibregl.GeoJSONSource | undefined;
+      if (existingSource) {
+        existingSource.setData(collection);
+        return;
+      }
+
+      map.addSource('alt-routes', { type: 'geojson', data: collection });
+
+      const beforeId = map.getLayer('active-route-casing') ? 'active-route-casing' : undefined;
+      map.addLayer(
+        {
+          id: 'alt-routes-casing',
+          type: 'line',
+          source: 'alt-routes',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#1e293b',
+            'line-width': 10,
+            'line-opacity': 0.72,
+          },
+        },
+        beforeId
+      );
+      map.addLayer(
+        {
+          id: 'alt-routes-line',
+          type: 'line',
+          source: 'alt-routes',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#94a3b8',
+            'line-width': 6.5,
+            'line-opacity': 0.62,
+          },
+        },
+        beforeId
+      );
+
+      map.on('click', 'alt-routes-line', (e) => {
+        const pref = e.features?.[0]?.properties?.preference as RoutePreference | undefined;
+        if (!pref || !selectAltRef.current) return;
+        const match = altRoutesRef.current.find((r) => r.preference === pref);
+        if (match) selectAltRef.current(match);
+      });
+    } catch {
+      // Style still transitioning
+    }
+  };
+
   const drawRouteOnMap = (map: maplibregl.Map, route: ActiveRouteData | null) => {
     try {
       if (!route || route.polyline.length < 2) {
         if (map.getLayer('active-route-line')) map.removeLayer('active-route-line');
         if (map.getLayer('active-route-casing')) map.removeLayer('active-route-casing');
         if (map.getSource('active-route')) map.removeSource('active-route');
+        drawAlternativeRoutesOnMap(map, [], null);
         return;
       }
 
@@ -368,37 +457,42 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       const existingSource = map.getSource('active-route') as maplibregl.GeoJSONSource | undefined;
       if (existingSource) {
         existingSource.setData(geojsonData);
-        return;
+      } else {
+        map.addSource('active-route', {
+          type: 'geojson',
+          data: geojsonData,
+        });
+
+        map.addLayer({
+          id: 'active-route-casing',
+          type: 'line',
+          source: 'active-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#083344',
+            'line-width': 15,
+            'line-opacity': 0.88,
+          },
+        });
+
+        map.addLayer({
+          id: 'active-route-line',
+          type: 'line',
+          source: 'active-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#00e5ff',
+            'line-width': 10,
+            'line-opacity': 0.98,
+          },
+        });
       }
 
-      map.addSource('active-route', {
-        type: 'geojson',
-        data: geojsonData,
-      });
-
-      map.addLayer({
-        id: 'active-route-casing',
-        type: 'line',
-        source: 'active-route',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: {
-          'line-color': '#083344',
-          'line-width': 15,
-          'line-opacity': 0.85,
-        },
-      });
-
-      map.addLayer({
-        id: 'active-route-line',
-        type: 'line',
-        source: 'active-route',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: {
-          'line-color': '#22d3ee',
-          'line-width': 9.5,
-          'line-opacity': 0.95,
-        },
-      });
+      drawAlternativeRoutesOnMap(
+        map,
+        activeRoute ? [] : altRoutesRef.current,
+        route
+      );
     } catch {
       // Style still transitioning
     }
@@ -768,12 +862,35 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (map.isStyleLoaded()) {
+    const renderRoutes = () => {
       drawRouteOnMap(map, routeToDraw);
+      if (!activeRoute && routeToDraw && routeToDraw.polyline.length >= 2 && alternativeRoutes.length > 0) {
+        const bounds = new maplibregl.LngLatBounds();
+        routeToDraw.polyline.forEach((c) => bounds.extend([c.lon, c.lat]));
+        alternativeRoutes.forEach((r) =>
+          r.polyline.forEach((c) => bounds.extend([c.lon, c.lat]))
+        );
+        if (!bounds.isEmpty()) {
+          userFreePanRef.current = true;
+          programmaticMoveRef.current = true;
+          map.fitBounds(bounds, {
+            padding: { top: 80, bottom: 260, left: 340, right: 60 },
+            pitch: 0,
+            bearing: 0,
+            duration: 600,
+          });
+          window.setTimeout(() => {
+            programmaticMoveRef.current = false;
+          }, 720);
+        }
+      }
+    };
+    if (map.isStyleLoaded()) {
+      renderRoutes();
     } else {
-      map.once('style.load', () => drawRouteOnMap(map, routeToDraw));
+      map.once('style.load', renderRoutes);
     }
-  }, [routeToDraw]);
+  }, [routeToDraw, alternativeRoutes, activeRoute]);
 
   // Pin de ponto tocado no mapa
   useEffect(() => {

@@ -9,6 +9,8 @@ import {
   SavedPlaceItem,
 } from '../types/state';
 import { TacticalMapView } from '../components/map/TacticalMapView';
+import { calculateAllRoutePreferences } from '../services/routing/routingService';
+import { telemetryBus } from '../store/telemetryBus';
 import { MapQuickControls } from '../components/map/MapQuickControls';
 
 interface RoutePlanningViewProps {
@@ -52,6 +54,9 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   const [destination, setDestination] = useState('');
   const [selectedLabel, setSelectedLabel] = useState('');
   const [previewRoute, setPreviewRoute] = useState<ActiveRouteData | null>(null);
+  const [routesByPref, setRoutesByPref] = useState<
+    Partial<Record<RoutePreference, ActiveRouteData>>
+  >({});
   const [isCalculating, setIsCalculating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -97,17 +102,24 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
     }
 
     try {
-      const route = await onCalculateDeterministicRoute(
+      const latest = telemetryBus.getLatest();
+      const hasGps = Math.abs(latest.lat) > 0.001 || Math.abs(latest.lon) > 0.001;
+      const origin = hasGps
+        ? { lat: latest.lat, lon: latest.lon }
+        : { lat: 38.7436, lon: -9.1952 };
+      const { routesByPref: allRoutes, primaryRoute } = await calculateAllRoutePreferences(
+        origin,
         cleanQuery,
         riderProfile,
         activePref
       );
-      setPreviewRoute(route);
+      setRoutesByPref(allRoutes);
+      setPreviewRoute(primaryRoute);
       if (!displayLabel) {
-        setSelectedLabel(route.destinationLabel);
+        setSelectedLabel(primaryRoute.destinationLabel);
       }
       rideStore.addRecent({
-        label: displayLabel || route.destinationLabel,
+        label: displayLabel || primaryRoute.destinationLabel,
         query: cleanQuery,
         icon: 'STAR',
       });
@@ -127,6 +139,11 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
 
   const handleSelectPreference = (pref: RoutePreference) => {
     rideStore.setRoutePreference(pref);
+    const cached = routesByPref[pref];
+    if (cached) {
+      setPreviewRoute(cached);
+      return;
+    }
     if (destination.trim()) {
       void runRouteCalculation(
         destination,
@@ -347,7 +364,19 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
     >
       {/* Mapa Vetorial Interativo */}
       <div className="absolute inset-0 z-0">
-        <TacticalMapView previewRoute={previewRoute} interactiveTouchSelect={true} />
+        <TacticalMapView
+          previewRoute={previewRoute}
+          alternativeRoutes={Object.values(routesByPref).filter(
+            (r): r is ActiveRouteData => Boolean(r)
+          )}
+          onSelectAlternativeRoute={(route) => {
+            if (route.preference) {
+              rideStore.setRoutePreference(route.preference);
+            }
+            setPreviewRoute(route);
+          }}
+          interactiveTouchSelect={true}
+        />
       </div>
 
       {/* Controlos Superiores e Laterais do Mapa */}
