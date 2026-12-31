@@ -48,10 +48,14 @@ function loadPersistedData(): {
           voiceRate: parsed.audioSettings?.voiceRate ?? 1.05,
         },
         mapUi: {
-          viewMode: parsed.mapUi?.viewMode ?? '3D_SIMPLES',
+          viewMode:
+            parsed.mapUi?.viewMode && parsed.mapUi.viewMode !== '3D_SIMPLES'
+              ? parsed.mapUi.viewMode
+              : 'BIRD_VIEW',
           colorScheme: parsed.mapUi?.colorScheme ?? 'NOITE',
           orientation: parsed.mapUi?.orientation ?? 'MARCHA',
           panelSide: parsed.mapUi?.panelSide ?? 'ESQUERDA',
+          dynamicZoom: parsed.mapUi?.dynamicZoom ?? true,
           recenterTrigger: 0,
         },
         favorites: Array.isArray(parsed.favorites) && parsed.favorites.length > 0 ? parsed.favorites : DEFAULT_FAVORITES,
@@ -70,10 +74,11 @@ function loadPersistedData(): {
       voiceRate: 1.05,
     },
     mapUi: {
-      viewMode: '3D_SIMPLES',
+      viewMode: 'BIRD_VIEW',
       colorScheme: 'NOITE',
       orientation: 'MARCHA',
       panelSide: 'ESQUERDA',
+      dynamicZoom: true,
       recenterTrigger: 0,
     },
     favorites: DEFAULT_FAVORITES,
@@ -138,6 +143,7 @@ class RideStore {
             colorScheme: this.state.mapUi.colorScheme,
             orientation: this.state.mapUi.orientation,
             panelSide: this.state.mapUi.panelSide,
+            dynamicZoom: this.state.mapUi.dynamicZoom,
           },
           favorites: this.state.favorites,
           recents: this.state.recents,

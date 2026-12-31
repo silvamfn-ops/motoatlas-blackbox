@@ -16,7 +16,6 @@ type ExtendedViewMode = MapViewMode | 'OLED_SOL';
 
 const VIEW_MODES: { id: ExtendedViewMode; label: string; short: string }[] = [
   { id: '2D', label: '2D', short: '2D' },
-  { id: '3D_SIMPLES', label: '3D Simples', short: '3D' },
   { id: 'BIRD_VIEW', label: 'Bird View', short: 'BIRD' },
   { id: 'CARTA_MILITAR', label: 'Carta Militar', short: 'MIL' },
   { id: 'OLED_SOL', label: 'OLED / Sol', short: 'OLED' },
@@ -37,6 +36,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   const currentMode = VIEW_MODES.find((v) => v.id === activeViewMode) || VIEW_MODES[1];
   const isLeftSide = mapUi.panelSide === 'ESQUERDA';
   const isDayMode = mapUi.colorScheme === 'DIA';
+  const isDynamicZoom = mapUi.dynamicZoom !== false;
 
   const handleToggleAudio = () => {
     const nextMuted = !audioSettings.muted;
@@ -437,6 +437,49 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
               </span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              rideStore.updateMapUi({
+                dynamicZoom: !isDynamicZoom,
+              })
+            }
+            aria-pressed={isDynamicZoom}
+            aria-label="Ativar ou desativar zoom dinâmico automático"
+            className={`w-full min-h-[44px] landscape:min-h-[38px] px-3.5 rounded-2xl border font-black text-xs uppercase tracking-wider flex items-center justify-between active:scale-95 transition-all ${
+              isDynamicZoom
+                ? 'bg-[#0F2433] border-[#00E5FF]/70 text-[#00E5FF]'
+                : 'bg-[#0A0E14] border-slate-800 text-slate-400'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <svg
+                viewBox="0 0 24 24"
+                className="w-4 h-4 shrink-0"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                <line x1="11" y1="8" x2="11" y2="14" />
+                <line x1="8" y1="11" x2="14" y2="11" />
+              </svg>
+              <span>Zoom Dinâmico</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                isDynamicZoom
+                  ? 'bg-[#00E5FF] text-[#0A0E14]'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {isDynamicZoom ? 'ON' : 'OFF'}
+            </span>
+          </button>
 
           <button
             type="button"

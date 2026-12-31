@@ -283,14 +283,12 @@ function buildMapStyle(
 function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: number } {
   switch (viewMode) {
     case '2D':
-      return { pitch: 0, zoom: 16.0 };
-    case 'BIRD_VIEW':
-      return { pitch: 66, zoom: 15.9 };
+      return { pitch: 0, zoom: 16.2 };
     case 'CARTA_MILITAR':
       return { pitch: 0, zoom: 14.8 };
-    case '3D_SIMPLES':
+    case 'BIRD_VIEW':
     default:
-      return { pitch: 58, zoom: 17.2 };
+      return { pitch: 64, zoom: 17.4 };
   }
 }
 
@@ -344,6 +342,9 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
   const routeToDraw = activeRoute ?? previewRoute;
   const routeRef = useRef(routeToDraw);
+  const userFreePanRef = useRef(false);
+  const programmaticMoveRef = useRef(false);
+  const lastCameraApplyRef = useRef(0);
   routeRef.current = routeToDraw;
 
   const drawRouteOnMap = (map: maplibregl.Map, route: ActiveRouteData | null) => {
@@ -382,7 +383,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
           'line-color': '#083344',
-          'line-width': 11,
+          'line-width': 15,
           'line-opacity': 0.85,
         },
       });
@@ -394,7 +395,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
           'line-color': '#22d3ee',
-          'line-width': 6,
+          'line-width': 9.5,
           'line-opacity': 0.95,
         },
       });
@@ -576,6 +577,24 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       }
     };
 
+    const handleUserPanStart = (evt?: { originalEvent?: unknown }) => {
+      if (programmaticMoveRef.current) return;
+      if (evt && evt.originalEvent) {
+        userFreePanRef.current = true;
+      }
+    };
+    map.on('dragstart', handleUserPanStart);
+    map.on('touchstart', handleUserPanStart);
+    map.on('wheel', handleUserPanStart);
+
+    const runProgrammaticEaseTo = (opts: maplibregl.EaseToOptions) => {
+      programmaticMoveRef.current = true;
+      map.easeTo(opts);
+      window.setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, (opts.duration || 500) + 120);
+    };
+
     const unsub = telemetryBus.subscribe((frame) => {
       if (!mapRef.current || !markerRef.current) return;
       const useRawPos = Boolean(frame.isJoiningRoute);
@@ -586,6 +605,26 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       if (mapRef.current.isStyleLoaded()) {
         updateJoiningLine(mapRef.current, frame);
       }
+
+      if (userFreePanRef.current) return;
+
+      const now = Date.now();
+      if (now - lastCameraApplyRef.current < 450) return;
+      lastCameraApplyRef.current = now;
+
+      const storeState = rideStore.getState();
+      const nextStep = storeState.nextManeuver;
+      const safetyAlert = storeState.activeSafetyAlert;
+      const hasApproachManeuver =
+        Boolean(nextStep) &&
+        frame.distanceToNextManeuverM <= 260 &&
+        ['ROUNDABOUT', 'TURN_LEFT', 'TURN_RIGHT', 'SHARP_LEFT', 'SHARP_RIGHT', 'UTURN'].includes(
+          String(nextStep?.type || '')
+        );
+      const hasAlertFocus =
+        Boolean(frame.activeRadarWarning && frame.activeRadarWarning.distanceM <= 500) ||
+        Boolean(frame.averageSpeedZone?.isExceedingThreshold) ||
+        Boolean(safetyAlert && safetyAlert.severity === 'CRITICAL');
 
       const targetBearing =
         mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading;
@@ -600,26 +639,41 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         typeof (mapUiRef.current as unknown as { zoomOffset?: number }).zoomOffset === 'number'
           ? (mapUiRef.current as unknown as { zoomOffset: number }).zoomOffset
           : 0;
+
+      const isDynamicZoomEnabled = mapUiRef.current.dynamicZoom !== false;
+      const isBirdView = mapUiRef.current.viewMode === 'BIRD_VIEW';
+
       const speedShift =
-        mapUiRef.current.viewMode === '3D_SIMPLES'
-          ? frame.speedKmh >= 90
-            ? -0.9
-            : frame.speedKmh >= 50
-            ? -0.4
-            : 0.4
+        isDynamicZoomEnabled && isBirdView
+          ? frame.speedKmh >= 95
+            ? -0.8
+            : frame.speedKmh >= 60
+            ? -0.25
+            : 0.55
           : 0;
+
+      const eventZoomBoost = isDynamicZoomEnabled
+        ? hasAlertFocus
+          ? 0.85
+          : hasApproachManeuver
+          ? 0.65
+          : 0
+        : 0;
+
       const dynamicPitch =
-        mapUiRef.current.viewMode === '3D_SIMPLES'
-          ? frame.speedKmh >= 80
-            ? 64
-            : 56
+        isDynamicZoomEnabled && isBirdView
+          ? hasAlertFocus || hasApproachManeuver
+            ? 56
+            : frame.speedKmh >= 85
+            ? 67
+            : 62
           : baseCam.pitch;
 
-      mapRef.current.easeTo({
+      runProgrammaticEaseTo({
         center: lngLat,
         bearing: targetBearing,
         pitch: dynamicPitch,
-        zoom: Math.max(12, Math.min(19.5, baseCam.zoom + zoomOffset + speedShift)),
+        zoom: Math.max(12, Math.min(19.6, baseCam.zoom + zoomOffset + speedShift + eventZoomBoost)),
         padding: pad,
         duration: 850,
         easing: (t) => t,
@@ -628,6 +682,9 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
     return () => {
       window.removeEventListener('motoatlas:pmtiles-changed', onPmtilesChanged);
+      map.off('dragstart', handleUserPanStart);
+      map.off('touchstart', handleUserPanStart);
+      map.off('wheel', handleUserPanStart);
       unsub();
       map.remove();
       mapRef.current = null;
@@ -668,6 +725,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || mapUi.recenterTrigger === 0) return;
+    userFreePanRef.current = false;
     const latest = telemetryBus.getLatest();
     const cam = getCameraForViewMode(mapUi.viewMode);
     const pad = getCameraPadding(
@@ -675,6 +733,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       mapUi.panelSide,
       mapUi.orientation
     );
+    programmaticMoveRef.current = true;
     map.easeTo({
       center: [latest.snappedLon, latest.snappedLat],
       zoom: cam.zoom,
@@ -683,6 +742,9 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       padding: pad,
       duration: 500,
     });
+    window.setTimeout(() => {
+      programmaticMoveRef.current = false;
+    }, 620);
   }, [mapUi.recenterTrigger]);
 
   // Desenhar rota ativa ou pré-visualizada (e garantir redesenho após style.load)

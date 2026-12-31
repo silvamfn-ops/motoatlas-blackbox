@@ -3,7 +3,7 @@ export type RideMode = 'TURN_BY_TURN' | 'FREE_RIDE';
 export type RiderProfile = 'STANDARD' | 'URBAN_RIDER' | 'TOURING';
 export type RoutePreference = 'RAPIDO' | 'SEM_PORTAGENS' | 'NACIONAIS' | 'TOURING';
 
-export type MapViewMode = '2D' | '3D_SIMPLES' | 'BIRD_VIEW' | 'CARTA_MILITAR';
+export type MapViewMode = '2D' | 'BIRD_VIEW' | 'CARTA_MILITAR';
 export type MapColorScheme = 'NOITE' | 'DIA';
 export type MapOrientationMode = 'MARCHA' | 'NORTE';
 export type PanelHorizontalSide = 'ESQUERDA' | 'DIREITA';
@@ -95,7 +95,6 @@ export interface TelemetryFrame {
   distanceRemainingM: number;
   etaSecondsRemaining: number;
   isOffRoute: boolean;
-  isJoiningRoute?: boolean;
   offRouteDistanceM: number;
   currentRoadName: string;
   currentSpeedLimitKmh: number | null;
@@ -118,6 +117,7 @@ export interface MapUiConfig {
   colorScheme: MapColorScheme;
   orientation: MapOrientationMode;
   panelSide: PanelHorizontalSide;
+  dynamicZoom: boolean;
   recenterTrigger: number;
 }
 
