@@ -431,22 +431,22 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              rideStore.updateMapUi({
-                dynamicZoom: !isDynamicZoom,
-              })
-            }
-            aria-pressed={isDynamicZoom}
-            aria-label="Ativar ou desativar zoom dinâmico automático"
-            className={`w-full min-h-[44px] landscape:min-h-[38px] px-3.5 rounded-2xl border font-black text-xs uppercase tracking-wider flex items-center justify-between active:scale-95 transition-all ${
-              isDynamicZoom
-                ? 'bg-[#0F2433] border-[#00E5FF]/70 text-[#00E5FF]'
-                : 'bg-[#0A0E14] border-slate-800 text-slate-400'
-            }`}
-          >
-            <span className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 landscape:gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                rideStore.updateMapUi({
+                  dynamicZoom: !isDynamicZoom,
+                })
+              }
+              aria-pressed={isDynamicZoom}
+              aria-label="Ativar ou desativar zoom dinâmico automático"
+              className={`min-h-[48px] landscape:min-h-[42px] px-2.5 rounded-2xl border-2 font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 transition-all ${
+                isDynamicZoom
+                  ? 'bg-[#0F2433] border-[#00E5FF]/80 text-[#00E5FF]'
+                  : 'bg-[#0A0E14] border-slate-800 text-slate-400'
+              }`}
+            >
               <svg
                 viewBox="0 0 24 24"
                 className="w-4 h-4 shrink-0"
@@ -461,29 +461,46 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
                 <line x1="11" y1="8" x2="11" y2="14" />
                 <line x1="8" y1="11" x2="14" y2="11" />
               </svg>
-              <span>Zoom Dinâmico</span>
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                isDynamicZoom
-                  ? 'bg-[#00E5FF] text-[#0A0E14]'
-                  : 'bg-slate-800 text-slate-400'
-              }`}
-            >
-              {isDynamicZoom ? 'ON' : 'OFF'}
-            </span>
-          </button>
+              <span>Zoom</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
+                  isDynamicZoom
+                    ? 'bg-[#00E5FF] text-[#0A0E14]'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {isDynamicZoom ? 'ON' : 'OFF'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              handleRecenter();
-              onToggleMenu();
-            }}
-            className="w-full min-h-[48px] landscape:min-h-[40px] px-3.5 rounded-2xl bg-[#0F2922] hover:bg-[#14372E] border-2 border-emerald-400/70 text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 active:scale-95 transition-all"
-          >
-            <span>◎ Recentrar na Mota</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleRecenter();
+                onToggleMenu();
+              }}
+              aria-label="Recentrar na mota"
+              className="min-h-[48px] landscape:min-h-[42px] px-2.5 rounded-2xl bg-[#0F2922] hover:bg-[#14372E] border-2 border-emerald-400/75 text-emerald-300 font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-4 h-4 shrink-0"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <circle cx="12" cy="12" r="8" />
+                <line x1="12" y1="2" x2="12" y2="4" />
+                <line x1="12" y1="20" x2="12" y2="22" />
+                <line x1="2" y1="12" x2="4" y2="12" />
+                <line x1="20" y1="12" x2="22" y2="12" />
+              </svg>
+              <span>Mota</span>
+            </button>
+          </div>
         </div>
       )}
     </>
