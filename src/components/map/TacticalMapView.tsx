@@ -607,6 +607,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       }
 
       if (userFreePanRef.current) return;
+      if (rideStore.getState().screen !== 'ACTIVE_RIDE') return;
 
       const now = Date.now();
       if (now - lastCameraApplyRef.current < 450) return;
@@ -700,6 +701,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
     applyResolvedStyle(map);
 
+    if (userFreePanRef.current) return;
+
     const cam = getCameraForViewMode(mapUi.viewMode);
     const zoomOffset =
       typeof (mapUi as unknown as { zoomOffset?: number }).zoomOffset === 'number'
@@ -712,6 +715,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       mapUi.orientation
     );
 
+    programmaticMoveRef.current = true;
     map.easeTo({
       pitch: cam.pitch,
       zoom: Math.max(8, Math.min(19.5, cam.zoom + zoomOffset)),
@@ -719,13 +723,17 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       padding: pad,
       duration: 450,
     });
+    window.setTimeout(() => {
+      programmaticMoveRef.current = false;
+    }, 570);
   }, [mapUi]);
 
-  // Botão "Recentrar na Mota"
+  // Botão "Recentrar na Mota" / Origem
   useEffect(() => {
     const map = mapRef.current;
     if (!map || mapUi.recenterTrigger === 0) return;
     userFreePanRef.current = false;
+    const storeState = rideStore.getState();
     const latest = telemetryBus.getLatest();
     const cam = getCameraForViewMode(mapUi.viewMode);
     const pad = getCameraPadding(
@@ -733,11 +741,20 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       mapUi.panelSide,
       mapUi.orientation
     );
+
+    const isBeforeNavigation = storeState.screen !== 'ACTIVE_RIDE';
+    const originCoord = routeRef.current?.polyline?.[0];
+    const targetCenter: [number, number] = isBeforeNavigation && originCoord
+      ? [originCoord.lon, originCoord.lat]
+      : latest.isJoiningRoute
+      ? [latest.lon, latest.lat]
+      : [latest.snappedLon || latest.lon, latest.snappedLat || latest.lat];
+
     programmaticMoveRef.current = true;
     map.easeTo({
-      center: [latest.snappedLon, latest.snappedLat],
-      zoom: cam.zoom,
-      pitch: cam.pitch,
+      center: targetCenter,
+      zoom: isBeforeNavigation ? Math.max(14.5, cam.zoom - 1.2) : cam.zoom,
+      pitch: isBeforeNavigation ? 0 : cam.pitch,
       bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
       padding: pad,
       duration: 500,

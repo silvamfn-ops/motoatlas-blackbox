@@ -56,14 +56,7 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
   };
 
   const handleRecenter = () => {
-    const currentTick =
-      typeof (mapUi as unknown as { recenterTick?: number }).recenterTick === 'number'
-        ? (mapUi as unknown as { recenterTick: number }).recenterTick
-        : 0;
-    rideStore.updateMapUi({
-      followRider: true,
-      recenterTick: currentTick + 1,
-    } as Partial<typeof mapUi>);
+    rideStore.triggerMapRecenter();
   };
 
   const oppositeSideTopClass = isLeftSide
