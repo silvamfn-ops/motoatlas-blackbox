@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
 import { useTelemetrySelector } from '../hooks/useTelemetrySelector';
 import { rideStore, useRideStore } from '../store/rideStore';
-import { MapViewMode } from '../types/state';
 import { MapQuickControls } from '../components/map/MapQuickControls';
 import { MotorsportCockpitDock } from '../components/cockpit/MotorsportCockpitDock';
 import { TurnByTurnHudBanner } from '../components/hud/TurnByTurnHudBanner';
@@ -109,9 +108,6 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
           offRouteDistanceM={offRouteDistM}
           currentRoadName={currentRoadName}
           onRepeatVoice={handleRepeatVoice}
-          onExitMode={() =>
-            rideStore.updateMapUi({ viewMode: 'BIRD_VIEW' as MapViewMode })
-          }
         />
       )}
 
