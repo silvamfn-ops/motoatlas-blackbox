@@ -20,18 +20,18 @@ export const FreeRideHudBanner: React.FC<FreeRideHudBannerProps> = ({
     <div
       role="region"
       aria-label="Modo Ride Free Ativo"
-      style={{ backgroundColor: '#0D131D' }}
-      className="pointer-events-auto w-full rounded-3xl bg-[#0D131D] border-2 border-[#00E5FF]/70 shadow-[0_14px_34px_rgba(0,0,0,0.92)] px-3 py-2 space-y-1.5"
+      style={{ backgroundColor: 'rgba(13, 19, 29, 0.85)' }}
+      className="pointer-events-auto w-full max-h-[30dvh] rounded-3xl bg-[#0D131D]/85 backdrop-blur-md border-2 border-[#00E5FF]/70 shadow-[0_14px_34px_rgba(0,0,0,0.82)] px-3.5 py-2.5 space-y-1.5 overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div
-            style={{ backgroundColor: '#0A0E14' }}
-            className="w-11 h-11 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF]/70 flex items-center justify-center shrink-0 text-[#00E5FF]"
+            style={{ backgroundColor: 'rgba(10, 14, 20, 0.86)' }}
+            className="w-12 h-12 rounded-2xl bg-[#0A0E14]/85 border-2 border-[#00E5FF]/70 flex items-center justify-center shrink-0 text-[#00E5FF]"
           >
             <svg
               viewBox="0 0 24 24"
-              className="w-5 h-5"
+              className="w-6 h-6"
               fill="none"
               stroke="currentColor"
               strokeWidth="2.2"

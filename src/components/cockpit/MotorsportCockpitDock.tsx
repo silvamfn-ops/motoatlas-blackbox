@@ -65,13 +65,13 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
   return (
     <section
       aria-label="Painel de Instrumentação Motorsport"
-      style={{ backgroundColor: '#0D131D' }}
+      style={{ backgroundColor: 'rgba(13, 19, 29, 0.85)' }}
       className={`
         relative w-full max-w-xl mx-auto
         rounded-t-[30px]
-        bg-[#0D131D]
-        border-t-2 border-slate-700/95
-        shadow-[0_-14px_40px_rgba(0,0,0,0.92)]
+        bg-[#0D131D]/85 backdrop-blur-md
+        border-t-2 border-slate-700/90
+        shadow-[0_-14px_40px_rgba(0,0,0,0.82)]
         px-3.5 pt-2 pb-3
         flex flex-col justify-between gap-1.5 select-none
         landscape:w-full landscape:max-w-none landscape:mx-0

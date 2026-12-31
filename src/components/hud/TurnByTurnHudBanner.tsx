@@ -156,10 +156,10 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
 
   return (
     <div
-      style={{ backgroundColor: '#0D131D' }}
-      className="w-full rounded-3xl bg-[#0D131D] border-2 border-[#00E5FF]/75 shadow-[0_18px_45px_rgba(0,0,0,0.92)] overflow-hidden pointer-events-auto"
+      style={{ backgroundColor: 'rgba(13, 19, 29, 0.85)' }}
+      className="w-full max-h-[34dvh] landscape:max-h-[44dvh] rounded-3xl bg-[#0D131D]/85 backdrop-blur-md border-2 border-[#00E5FF]/75 shadow-[0_18px_45px_rgba(0,0,0,0.82)] overflow-hidden pointer-events-auto flex flex-col justify-between"
     >
-      <div className="p-2.5 sm:p-3 flex items-center justify-between gap-2">
+      <div className="p-3 sm:p-3.5 max-h-[26dvh] flex items-center justify-between gap-2.5 min-h-0">
         <button
           type="button"
           onClick={onRepeatVoice}
@@ -168,20 +168,23 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
         >
           <div
             style={{
-              backgroundColor: isOffRoute || isJoiningRoute ? '#291D0A' : '#0A0E14',
+              backgroundColor:
+                isOffRoute || isJoiningRoute
+                  ? 'rgba(41, 29, 10, 0.88)'
+                  : 'rgba(10, 14, 20, 0.86)',
             }}
-            className={`w-14 h-14 rounded-2xl border-2 flex items-center justify-center shrink-0 ${
+            className={`w-16 h-16 max-[380px]:w-14 max-[380px]:h-14 rounded-2xl border-2 flex items-center justify-center shrink-0 ${
               isOffRoute || isJoiningRoute
-                ? 'bg-[#291D0A] border-amber-400'
+                ? 'bg-[#291D0A]/90 border-amber-400'
                 : nextManeuver.type === 'ARRIVE'
-                  ? 'bg-[#0C261E] border-emerald-400'
-                  : 'bg-[#0A0E14] border-[#00E5FF]/65'
+                  ? 'bg-[#0C261E]/90 border-emerald-400'
+                  : 'bg-[#0A0E14]/85 border-[#00E5FF]/65'
             }`}
           >
             <DynamicManeuverArrowSvg
               maneuverType={nextManeuver.type}
               roundaboutExit={nextManeuver.exitNumber}
-              className="w-10 h-10"
+              className="w-11 h-11 max-[380px]:w-10 max-[380px]:h-10"
             />
           </div>
 
@@ -208,14 +211,14 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
             ) : (
               <>
                 <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-2xl sm:text-3xl font-black tracking-tight text-[#00E5FF] leading-none">
+                  <span className="text-[28px] sm:text-[34px] max-[380px]:text-2xl font-black tracking-tight text-[#00E5FF] leading-none">
                     {formattedDist.value}
                   </span>
-                  <span className="text-sm font-black text-cyan-200">
+                  <span className="text-sm sm:text-base font-black text-cyan-200">
                     {formattedDist.unit}
                   </span>
                 </div>
-                <p className="text-xs sm:text-sm font-black text-white truncate mt-1 leading-tight">
+                <p className="text-[13px] sm:text-[15px] font-black text-white truncate mt-1 leading-tight">
                   {nextManeuver.roadName || nextManeuver.instructionRaw}
                 </p>
               </>
@@ -237,8 +240,8 @@ export const TurnByTurnHudBanner: React.FC<TurnByTurnHudBannerProps> = ({
 
       {/* Barra Secundária: Depois + Restante Total + ETA */}
       <div
-        style={{ backgroundColor: '#090D16' }}
-        className="px-3 py-1.5 bg-[#090D16] border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] font-extrabold"
+        style={{ backgroundColor: 'rgba(9, 13, 22, 0.86)' }}
+        className="px-3 py-1.5 bg-[#090D16]/85 border-t border-slate-800/90 flex items-center justify-between gap-2 text-[11px] font-extrabold shrink-0"
       >
         <div className="flex items-center gap-1.5 text-slate-200 truncate">
           <span className="text-slate-400">Depois:</span>
