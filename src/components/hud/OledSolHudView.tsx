@@ -1,7 +1,6 @@
 import React from 'react';
 import { ManeuverStep, MapColorScheme, RideMode } from '../../types/state';
 import { useTelemetrySelector } from '../../hooks/useTelemetrySelector';
-import { rideStore } from '../../store/rideStore';
 import {
   DynamicManeuverArrowSvg,
   formatHudDistance,
@@ -21,7 +20,6 @@ interface OledSolHudViewProps {
   offRouteDistanceM: number;
   currentRoadName: string;
   onRepeatVoice: () => void;
-  onExitMode: () => void;
 }
 
 type LaneDirection = 'LEFT' | 'STRAIGHT' | 'RIGHT';
@@ -63,7 +61,6 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   offRouteDistanceM,
   currentRoadName,
   onRepeatVoice,
-  onExitMode,
 }) => {
   const speedKmh = useTelemetrySelector((f) => Math.round(f.speedKmh), 250);
   const radar = useTelemetrySelector((f) => f.activeRadarWarning, 250);
@@ -126,45 +123,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       style={{ backgroundColor: bg, color: fg }}
       className="relative z-20 h-full w-full flex flex-col px-3 sm:px-5 pt-14 pb-3 select-none overflow-hidden"
     >
-      {/* Barra superior minimalista, sem caixas pesadas */}
-      <div className="flex items-center justify-between gap-3 shrink-0 pb-2">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => rideStore.updateMapUi({ colorScheme: 'NOITE' })}
-            className={`min-h-[36px] px-3 rounded-lg text-[11px] font-black uppercase tracking-widest transition-colors ${
-              !isSol ? pillActive : pillIdle
-            }`}
-          >
-            OLED
-          </button>
-          <button
-            type="button"
-            onClick={() => rideStore.updateMapUi({ colorScheme: 'DIA' })}
-            className={`min-h-[36px] px-3 rounded-lg text-[11px] font-black uppercase tracking-widest transition-colors ${
-              isSol ? pillActive : pillIdle
-            }`}
-          >
-            SOL
-          </button>
-          <button
-            type="button"
-            onClick={onExitMode}
-            className={`min-h-[36px] px-3 rounded-lg text-[11px] font-black uppercase tracking-widest transition-colors ${pillIdle}`}
-          >
-            MAPA 3D
-          </button>
-        </div>
 
-        <button
-          type="button"
-          onClick={onRepeatVoice}
-          style={{ color: mutedFg }}
-          className="min-h-[36px] px-2 text-[10px] font-extrabold uppercase tracking-widest active:opacity-70"
-        >
-          VOZ
-        </button>
-      </div>
 
       {/* 3 colunas abertas, sem caixas nem bordas */}
       <div
@@ -208,7 +167,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
 
           <div className="flex-1 flex items-center justify-center my-2 min-h-[84px]">
             {laneConfig ? (
-              <div className="w-full max-w-[240px] grid grid-cols-3 gap-3 items-end h-28 px-2">
+              <div className="w-full max-w-[270px] grid grid-cols-3 gap-3 items-end h-36 px-2">
                 {laneConfig.lanes.map((dir, idx) => {
                   const active = idx === laneConfig.activeIndex;
                   const stroke = active ? '#00E5FF' : mutedFg;
@@ -219,10 +178,10 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
                     >
                       <svg
                         viewBox="0 0 36 68"
-                        className="w-9 h-20"
+                        className="w-12 h-32"
                         fill="none"
                         stroke={stroke}
-                        strokeWidth={active ? '5' : '3.5'}
+                        strokeWidth={active ? '5.5' : '3.8'}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       >
@@ -242,7 +201,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
               <DynamicManeuverArrowSvg
                 maneuverType={nextManeuver.type}
                 roundaboutExit={nextManeuver.exitNumber}
-                className={`w-24 h-24 ${isSol ? '!text-black' : '!text-[#00E5FF]'}`}
+                className={`w-36 h-36 sm:w-44 sm:h-44 ${isSol ? '!text-black' : '!text-[#00E5FF]'}`}
               />
             ) : null}
           </div>
