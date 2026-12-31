@@ -106,58 +106,51 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       ? currentRoadName.trim()
       : rideMode === 'FREE_RIDE'
       ? 'FREE-RIDE'
-      : 'EM ROTA';
+      : 'EN 120';
 
-  const surfaceStyle: React.CSSProperties = isSol
-    ? { backgroundColor: '#FFFFFF', color: '#000000' }
-    : { backgroundColor: '#000000', color: '#FFFFFF' };
+  const fg = isSol ? '#000000' : '#FFFFFF';
+  const bg = isSol ? '#FFFFFF' : '#000000';
+  const mutedFg = isSol ? '#475569' : '#94A3B8';
+  const railColor = isSol ? '#CBD5E1' : '#334155';
+  const dividerColor = isSol ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.12)';
 
-  const panelStyle: React.CSSProperties = isSol
-    ? { backgroundColor: '#FFFFFF', borderColor: '#000000' }
-    : { backgroundColor: '#05080D', borderColor: '#FFFFFF' };
-
-  const corridorStyle: React.CSSProperties = isSol
-    ? { backgroundColor: '#F8FAFC', borderColor: '#000000' }
-    : { backgroundColor: '#0D131D', borderColor: '#334155' };
-
-  const pillActiveClass = isSol
-    ? 'bg-black text-white border-black'
-    : 'bg-white text-black border-white';
-  const pillIdleClass = isSol
-    ? 'bg-white text-black border-black/40'
-    : 'bg-[#0D131D] text-white border-white/40';
-  const mutedTextClass = isSol ? 'text-neutral-700' : 'text-neutral-300';
+  const pillActive = isSol
+    ? 'bg-black text-white'
+    : 'bg-white text-black';
+  const pillIdle = isSol
+    ? 'text-black/75 hover:text-black'
+    : 'text-white/75 hover:text-white';
 
   return (
     <div
-      style={surfaceStyle}
-      className="relative z-20 h-full w-full flex flex-col justify-between px-2.5 sm:px-3 pt-14 pb-2.5 gap-2 select-none overflow-hidden"
+      style={{ backgroundColor: bg, color: fg }}
+      className="relative z-20 h-full w-full flex flex-col px-3 sm:px-5 pt-14 pb-3 select-none overflow-hidden"
     >
-      {/* Barra superior compacta de alternância OLED / Sol / Mapa 3D */}
-      <div className="flex items-center justify-between gap-2 shrink-0 flex-wrap">
-        <div className="flex items-center gap-1.5 sm:gap-2">
+      {/* Barra superior minimalista, sem caixas pesadas */}
+      <div className="flex items-center justify-between gap-3 shrink-0 pb-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => rideStore.updateMapUi({ colorScheme: 'NOITE' })}
-            className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-black uppercase tracking-wider active:scale-95 transition-all ${
-              !isSol ? pillActiveClass : pillIdleClass
+            className={`min-h-[36px] px-3 rounded-lg text-[11px] font-black uppercase tracking-widest transition-colors ${
+              !isSol ? pillActive : pillIdle
             }`}
           >
-            OLED PRETO
+            OLED
           </button>
           <button
             type="button"
             onClick={() => rideStore.updateMapUi({ colorScheme: 'DIA' })}
-            className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-black uppercase tracking-wider active:scale-95 transition-all ${
-              isSol ? pillActiveClass : pillIdleClass
+            className={`min-h-[36px] px-3 rounded-lg text-[11px] font-black uppercase tracking-widest transition-colors ${
+              isSol ? pillActive : pillIdle
             }`}
           >
-            SOL / LCD
+            SOL
           </button>
           <button
             type="button"
             onClick={onExitMode}
-            className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-black uppercase tracking-wider active:scale-95 transition-all ${pillIdleClass}`}
+            className={`min-h-[36px] px-3 rounded-lg text-[11px] font-black uppercase tracking-widest transition-colors ${pillIdle}`}
           >
             MAPA 3D
           </button>
@@ -166,77 +159,79 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         <button
           type="button"
           onClick={onRepeatVoice}
-          className={`min-h-[40px] px-3 rounded-xl border text-[11px] font-black uppercase tracking-widest active:scale-95 transition-all ${pillIdleClass}`}
+          style={{ color: mutedFg }}
+          className="min-h-[36px] px-2 text-[10px] font-extrabold uppercase tracking-widest active:opacity-70"
         >
-          TOQUE = VOZ
+          VOZ
         </button>
       </div>
 
-      {/* Layout principal em 3 colunas (landscape: 3 colunas; portrait: empilhamento limpo sem overflow) */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,0.85fr)_minmax(0,1fr)] gap-2.5 overflow-y-auto landscape:overflow-hidden">
-        {/* Coluna Esquerda: Manobra + Faixas / Direção */}
+      {/* 3 colunas abertas, sem caixas nem bordas */}
+      <div
+        style={{ borderColor: dividerColor }}
+        className="flex-1 min-h-0 grid grid-cols-1 landscape:grid-cols-[minmax(0,1.05fr)_minmax(0,0.9fr)_minmax(0,1fr)] items-stretch border-t"
+      >
+        {/* Coluna 1: Distância + Faixas / Seta */}
         <button
           type="button"
           onClick={onRepeatVoice}
-          style={panelStyle}
-          className="min-h-[180px] landscape:h-full w-full rounded-[24px] border-2 p-3.5 flex flex-col justify-between text-left active:opacity-85 transition-opacity min-w-0"
+          style={{ borderColor: dividerColor }}
+          className="flex flex-col justify-between py-4 px-2 sm:px-4 text-left landscape:border-r active:opacity-75 transition-opacity min-w-0"
         >
-          <div className="flex items-baseline justify-between gap-2 tabular-nums">
+          <div className="tabular-nums">
             {isOffRoute ? (
-              <span className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-amber-400">
+              <div className="text-3xl sm:text-4xl font-black uppercase tracking-tight text-amber-400">
                 FORA DE ROTA
-              </span>
+              </div>
             ) : isJoiningRoute ? (
-              <span className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-amber-400">
+              <div className="text-3xl sm:text-4xl font-black uppercase tracking-tight text-amber-400">
                 APROXIMAÇÃO
-              </span>
+              </div>
             ) : rideMode === 'TURN_BY_TURN' && nextManeuver ? (
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-4xl sm:text-5xl font-black leading-none tracking-tight">
+              <div className="flex items-baseline gap-2">
+                <span className="text-6xl sm:text-7xl font-black leading-none tracking-tighter">
                   {distMain.value}
                 </span>
-                <span className="text-lg font-black">{distMain.unit}</span>
+                <span
+                  style={{ color: mutedFg }}
+                  className="text-2xl font-bold lowercase"
+                >
+                  {distMain.unit}
+                </span>
               </div>
             ) : (
-              <span className="text-2xl font-black uppercase tracking-tight">
+              <div className="text-4xl font-black uppercase tracking-tight">
                 FREE-RIDE
-              </span>
+              </div>
             )}
-            <span className={`text-[10px] font-extrabold uppercase tracking-widest ${mutedTextClass}`}>
-              {isSol ? 'SOL' : 'OLED'}
-            </span>
           </div>
 
-          <div className="flex-1 min-h-[76px] flex items-center justify-center my-1">
+          <div className="flex-1 flex items-center justify-center my-2 min-h-[84px]">
             {laneConfig ? (
-              <div className="w-full max-w-[220px] grid grid-cols-3 gap-2 items-end h-20 px-2">
+              <div className="w-full max-w-[240px] grid grid-cols-3 gap-3 items-end h-28 px-2">
                 {laneConfig.lanes.map((dir, idx) => {
                   const active = idx === laneConfig.activeIndex;
-                  const strokeColor = active
-                    ? '#00E5FF'
-                    : isSol
-                    ? '#94A3B8'
-                    : '#64748B';
+                  const stroke = active ? '#00E5FF' : mutedFg;
                   return (
                     <div
                       key={`${dir}-${idx}`}
-                      className="flex flex-col items-center justify-end h-full border-r last:border-r-0 border-dashed border-slate-600/60 pb-1"
+                      className="flex flex-col items-center justify-end h-full"
                     >
                       <svg
-                        viewBox="0 0 36 56"
-                        className="w-8 h-12"
+                        viewBox="0 0 36 68"
+                        className="w-9 h-20"
                         fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={active ? '4.5' : '3'}
+                        stroke={stroke}
+                        strokeWidth={active ? '5' : '3.5'}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       >
                         {dir === 'LEFT' ? (
-                          <path d="M24 52V28C24 18 18 13 8 13M15 6L8 13L15 20" />
+                          <path d="M24 64V36C24 23 18 17 7 17M15 9L7 17L15 25" />
                         ) : dir === 'RIGHT' ? (
-                          <path d="M12 52V28C12 18 18 13 28 13M21 6L28 13L21 20" />
+                          <path d="M12 64V36C12 23 18 17 29 17M21 9L29 17L21 25" />
                         ) : (
-                          <path d="M18 52V8M10 16L18 8L26 16" />
+                          <path d="M18 64V10M9 19L18 10L27 19" />
                         )}
                       </svg>
                     </div>
@@ -244,67 +239,46 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
                 })}
               </div>
             ) : rideMode === 'TURN_BY_TURN' && nextManeuver ? (
-              <div
-                className={`w-20 h-20 rounded-2xl border-2 flex items-center justify-center ${
-                  isSol ? 'border-black' : 'border-white'
-                }`}
-              >
-                <DynamicManeuverArrowSvg
-                  maneuverType={nextManeuver.type}
-                  roundaboutExit={nextManeuver.exitNumber}
-                  className={`w-14 h-14 ${isSol ? '!text-black' : '!text-[#00E5FF]'}`}
-                />
-              </div>
-            ) : (
-              <div
-                className={`px-4 py-2 rounded-2xl border-2 text-sm font-black uppercase tracking-widest ${
-                  isSol ? 'border-black' : 'border-white'
-                }`}
-              >
-                CONDUÇÃO LIVRE
-              </div>
-            )}
+              <DynamicManeuverArrowSvg
+                maneuverType={nextManeuver.type}
+                roundaboutExit={nextManeuver.exitNumber}
+                className={`w-24 h-24 ${isSol ? '!text-black' : '!text-[#00E5FF]'}`}
+              />
+            ) : null}
           </div>
 
-          <p className="text-sm sm:text-base font-black truncate">
+          <div
+            style={{ color: mutedFg }}
+            className="text-sm font-bold truncate"
+          >
             {isOffRoute
-              ? `Desvio lateral: ${Math.round(offRouteDistanceM)} m`
+              ? `Desvio ${Math.round(offRouteDistanceM)} m`
               : isJoiningRoute
-              ? `Siga para a via · ${formatHudDistance(offRouteDistanceM).value} ${formatHudDistance(offRouteDistanceM).unit}`
+              ? `Via a ${formatHudDistance(offRouteDistanceM).value} ${formatHudDistance(offRouteDistanceM).unit}`
               : rideMode === 'TURN_BY_TURN' && nextManeuver
               ? nextManeuver.roadName || nextManeuver.instructionRaw
               : roadBadgeText}
-          </p>
+          </div>
         </button>
 
-        {/* Coluna Central: Corredor Tático / Progresso de Rota */}
+        {/* Coluna 2: Eixo vertical minimalista + Estrada atual (sem mapa) */}
         <div
-          style={corridorStyle}
-          className="min-h-[160px] landscape:h-full w-full rounded-[24px] border-2 p-3 flex flex-col items-center justify-between min-w-0"
+          style={{ borderColor: dividerColor }}
+          className="relative flex flex-col items-center justify-between py-4 px-3 landscape:border-r min-w-0"
         >
-          <div className="w-full flex items-center justify-center min-h-[28px]">
-            {radar ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#2B0C14] border-2 border-[#FF2A4B] text-[#FF2A4B] text-[11px] font-black uppercase tabular-nums">
-                <span>RADAR</span>
-                <span>{radar.speedLimitKmh}</span>
-                {radarDistFormatted && (
-                  <span>
-                    · {radarDistFormatted.value} {radarDistFormatted.unit}
-                  </span>
-                )}
-              </span>
-            ) : (
-              <span className={`text-[10px] font-black uppercase tracking-widest ${mutedTextClass}`}>
-                CORREDOR
+          <div className="h-7 flex items-center justify-center">
+            {radar && (
+              <span className="text-xs font-black tracking-wider text-[#FF2A4B] tabular-nums">
+                RADAR {radar.speedLimitKmh}
+                {radarDistFormatted ? ` · ${radarDistFormatted.value} ${radarDistFormatted.unit}` : ''}
               </span>
             )}
           </div>
 
-          <div className="relative flex-1 w-full flex items-center justify-center py-2 min-h-[72px]">
+          <div className="relative flex-1 w-full flex items-center justify-center my-2 min-h-[84px]">
             <div
-              className={`relative w-3 h-full rounded-full overflow-visible ${
-                isSol ? 'bg-black/15' : 'bg-white/15'
-              }`}
+              style={{ backgroundColor: railColor }}
+              className="relative w-1.5 h-full rounded-full"
             >
               <div
                 style={{
@@ -314,83 +288,73 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
                 className="absolute bottom-0 inset-x-0 rounded-full"
               />
               <div
-                style={{ bottom: `calc(${Math.round(progressRatio * 100)}% - 10px)` }}
-                className="absolute left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#00E5FF] border-[3px] border-black shadow-[0_0_12px_#00E5FF]"
+                style={{ bottom: `calc(${Math.round(progressRatio * 100)}% - 12px)` }}
+                className="absolute left-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-[#00E5FF] shadow-[0_0_16px_rgba(0,229,255,0.9)]"
               />
             </div>
           </div>
 
-          <div
-            className={`px-3 py-1 rounded-xl border text-xs font-black uppercase tracking-wider truncate max-w-full ${
-              isSol
-                ? 'bg-black text-white border-black'
-                : 'bg-[#05080D] text-white border-white'
-            }`}
-          >
+          <div className="text-sm font-black tracking-widest uppercase truncate max-w-full">
             {roadBadgeText}
           </div>
         </div>
 
-        {/* Coluna Direita: Telemetria, Limite e Radares */}
-        <div className="min-h-[180px] landscape:h-full w-full flex flex-col gap-2 min-w-0">
-          <div
-            style={panelStyle}
-            className="flex-1 min-h-[96px] rounded-[24px] border-2 px-4 py-2.5 flex items-center justify-between gap-2"
-          >
+        {/* Coluna 3: Velocidade, Limite e Radar/Trânsito */}
+        <div className="flex flex-col justify-between py-4 px-2 sm:px-5 min-w-0">
+          <div className="flex items-start justify-between gap-3">
             <div className="flex items-baseline gap-2 tabular-nums">
               <span
-                className={`text-5xl sm:text-6xl font-black leading-none tracking-tight ${
+                className={`text-6xl sm:text-7xl font-black leading-none tracking-tighter ${
                   isOverLimit ? 'text-[#FF2A4B]' : ''
                 }`}
               >
                 {speedKmh}
               </span>
-              <span className={`text-xs font-black uppercase ${mutedTextClass}`}>
+              <span
+                style={{ color: mutedFg }}
+                className="text-lg font-bold lowercase"
+              >
                 km/h
               </span>
             </div>
 
             {effectiveLimit !== null && (
               <div
-                className={`w-11 h-11 rounded-full border-[4px] flex items-center justify-center text-sm font-black tabular-nums shrink-0 ${
-                  isOverLimit
-                    ? 'border-[#FF2A4B] bg-[#2B0C14] text-white'
-                    : isSol
-                    ? 'border-[#FF2A4B] bg-white text-black'
-                    : 'border-[#FF2A4B] bg-black text-white'
-                }`}
+                style={{
+                  backgroundColor: bg,
+                  color: isOverLimit ? '#FF2A4B' : fg,
+                }}
+                className="w-12 h-12 rounded-full border-[4px] border-[#FF2A4B] flex items-center justify-center text-base font-black tabular-nums shrink-0"
               >
                 {effectiveLimit}
               </div>
             )}
           </div>
 
-          <div
-            style={panelStyle}
-            className="rounded-2xl border border-dashed px-3 py-2 text-center text-[11px] font-black uppercase tracking-wider shrink-0"
-          >
-            {radar
-              ? `RADAR ${radar.speedLimitKmh} KM/H · ${radarDistFormatted?.value ?? ''} ${radarDistFormatted?.unit ?? ''}`
-              : avgSpeedZone
-              ? `VEL. MÉDIA LIM. ${avgSpeedZone.speedLimitKmh} KM/H`
-              : 'RADAR / TRÂNSITO OK'}
-          </div>
+          <div className="space-y-2 tabular-nums">
+            <div
+              style={{ color: mutedFg }}
+              className="text-xs font-extrabold uppercase tracking-widest"
+            >
+              {radar
+                ? `RADAR ${radar.speedLimitKmh} KM/H`
+                : avgSpeedZone
+                ? `VEL. MÉDIA ${avgSpeedZone.speedLimitKmh} KM/H`
+                : 'RADAR / TRÂNSITO'}
+            </div>
 
-          <div
-            style={panelStyle}
-            className="rounded-2xl border-2 px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-black shrink-0"
-          >
-            <span className="truncate">
-              <span className={mutedTextClass}>Depois: </span>
-              {followingManeuver?.roadName ||
-                followingManeuver?.instructionRaw ||
-                roadBadgeText}
-            </span>
-            <span className="shrink-0 tabular-nums">
-              {rideMode === 'TURN_BY_TURN'
-                ? `${distTotal.value} ${distTotal.unit} · ${etaText}`
-                : 'LIVE'}
-            </span>
+            <div className="flex items-center justify-between gap-2 text-xs font-bold">
+              <span style={{ color: mutedFg }} className="truncate">
+                {followingManeuver?.roadName ||
+                  followingManeuver?.instructionRaw ||
+                  roadBadgeText}
+              </span>
+              {rideMode === 'TURN_BY_TURN' && (
+                <span className="shrink-0">
+                  {distTotal.value} {distTotal.unit} · {etaText}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>
