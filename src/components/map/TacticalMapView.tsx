@@ -369,7 +369,7 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
       return { pitch: 0, zoom: 14.8 };
     case 'BIRD_VIEW':
     default:
-      return { pitch: 76, zoom: 17.6 };
+      return { pitch: 52, zoom: 17.2 };
   }
 }
 
@@ -383,8 +383,8 @@ function getCameraPadding(
   const isLandscape = width > height;
 
   // Ancoragem tipo Waze: cursor no quarto inferior em MARCHA para revelar o horizonte e antecipar a via à frente
-  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.10) : Math.round(height * 0.12);
-  const bottomPad = orientation === 'MARCHA' ? Math.round(height * 0.30) : Math.round(height * 0.14);
+  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.13) : Math.round(height * 0.12);
+  const bottomPad = orientation === 'MARCHA' ? Math.round(height * 0.25) : Math.round(height * 0.14);
 
   if (isLandscape) {
     const panelWidth = Math.min(330, Math.round(width * 0.44));
@@ -668,7 +668,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       center: [initial.lon, initial.lat],
       zoom: cam.zoom,
       pitch: cam.pitch,
-      maxPitch: 85,
+      maxPitch: 62,
       bearing: mapUiRef.current.orientation === 'NORTE' ? 0 : initial.heading,
       attributionControl: false,
     });
@@ -922,10 +922,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       const dynamicPitch =
         isDynamicZoomEnabled && isBirdView
           ? hasAlertFocus || hasApproachManeuver
-            ? 66
+            ? 48
             : frame.speedKmh >= 85
-            ? 78
-            : 75
+            ? 55
+            : 51
           : baseCam.pitch;
 
       runProgrammaticEaseTo({
@@ -1092,10 +1092,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
           aria-hidden="true"
           style={{
             background: isNight
-              ? 'linear-gradient(180deg, rgba(5,10,22,0.94) 0%, rgba(12,34,58,0.45) 14%, rgba(12,34,58,0) 28%)'
-              : 'linear-gradient(180deg, rgba(186,230,253,0.88) 0%, rgba(224,242,254,0.38) 14%, rgba(224,242,254,0) 28%)',
+              ? 'linear-gradient(180deg, rgba(5,10,22,0.42) 0%, rgba(9,13,22,0.10) 10%, rgba(9,13,22,0) 18%)'
+              : 'linear-gradient(180deg, rgba(226,232,240,0.35) 0%, rgba(226,232,240,0.08) 10%, rgba(226,232,240,0) 18%)',
           }}
-          className="pointer-events-none absolute inset-x-0 top-0 h-[30%] z-[1]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[18%] z-[1]"
         />
       )}
     </div>
