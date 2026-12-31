@@ -95,6 +95,7 @@ export interface TelemetryFrame {
   distanceRemainingM: number;
   etaSecondsRemaining: number;
   isOffRoute: boolean;
+  isJoiningRoute?: boolean;
   offRouteDistanceM: number;
   currentRoadName: string;
   currentSpeedLimitKmh: number | null;
