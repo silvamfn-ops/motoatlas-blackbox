@@ -312,16 +312,16 @@ function buildMapStyle(
                   ['get', 'render_height'],
                   ['get', 'height'],
                   10,
-                ],
+                ] as unknown as number,
                 'fill-extrusion-base': [
                   'coalesce',
                   ['get', 'render_min_height'],
                   ['get', 'min_height'],
                   0,
-                ],
+                ] as unknown as number,
                 'fill-extrusion-opacity': isNight ? 0.72 : 0.65,
               },
-            },
+            } as maplibregl.FillExtrusionLayerSpecification,
           ]
         : []),
       {
