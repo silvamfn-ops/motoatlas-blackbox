@@ -283,14 +283,14 @@ function buildMapStyle(
 function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: number } {
   switch (viewMode) {
     case '2D':
-      return { pitch: 0, zoom: 15.8 };
+      return { pitch: 0, zoom: 16.0 };
     case 'BIRD_VIEW':
-      return { pitch: 64, zoom: 15.3 };
+      return { pitch: 66, zoom: 15.9 };
     case 'CARTA_MILITAR':
-      return { pitch: 0, zoom: 14.5 };
+      return { pitch: 0, zoom: 14.8 };
     case '3D_SIMPLES':
     default:
-      return { pitch: 50, zoom: 16.0 };
+      return { pitch: 58, zoom: 17.2 };
   }
 }
 
@@ -303,8 +303,9 @@ function getCameraPadding(
   const height = container?.clientHeight || window.innerHeight;
   const isLandscape = width > height;
 
-  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.36) : Math.round(height * 0.12);
-  const bottomPad = orientation === 'MARCHA' ? 28 : Math.round(height * 0.12);
+  // Ancoragem tipo Waze: cursor no terço/quarto inferior em MARCHA para antecipar a via à frente
+  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.14) : Math.round(height * 0.12);
+  const bottomPad = orientation === 'MARCHA' ? Math.round(height * 0.24) : Math.round(height * 0.14);
 
   if (isLandscape) {
     const panelWidth = Math.min(330, Math.round(width * 0.44));
@@ -314,7 +315,7 @@ function getCameraPadding(
   }
 
   return {
-    top: Math.round(height * 0.28),
+    top: Math.round(height * 0.16),
     bottom: Math.round(height * 0.26),
     left: 16,
     right: 16,
@@ -594,9 +595,31 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         mapUiRef.current.orientation
       );
 
+      const baseCam = getCameraForViewMode(mapUiRef.current.viewMode);
+      const zoomOffset =
+        typeof (mapUiRef.current as unknown as { zoomOffset?: number }).zoomOffset === 'number'
+          ? (mapUiRef.current as unknown as { zoomOffset: number }).zoomOffset
+          : 0;
+      const speedShift =
+        mapUiRef.current.viewMode === '3D_SIMPLES'
+          ? frame.speedKmh >= 90
+            ? -0.9
+            : frame.speedKmh >= 50
+            ? -0.4
+            : 0.4
+          : 0;
+      const dynamicPitch =
+        mapUiRef.current.viewMode === '3D_SIMPLES'
+          ? frame.speedKmh >= 80
+            ? 64
+            : 56
+          : baseCam.pitch;
+
       mapRef.current.easeTo({
         center: lngLat,
         bearing: targetBearing,
+        pitch: dynamicPitch,
+        zoom: Math.max(12, Math.min(19.5, baseCam.zoom + zoomOffset + speedShift)),
         padding: pad,
         duration: 850,
         easing: (t) => t,
