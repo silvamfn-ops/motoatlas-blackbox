@@ -860,6 +860,15 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         ? [frame.lon, frame.lat]
         : [frame.snappedLon, frame.snappedLat];
       markerRef.current.setLngLat(lngLat);
+      if (typeof frame.heading === 'number' && !Number.isNaN(frame.heading)) {
+        const headingDeg = mapUiRef.current.orientation === 'NORTE' ? frame.heading : 0;
+        markerRef.current.getElement().style.transformOrigin = 'center center';
+        const svgEl = markerRef.current.getElement().querySelector('svg');
+        if (svgEl) {
+          svgEl.style.transform = `rotate(${headingDeg}deg)`;
+          svgEl.style.transition = 'transform 220ms linear';
+        }
+      }
       if (mapRef.current.isStyleLoaded()) {
         updateJoiningLine(mapRef.current, frame);
       }

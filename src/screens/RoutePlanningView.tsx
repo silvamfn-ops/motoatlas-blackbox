@@ -106,7 +106,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
       const hasGps = Math.abs(latest.lat) > 0.001 || Math.abs(latest.lon) > 0.001;
       const origin = hasGps
         ? { lat: latest.lat, lon: latest.lon }
-        : { lat: 38.7436, lon: -9.1952 };
+        : { lat: 37.7167, lon: -8.7833 };
       const { routesByPref: allRoutes, primaryRoute } = await calculateAllRoutePreferences(
         origin,
         cleanQuery,
@@ -382,6 +382,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
       {/* Controlos Superiores e Laterais do Mapa */}
       {!isExpanded && (
         <MapQuickControls
+          hideSideRail={false}
           isMenuOpen={isMapMenuOpen}
           onToggleMenu={() => setIsMapMenuOpen((v) => !v)}
           showPanelSideOption={true}
