@@ -192,6 +192,27 @@ function buildMapStyle(
           'line-dasharray': [3, 1.5],
         },
       },
+      // Contornos das vias para leitura 3D nítida (estilo Waze)
+      {
+        id: 'roads-minor-casing',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        minzoom: 12,
+        filter: [
+          'all',
+          ['in', 'class', 'minor', 'service', 'street'],
+          ['!=', 'surface', 'unpaved'],
+        ],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': isNight ? '#131d2e' : '#94a3b8',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.4, 16, 7.2, 18, 12],
+        },
+      },
       // Estradas locais pavimentadas e vias de serviço
       {
         id: 'roads-minor',
@@ -210,7 +231,22 @@ function buildMapStyle(
         },
         paint: {
           'line-color': roadMinor,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.4, 16, 4.8],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.4, 16, 5.4, 18, 9.5],
+        },
+      },
+      {
+        id: 'roads-secondary-casing',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        filter: ['in', 'class', 'secondary', 'tertiary'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': isNight ? '#162438' : '#64748b',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.8, 16, 9.2, 18, 15],
         },
       },
       // Estradas nacionais / regionais / municipais principais
@@ -226,7 +262,22 @@ function buildMapStyle(
         },
         paint: {
           'line-color': roadSec,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.8, 16, 6.5],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.8, 16, 7.0, 18, 12],
+        },
+      },
+      {
+        id: 'roads-primary-casing',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'transportation',
+        filter: ['in', 'class', 'primary', 'trunk', 'motorway'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': isNight ? '#1a2c44' : '#b45309',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3.4, 16, 11.5, 18, 18],
         },
       },
       // Itinerários Principais / Autoestradas
@@ -242,9 +293,37 @@ function buildMapStyle(
         },
         paint: {
           'line-color': roadPrim,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2.2, 16, 8.5],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2.2, 16, 9.0, 18, 14.5],
         },
       },
+      // Edifícios 3D extrudidos na perspetiva Bird View
+      ...(viewMode === 'BIRD_VIEW'
+        ? [
+            {
+              id: 'buildings-3d',
+              type: 'fill-extrusion' as const,
+              source: 'openmaptiles',
+              'source-layer': 'building',
+              minzoom: 14.5,
+              paint: {
+                'fill-extrusion-color': isNight ? '#132136' : '#cbd5e1',
+                'fill-extrusion-height': [
+                  'coalesce',
+                  ['get', 'render_height'],
+                  ['get', 'height'],
+                  10,
+                ],
+                'fill-extrusion-base': [
+                  'coalesce',
+                  ['get', 'render_min_height'],
+                  ['get', 'min_height'],
+                  0,
+                ],
+                'fill-extrusion-opacity': isNight ? 0.72 : 0.65,
+              },
+            },
+          ]
+        : []),
       {
         id: 'road-labels',
         type: 'symbol',
@@ -290,7 +369,7 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
       return { pitch: 0, zoom: 14.8 };
     case 'BIRD_VIEW':
     default:
-      return { pitch: 64, zoom: 17.4 };
+      return { pitch: 76, zoom: 17.6 };
   }
 }
 
@@ -303,9 +382,9 @@ function getCameraPadding(
   const height = container?.clientHeight || window.innerHeight;
   const isLandscape = width > height;
 
-  // Ancoragem tipo Waze: cursor no terço/quarto inferior em MARCHA para antecipar a via à frente
-  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.14) : Math.round(height * 0.12);
-  const bottomPad = orientation === 'MARCHA' ? Math.round(height * 0.24) : Math.round(height * 0.14);
+  // Ancoragem tipo Waze: cursor no quarto inferior em MARCHA para revelar o horizonte e antecipar a via à frente
+  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.10) : Math.round(height * 0.12);
+  const bottomPad = orientation === 'MARCHA' ? Math.round(height * 0.30) : Math.round(height * 0.14);
 
   if (isLandscape) {
     const panelWidth = Math.min(330, Math.round(width * 0.44));
@@ -438,8 +517,11 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const drawRouteOnMap = (map: maplibregl.Map, route: ActiveRouteData | null) => {
     try {
       if (!route || route.polyline.length < 2) {
+        if (map.getLayer('active-route-arrows')) map.removeLayer('active-route-arrows');
+        if (map.getLayer('active-route-core')) map.removeLayer('active-route-core');
         if (map.getLayer('active-route-line')) map.removeLayer('active-route-line');
         if (map.getLayer('active-route-casing')) map.removeLayer('active-route-casing');
+        if (map.getLayer('active-route-glow')) map.removeLayer('active-route-glow');
         if (map.getSource('active-route')) map.removeSource('active-route');
         drawAlternativeRoutesOnMap(map, [], null);
         return;
@@ -464,14 +546,27 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         });
 
         map.addLayer({
+          id: 'active-route-glow',
+          type: 'line',
+          source: 'active-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#00e5ff',
+            'line-width': 24,
+            'line-blur': 10,
+            'line-opacity': 0.42,
+          },
+        });
+
+        map.addLayer({
           id: 'active-route-casing',
           type: 'line',
           source: 'active-route',
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: {
-            'line-color': '#083344',
-            'line-width': 15,
-            'line-opacity': 0.88,
+            'line-color': '#052e3d',
+            'line-width': 17,
+            'line-opacity': 0.94,
           },
         });
 
@@ -482,8 +577,41 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: {
             'line-color': '#00e5ff',
-            'line-width': 10,
+            'line-width': 12,
             'line-opacity': 0.98,
+          },
+        });
+
+        map.addLayer({
+          id: 'active-route-core',
+          type: 'line',
+          source: 'active-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#a5f3fc',
+            'line-width': 4,
+            'line-opacity': 0.92,
+          },
+        });
+
+        map.addLayer({
+          id: 'active-route-arrows',
+          type: 'symbol',
+          source: 'active-route',
+          layout: {
+            'symbol-placement': 'line',
+            'symbol-spacing': 95,
+            'text-field': '▶',
+            'text-font': ['Noto Sans Bold'],
+            'text-size': 11,
+            'text-keep-upright': false,
+            'text-allow-overlap': true,
+          },
+          paint: {
+            'text-color': '#ffffff',
+            'text-halo-color': '#0284c7',
+            'text-halo-width': 1,
+            'text-opacity': 0.95,
           },
         });
       }
@@ -540,6 +668,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       center: [initial.lon, initial.lat],
       zoom: cam.zoom,
       pitch: cam.pitch,
+      maxPitch: 85,
       bearing: mapUiRef.current.orientation === 'NORTE' ? 0 : initial.heading,
       attributionControl: false,
     });
@@ -574,7 +703,42 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       .setLngLat([initial.lon, initial.lat])
       .addTo(map);
 
+    const applySkyHorizon = (m: maplibregl.Map) => {
+      try {
+        const isNight = mapUiRef.current.colorScheme === 'NOITE';
+        const isBird = mapUiRef.current.viewMode === 'BIRD_VIEW';
+        if (typeof (m as unknown as { setSky?: (sky: unknown) => void }).setSky === 'function') {
+          (m as unknown as { setSky: (sky: unknown) => void }).setSky(
+            isBird
+              ? isNight
+                ? {
+                    'sky-color': '#050914',
+                    'sky-horizon-blend': 0.65,
+                    'horizon-color': '#0f2942',
+                    'horizon-fog-blend': 0.85,
+                    'fog-color': '#090d16',
+                    'fog-ground-blend': 0.55,
+                    'atmosphere-blend': 0.85,
+                  }
+                : {
+                    'sky-color': '#7dd3fc',
+                    'sky-horizon-blend': 0.6,
+                    'horizon-color': '#e0f2fe',
+                    'horizon-fog-blend': 0.8,
+                    'fog-color': '#e2e8f0',
+                    'fog-ground-blend': 0.45,
+                    'atmosphere-blend': 0.8,
+                  }
+              : undefined
+          );
+        }
+      } catch {
+        // Fallback silencioso caso o WebGL/iOS 15 não suporte setSky
+      }
+    };
+
     map.on('style.load', () => {
+      applySkyHorizon(map);
       drawRouteOnMap(map, routeRef.current);
     });
 
@@ -758,10 +922,10 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       const dynamicPitch =
         isDynamicZoomEnabled && isBirdView
           ? hasAlertFocus || hasApproachManeuver
-            ? 56
+            ? 66
             : frame.speedKmh >= 85
-            ? 67
-            : 62
+            ? 78
+            : 75
           : baseCam.pitch;
 
       runProgrammaticEaseTo({
@@ -917,5 +1081,23 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }
   }, [lastTouchedMapCoord]);
 
-  return <div ref={containerRef} className="h-full w-full" />;
+  const isBirdView = mapUi.viewMode === 'BIRD_VIEW';
+  const isNight = mapUi.colorScheme === 'NOITE';
+
+  return (
+    <div className="h-full w-full relative bg-[#090d16]">
+      <div ref={containerRef} className="h-full w-full" />
+      {isBirdView && (
+        <div
+          aria-hidden="true"
+          style={{
+            background: isNight
+              ? 'linear-gradient(180deg, rgba(5,10,22,0.94) 0%, rgba(12,34,58,0.45) 14%, rgba(12,34,58,0) 28%)'
+              : 'linear-gradient(180deg, rgba(186,230,253,0.88) 0%, rgba(224,242,254,0.38) 14%, rgba(224,242,254,0) 28%)',
+          }}
+          className="pointer-events-none absolute inset-x-0 top-0 h-[30%] z-[1]"
+        />
+      )}
+    </div>
+  );
 };

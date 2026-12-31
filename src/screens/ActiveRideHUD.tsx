@@ -105,6 +105,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
           remainingDistanceM={distRemainingM}
           remainingDurationS={etaRemainingS}
           isOffRoute={isOffRoute}
+          isJoiningRoute={isJoiningRoute}
           offRouteDistanceM={offRouteDistM}
           currentRoadName={currentRoadName}
           onRepeatVoice={handleRepeatVoice}
