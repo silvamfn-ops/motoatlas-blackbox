@@ -283,6 +283,25 @@ class RideOrchestrator {
       tempo_conducao_continua_min: f.continuousRidingMinutes,
     };
 
+    const blackspotMatch = blackspotMatcher.checkProximity(
+      f.lat,
+      f.lon,
+      f.heading,
+      f.timestamp
+    );
+    if (blackspotMatch) {
+      const shouldSpeak = blackspotMatcher.shouldSpeakAlert(blackspotMatch.point.id, f.timestamp);
+      emitBlackspotAlert({
+        id: blackspotMatch.point.id,
+        name: blackspotMatch.point.name,
+        road: blackspotMatch.point.road,
+        distanceMeters: blackspotMatch.distanceMeters,
+        severity: blackspotMatch.point.severity,
+        reason: blackspotMatch.point.reason,
+        speak: shouldSpeak,
+      });
+    }
+
     await copilotSafetyService.processTelemetrySnapshot(payload);
   }
 

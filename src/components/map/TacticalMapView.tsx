@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { PONTOS_NEGROS_PT } from '../../data/pontosNegrosPT';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { ActiveRouteData, MapColorScheme, MapViewMode, RoutePreference } from '../../types/state';
@@ -866,6 +867,72 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         }
       }
       applyResolvedStyle(mapRef.current);
+      if (mapRef.current && mapRef.current.isStyleLoaded()) {
+        const bsSourceId = 'motoatlas-blackspots-src';
+        const bsGeoJson: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+          type: 'FeatureCollection',
+          features: PONTOS_NEGROS_PT.map((pt) => ({
+            type: 'Feature',
+            properties: {
+              id: pt.id,
+              name: pt.name,
+              road: pt.road,
+              severity: pt.severity,
+              label: `PN · ${pt.road}`,
+            },
+            geometry: {
+              type: 'Point',
+              coordinates: [pt.lon, pt.lat],
+            },
+          })),
+        };
+        const existingSrc = mapRef.current.getSource(bsSourceId) as maplibregl.GeoJSONSource | undefined;
+        if (existingSrc) {
+          existingSrc.setData(bsGeoJson);
+        } else {
+          mapRef.current.addSource(bsSourceId, { type: 'geojson', data: bsGeoJson });
+          mapRef.current.addLayer({
+            id: 'motoatlas-blackspots-halo',
+            type: 'circle',
+            source: bsSourceId,
+            paint: {
+              'circle-radius': 18,
+              'circle-color': [
+                'match',
+                ['get', 'severity'],
+                'CRITICAL',
+                'rgba(255, 42, 75, 0.24)',
+                'rgba(245, 158, 11, 0.22)',
+              ],
+              'circle-stroke-width': 2,
+              'circle-stroke-color': [
+                'match',
+                ['get', 'severity'],
+                'CRITICAL',
+                '#FF2A4B',
+                '#F59E0B',
+              ],
+            },
+          });
+          mapRef.current.addLayer({
+            id: 'motoatlas-blackspots-core',
+            type: 'circle',
+            source: bsSourceId,
+            paint: {
+              'circle-radius': 7,
+              'circle-color': [
+                'match',
+                ['get', 'severity'],
+                'CRITICAL',
+                '#FF2A4B',
+                '#F59E0B',
+              ],
+              'circle-stroke-width': 2,
+              'circle-stroke-color': '#FFFFFF',
+            },
+          });
+        }
+      }
     };
 
     syncOfflineSource(initial.lat, initial.lon);
@@ -934,51 +1001,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       }, (opts.duration || 500) + 120);
     };
 
-    let lastRoadProbeTs = 0;
     const unsub = telemetryBus.subscribe((frame) => {
       if (!mapRef.current || !markerRef.current) return;
-      const nowProbe = Date.now();
-      if (
-        rideStore.getState().rideMode === 'FREE_RIDE' &&
-        mapRef.current.isStyleLoaded() &&
-        nowProbe - lastRoadProbeTs >= 900
-      ) {
-        lastRoadProbeTs = nowProbe;
-        try {
-          const anchorPt = mapRef.current.project([
-            frame.snappedLon || frame.lon,
-            frame.snappedLat || frame.lat,
-          ]);
-          const box: [maplibregl.PointLike, maplibregl.PointLike] = [
-            [anchorPt.x - 48, anchorPt.y - 48],
-            [anchorPt.x + 48, anchorPt.y + 48],
-          ];
-          const feats = mapRef.current.queryRenderedFeatures(box);
-          const roadFeat = feats.find((ft) => {
-            const p = ft.properties || {};
-            const n = p.name || p.name_pt || p.ref || p.street;
-            return typeof n === 'string' && n.trim().length > 1;
-          });
-          if (roadFeat && roadFeat.properties) {
-            const p = roadFeat.properties as Record<string, unknown>;
-            const foundName = String(p.name || p.name_pt || p.ref || p.street || '').trim();
-            const foundClass =
-              typeof p.class === 'string'
-                ? p.class
-                : typeof p.highway === 'string'
-                ? p.highway
-                : undefined;
-            if (foundName && foundName !== frame.currentRoadName) {
-              telemetryBus.publish({
-                currentRoadName: foundName,
-                roadClass: foundClass ?? null,
-              });
-            }
-          }
-        } catch {
-          // Ignorar falhas em camadas não carregadas
-        }
-      }
       const useRawPos = Boolean(frame.isJoiningRoute);
       const lngLat: [number, number] = useRawPos
         ? [frame.lon, frame.lat]
