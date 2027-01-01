@@ -211,3 +211,239 @@ export async function searchNearbyMapPois(params: {
     })
     .sort((a, b) => a.distanceMeters - b.distanceMeters);
 }
+
+export interface NamedPlaceSuggestion {
+  id: string;
+  name: string;
+  categoryLabel: string;
+  address: string;
+  lat: number;
+  lon: number;
+  distanceMeters: number;
+  source: 'OSM_POI' | 'NOMINATIM';
+}
+
+function classifyOsmTags(tags: Record<string, string>): string {
+  const amenity = tags.amenity || '';
+  const shop = tags.shop || '';
+  const tourism = tags.tourism || '';
+  const leisure = tags.leisure || '';
+  if (amenity === 'cafe' || shop === 'bakery' || shop === 'pastry') return 'Café · Pastelaria';
+  if (amenity === 'restaurant' || amenity === 'fast_food') return 'Restaurante';
+  if (amenity === 'fuel') return 'Combustível';
+  if (amenity === 'parking' || amenity === 'motorcycle_parking') return 'Estacionamento';
+  if (shop === 'motorcycle' || tags.craft === 'motorcycle_repair') return 'Oficina Motos';
+  if (amenity === 'pharmacy' || amenity === 'hospital' || amenity === 'clinic') return 'Saúde · Farmácia';
+  if (tourism === 'hotel' || tourism === 'guest_house' || tourism === 'camp_site') return 'Alojamento';
+  if (shop === 'supermarket' || shop === 'convenience') return 'Supermercado';
+  if (tourism === 'viewpoint' || tourism === 'attraction' || leisure === 'park') return 'Ponto Turístico';
+  return 'Ponto de Interesse';
+}
+
+function escapeOverpassRegex(input: string): string {
+  return input.replace(/[\\^$.*+?()[\]{}|"]/g, '\\$&');
+}
+
+function extractCorePoiNameTokens(rawQuery: string): { coreName: string; localityHint: string } {
+  const cleaned = rawQuery.trim();
+  // Separar pistas de localidade como "em Milfontes", ", Milfontes", "perto de ..."
+  const locMatch = cleaned.match(/\b(?:em|na|no|perto de|junto a)\s+([A-Za-zÀ-ÿ0-9\s-]+)$/i);
+  let localityHint = '';
+  let withoutLoc = cleaned;
+  if (locMatch && locMatch[1]) {
+    localityHint = locMatch[1].trim();
+    withoutLoc = cleaned.slice(0, locMatch.index).trim();
+  } else if (cleaned.includes(',')) {
+    const parts = cleaned.split(',');
+    withoutLoc = parts[0].trim();
+    localityHint = parts.slice(1).join(' ').trim();
+  }
+
+  // Remover prefixos genéricos comuns em PT/ES ("croissanteria ", "pastelaria ", "restaurante ", "café ", "hotel ", "posto ", "oficina ")
+  const stripped = withoutLoc
+    .replace(
+      /^(?:croissanteria|pastelaria|padaria|caf[eé]|restaurante|marisqueira|tasca|hotel|alojamento|residencial|posto|bomba|oficina|farm[aá]cia|supermercado|praia|miradouro)\s+/i,
+      ''
+    )
+    .trim();
+
+  return {
+    coreName: stripped.length >= 2 ? stripped : withoutLoc,
+    localityHint,
+  };
+}
+
+export async function searchNamedPoisAndPlaces(params: {
+  query: string;
+  originLat: number;
+  originLon: number;
+  signal?: AbortSignal;
+}): Promise<NamedPlaceSuggestion[]> {
+  const clean = params.query.trim();
+  if (clean.length < 2) return [];
+
+  const { originLat, originLon, signal } = params;
+  const { coreName, localityHint } = extractCorePoiNameTokens(clean);
+
+  // 1) Consulta Nominatim (moradas, localidades e POIs indexados com viés na posição atual)
+  const nominatimPromise = (async (): Promise<NamedPlaceSuggestion[]> => {
+    try {
+      const dLon = 0.45;
+      const dLat = 0.35;
+      const viewbox = `${(originLon - dLon).toFixed(4)},${(originLat + dLat).toFixed(4)},${(originLon + dLon).toFixed(4)},${(originLat - dLat).toFixed(4)}`;
+      const qNominatim = localityHint ? `${coreName} ${localityHint}` : clean;
+      const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&limit=8&countrycodes=pt,es&viewbox=${viewbox}&q=${encodeURIComponent(
+        qNominatim
+      )}`;
+      const res = await fetch(url, {
+        headers: { 'Accept-Language': 'pt-PT' },
+        signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as Array<{
+        place_id: number;
+        lat: string;
+        lon: string;
+        display_name: string;
+        class?: string;
+        type?: string;
+        namedetails?: Record<string, string>;
+        address?: Record<string, string>;
+      }>;
+
+      return data.map((item) => {
+        const lat = parseFloat(item.lat);
+        const lon = parseFloat(item.lon);
+        const dist = Math.round(haversineMeters(originLat, originLon, lat, lon));
+        const addr = item.address ?? {};
+        const primaryName =
+          item.namedetails?.name ||
+          item.display_name.split(',')[0]?.trim() ||
+          clean;
+        const locality =
+          addr.village ||
+          addr.town ||
+          addr.city ||
+          addr.municipality ||
+          addr.suburb ||
+          '';
+        const road = [addr.road, addr.house_number].filter(Boolean).join(' ');
+        const addressLine =
+          [road, locality].filter(Boolean).join(', ') ||
+          item.display_name
+            .split(',')
+            .slice(1, 3)
+            .map((s) => s.trim())
+            .join(', ');
+
+        return {
+          id: `nom_${item.place_id}`,
+          name: primaryName,
+          categoryLabel:
+            item.class === 'amenity' || item.class === 'shop' || item.class === 'tourism'
+              ? 'Ponto de Interesse'
+              : 'Local / Morada',
+          address: addressLine || 'Portugal / Espanha',
+          lat,
+          lon,
+          distanceMeters: dist,
+          source: 'NOMINATIM',
+        };
+      });
+    } catch {
+      return [];
+    }
+  })();
+
+  // 2) Consulta Overpass por nome de POI num raio de 40 km (apanha cafés, croissanterias, restaurantes, lojas, oficinas, etc.)
+  const overpassPromise = (async (): Promise<NamedPlaceSuggestion[]> => {
+    if (coreName.length < 3) return [];
+    try {
+      const safeRegex = escapeOverpassRegex(coreName);
+      const radiusM = 40000;
+      const q = `[out:json][timeout:7];(
+        node["name"~"${safeRegex}",i]["amenity"](around:${radiusM},${originLat},${originLon});
+        way["name"~"${safeRegex}",i]["amenity"](around:${radiusM},${originLat},${originLon});
+        node["name"~"${safeRegex}",i]["shop"](around:${radiusM},${originLat},${originLon});
+        way["name"~"${safeRegex}",i]["shop"](around:${radiusM},${originLat},${originLon});
+        node["name"~"${safeRegex}",i]["tourism"](around:${radiusM},${originLat},${originLon});
+        way["name"~"${safeRegex}",i]["tourism"](around:${radiusM},${originLat},${originLon});
+      );out center 15;`;
+
+      const res = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: `data=${encodeURIComponent(q)}`,
+        signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        elements?: Array<{
+          id: number;
+          lat?: number;
+          lon?: number;
+          center?: { lat: number; lon: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+
+      const out: NamedPlaceSuggestion[] = [];
+      for (const el of data.elements ?? []) {
+        const lat = el.lat ?? el.center?.lat;
+        const lon = el.lon ?? el.center?.lon;
+        if (typeof lat !== 'number' || typeof lon !== 'number') continue;
+        const tags = el.tags ?? {};
+        const name = tags.name || coreName;
+        const street = [tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(' ');
+        const city = tags['addr:city'] || tags['addr:village'] || tags['addr:town'] || tags['addr:suburb'] || '';
+        const dist = Math.round(haversineMeters(originLat, originLon, lat, lon));
+        out.push({
+          id: `ovp_${el.id}`,
+          name,
+          categoryLabel: classifyOsmTags(tags),
+          address: [street, city].filter(Boolean).join(', ') || `A ${formatPoiDistance(dist)}`,
+          lat,
+          lon,
+          distanceMeters: dist,
+          source: 'OSM_POI',
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  })();
+
+  const [overpassItems, nominatimItems] = await Promise.all([
+    overpassPromise,
+    nominatimPromise,
+  ]);
+
+  // Deduplicar por proximidade (< 60 m e nome semelhante) dando prioridade aos POIs do Overpass
+  const merged: NamedPlaceSuggestion[] = [];
+  for (const item of [...overpassItems, ...nominatimItems]) {
+    const dup = merged.some(
+      (existing) =>
+        existing.name.toLowerCase() === item.name.toLowerCase() &&
+        haversineMeters(existing.lat, existing.lon, item.lat, item.lon) < 80
+    );
+    if (!dup) {
+      merged.push(item);
+    }
+  }
+
+  // Se o utilizador escreveu pista de localidade (ex: "Milfontes"), priorizar resultados que correspondam à localidade ou mais próximos
+  merged.sort((a, b) => {
+    if (localityHint) {
+      const hintLow = localityHint.toLowerCase();
+      const aMatch = `${a.name} ${a.address}`.toLowerCase().includes(hintLow) ? 0 : 1;
+      const bMatch = `${b.name} ${b.address}`.toLowerCase().includes(hintLow) ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+    }
+    return a.distanceMeters - b.distanceMeters;
+  });
+
+  return merged.slice(0, 10);
+}

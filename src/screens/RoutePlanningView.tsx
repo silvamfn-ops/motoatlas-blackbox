@@ -14,8 +14,11 @@ import { telemetryBus } from '../store/telemetryBus';
 import { MapQuickControls } from '../components/map/MapQuickControls';
 import { PoiPickerSheet } from '../components/planning/PoiPickerSheet';
 import {
+  formatPoiDistance,
   MapPoiCategory,
   MapPoiItem,
+  NamedPlaceSuggestion,
+  searchNamedPoisAndPlaces,
   searchNearbyMapPois,
 } from '../services/poiMapSearchService';
 
@@ -59,6 +62,8 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   const [poiItems, setPoiItems] = useState<MapPoiItem[]>([]);
   const [isLoadingPois, setIsLoadingPois] = useState(false);
   const [selectedPoiId, setSelectedPoiId] = useState<string | null>(null);
+  const [searchSuggestions, setSearchSuggestions] = useState<NamedPlaceSuggestion[]>([]);
+  const [isSearchingSuggestions, setIsSearchingSuggestions] = useState(false);
   const [isPortraitSheetMinimized, setIsPortraitSheetMinimized] = useState(false);
 
   const [destination, setDestination] = useState('');
@@ -74,6 +79,52 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   const [newFavQuery, setNewFavQuery] = useState('');
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isExpanded || isFavoritesManagerOpen) {
+      setSearchSuggestions([]);
+      setIsSearchingSuggestions(false);
+      return;
+    }
+    const q = destination.trim();
+    if (q.length < 3 || previewRoute) {
+      setSearchSuggestions([]);
+      setIsSearchingSuggestions(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsSearchingSuggestions(true);
+    const timer = window.setTimeout(() => {
+      const latest = telemetryBus.getLatest();
+      const hasGps = Math.abs(latest.lat) > 0.001 || Math.abs(latest.lon) > 0.001;
+      const origin = hasGps
+        ? { lat: latest.lat, lon: latest.lon }
+        : { lat: 37.7167, lon: -8.7833 };
+
+      void searchNamedPoisAndPlaces({
+        query: q,
+        originLat: origin.lat,
+        originLon: origin.lon,
+        signal: controller.signal,
+      })
+        .then((results) => {
+          if (!controller.signal.aborted) {
+            setSearchSuggestions(results);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsSearchingSuggestions(false);
+          }
+        });
+    }, 320);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [destination, isExpanded, isFavoritesManagerOpen, previewRoute]);
 
   // Limita a tira rápida a no máximo 2 favoritos (Casa e Trabalho), mantendo a gestão completa no gestor.
   const quickFavorites = favorites.slice(0, 2);
@@ -142,9 +193,43 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
     }
   };
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleSelectSuggestion = (item: NamedPlaceSuggestion) => {
+    setSearchSuggestions([]);
+    const coordQuery = `${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}`;
+    void runRouteCalculation(coordQuery, item.name, undefined, true);
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    void runRouteCalculation(destination);
+    const clean = destination.trim();
+    if (!clean || isCalculating) return;
+
+    if (searchSuggestions.length > 0) {
+      handleSelectSuggestion(searchSuggestions[0]);
+      return;
+    }
+
+    setIsSearchingSuggestions(true);
+    try {
+      const latest = telemetryBus.getLatest();
+      const hasGps = Math.abs(latest.lat) > 0.001 || Math.abs(latest.lon) > 0.001;
+      const origin = hasGps
+        ? { lat: latest.lat, lon: latest.lon }
+        : { lat: 37.7167, lon: -8.7833 };
+      const matches = await searchNamedPoisAndPlaces({
+        query: clean,
+        originLat: origin.lat,
+        originLon: origin.lon,
+      });
+      if (matches.length > 0) {
+        handleSelectSuggestion(matches[0]);
+        return;
+      }
+    } finally {
+      setIsSearchingSuggestions(false);
+    }
+
+    void runRouteCalculation(clean, undefined, undefined, true);
   };
 
   const handleSelectPreference = (pref: RoutePreference) => {
@@ -785,7 +870,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                   enterKeyHint="search"
                   value={destination}
                   onChange={(e) => setDestination(e.target.value)}
-                  placeholder="Destino? Escreve morada, rua ou local..."
+                  placeholder="Destino? Rua, café, restaurante, loja ou local..."
                   className="w-full min-h-[54px] pl-14 pr-11 rounded-2xl bg-[#0A0E14] border-2 border-[#00E5FF] text-[16px] font-bold text-white placeholder-slate-400 outline-none"
                 />
 
@@ -795,6 +880,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
                     onClick={() => {
                       setDestination('');
                       setPreviewRoute(null);
+                      setSearchSuggestions([]);
                       searchInputRef.current?.focus();
                     }}
                     aria-label="Limpar pesquisa"
@@ -898,6 +984,56 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
               </div>
             ) : (
               <>
+                {(isSearchingSuggestions || searchSuggestions.length > 0) && !previewRoute && (
+                  <section className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black uppercase tracking-wider text-[#00E5FF]">
+                        📍 Pontos de Interesse & Locais
+                      </span>
+                      {isSearchingSuggestions && (
+                        <span className="text-[11px] font-bold text-slate-400 animate-pulse">
+                          A pesquisar...
+                        </span>
+                      )}
+                    </div>
+
+                    {searchSuggestions.length > 0 && (
+                      <div className="rounded-2xl bg-[#111722] border border-[#00E5FF]/50 divide-y divide-slate-800/90 overflow-hidden">
+                        {searchSuggestions.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectSuggestion(item)}
+                            className="w-full min-h-[58px] px-3.5 py-2.5 hover:bg-slate-800/70 active:bg-slate-800 flex items-center justify-between gap-3 text-left transition-colors"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-black text-white truncate">
+                                  {item.name}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-[#00E5FF]/15 text-[#00E5FF] text-[10px] font-black shrink-0">
+                                  {item.categoryLabel}
+                                </span>
+                              </div>
+                              <p className="text-xs font-semibold text-slate-400 truncate mt-0.5">
+                                {item.address}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0 tabular-nums">
+                              <span className="block text-sm font-black text-[#00E5FF]">
+                                {formatPoiDistance(item.distanceMeters)}
+                              </span>
+                              <span className="block text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                                Rota →
+                              </span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 {lastTouchedMapCoord && (
                   <div className="w-full min-h-[50px] rounded-2xl bg-[#261D0D] border border-amber-400/75 flex items-center justify-between overflow-hidden">
                     <button
