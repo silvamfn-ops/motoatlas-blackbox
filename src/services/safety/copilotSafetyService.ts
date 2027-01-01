@@ -454,7 +454,6 @@ export function emitBlackspotAlert(params: {
       id: `voice_bs_${params.id}_${Math.floor(now / 30000)}`,
       priority: audioPriority,
       text: `Atenção, ponto negro em ${params.road} a ${distText}. ${params.reason}.`,
-      createdAt: now,
       expiresAt: now + 8000,
     });
   }
