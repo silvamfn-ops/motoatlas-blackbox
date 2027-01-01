@@ -299,12 +299,26 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
 
           {/* Traçado estilizado + barra vertical de progresso */}
           <div className="relative flex-1 w-full flex items-center justify-center min-h-[96px] portrait:min-h-0 portrait:h-full">
-            {/* Curva tática subtil em SVG no fundo da coluna central (sem mapa pesado) */}
+            {/* Fundo cartográfico fantasma (malha viária muito discreta, sem montar 2.º WebGL) */}
             <svg
               viewBox="0 0 180 220"
-              className="w-full h-full max-w-[180px] opacity-90 pointer-events-none"
+              className="w-full h-full max-w-[200px] pointer-events-none"
               fill="none"
             >
+              <g
+                stroke={isDay ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.12)'}
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <path d="M0 44 L180 58" />
+                <path d="M0 118 L180 102" />
+                <path d="M0 176 L180 188" />
+                <path d="M36 0 L24 220" />
+                <path d="M148 0 L162 220" />
+                <path d="M16 112 Q64 84 96 112 T172 78" strokeWidth="4" />
+                <circle cx="96" cy="112" r="14" strokeWidth="2.5" />
+              </g>
+              {/* Curva tática subtil em SVG no fundo da coluna central (sem mapa pesado) */}
               <path
                 d="M90 212 C90 165, 86 140, 96 112 C108 82, 128 74, 114 44 C102 20, 82 14, 86 4"
                 stroke={isDay ? 'rgba(14,165,233,0.22)' : 'rgba(0,229,255,0.22)'}
@@ -391,9 +405,9 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
               <div
                 style={{
                   backgroundColor: '#FFFFFF',
-                  color: '#0A0E14',
+                  color: isOverLimit ? '#DC2626' : '#0A0E14',
                 }}
-                className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border-[4px] border-[#FF2A4B] flex items-center justify-center text-sm sm:text-base font-black tabular-nums shrink-0 shadow-sm"
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-[5px] border-[#FF2A4B] flex items-center justify-center text-base sm:text-lg font-black tabular-nums shrink-0 shadow-sm"
               >
                 {effectiveLimit}
               </div>
