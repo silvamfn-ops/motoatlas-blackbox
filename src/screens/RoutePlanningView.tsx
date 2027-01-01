@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
 import { navigationEngine } from '../core/navigation/NavigationEngine';
 import { rideStore, useRideStore } from '../store/rideStore';

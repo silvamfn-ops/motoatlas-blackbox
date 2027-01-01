@@ -380,26 +380,45 @@ function getCameraForViewMode(viewMode: MapViewMode): { pitch: number; zoom: num
 function getCameraPadding(
   container: HTMLElement | null,
   panelSide: PanelSide,
-  orientation: 'MARCHA' | 'NORTE'
+  _orientation: 'MARCHA' | 'NORTE',
+  isActiveRide = true
 ): { top: number; bottom: number; left: number; right: number } {
   const width = container?.clientWidth || window.innerWidth;
   const height = container?.clientHeight || window.innerHeight;
   const isLandscape = width > height;
 
-  // Ancoragem tipo Waze: cursor no quarto inferior em MARCHA para revelar o horizonte e antecipar a via à frente
-  const topPad = orientation === 'MARCHA' ? Math.round(height * 0.13) : Math.round(height * 0.12);
-  const bottomPad = orientation === 'MARCHA' ? Math.round(height * 0.25) : Math.round(height * 0.14);
-
+  // Na fórmula do MapLibre GL, o centro (cursor da mota) é colocado em:
+  // Y_cursor = top + (height - top - bottom) / 2 = (height + top - bottom) / 2.
+  // Portanto, para ancorar o cursor no terço inferior (logo acima da gaveta climatérica
+  // em modo vertical ou na parte inferior em modo horizontal) em TODOS os modos de vista,
+  // `top` tem de ser superior a `bottom`.
   if (isLandscape) {
     const panelWidth = Math.min(330, Math.round(width * 0.44));
+    const bottomPad = Math.max(44, Math.round(height * 0.12));
+    const targetCursorY = Math.round(height * 0.74);
+    const topPad = Math.max(
+      72,
+      Math.min(Math.round(height * 0.72), 2 * targetCursorY - height + bottomPad)
+    );
+
     return panelSide === 'ESQUERDA'
       ? { top: topPad, bottom: bottomPad, left: panelWidth, right: 20 }
       : { top: topPad, bottom: bottomPad, left: 20, right: panelWidth };
   }
 
+  // Modo vertical (portrait): posicionar o cursor imediatamente acima da gaveta climatérica
+  const bottomDockClearance = isActiveRide
+    ? Math.max(204, Math.min(242, Math.round(height * 0.275)))
+    : Math.max(230, Math.min(280, Math.round(height * 0.31)));
+  const targetCursorY = height - bottomDockClearance - 34;
+  const topPad = Math.max(
+    110,
+    Math.min(Math.round(height * 0.72), 2 * targetCursorY - height + bottomDockClearance)
+  );
+
   return {
-    top: Math.round(height * 0.16),
-    bottom: Math.round(height * 0.26),
+    top: topPad,
+    bottom: bottomDockClearance,
     left: 16,
     right: 16,
   };
@@ -668,7 +687,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     const initialPadding = getCameraPadding(
       containerRef.current,
       mapUiRef.current.panelSide,
-      mapUiRef.current.orientation
+      mapUiRef.current.orientation,
+      rideStore.getState().screen === 'ACTIVE_RIDE'
     );
 
     const map = new maplibregl.Map({
@@ -917,7 +937,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
           const pad = getCameraPadding(
             containerRef.current,
             mapUiRef.current.panelSide,
-            mapUiRef.current.orientation
+            mapUiRef.current.orientation,
+            false
           );
           runProgrammaticEaseTo({
             center: lngLat,
@@ -954,7 +975,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       const pad = getCameraPadding(
         containerRef.current,
         mapUiRef.current.panelSide,
-        mapUiRef.current.orientation
+        mapUiRef.current.orientation,
+        true
       );
 
       const baseCam = getCameraForViewMode(mapUiRef.current.viewMode);
@@ -1036,12 +1058,25 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     const pad = getCameraPadding(
       containerRef.current,
       mapUi.panelSide,
-      mapUi.orientation
+      mapUi.orientation,
+      rideStore.getState().screen === 'ACTIVE_RIDE'
     );
+
+    const isActiveRideNow = rideStore.getState().screen === 'ACTIVE_RIDE';
+    const targetAnchor: [number, number] = latest.isJoiningRoute
+      ? [latest.lon, latest.lat]
+      : [latest.snappedLon || latest.lon, latest.snappedLat || latest.lat];
+    const hasValidAnchor =
+      Math.abs(targetAnchor[0]) > 0.001 || Math.abs(targetAnchor[1]) > 0.001;
 
     programmaticMoveRef.current = true;
     map.easeTo({
-      pitch: cam.pitch,
+      ...(hasValidAnchor ? { center: targetAnchor } : {}),
+      pitch: isActiveRideNow
+        ? cam.pitch
+        : mapUi.viewMode === 'BIRD_VIEW'
+        ? Math.min(44, cam.pitch)
+        : 0,
       zoom: Math.max(8, Math.min(19.5, cam.zoom + zoomOffset)),
       bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
       padding: pad,
@@ -1063,7 +1098,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     const pad = getCameraPadding(
       containerRef.current,
       mapUi.panelSide,
-      mapUi.orientation
+      mapUi.orientation,
+      rideStore.getState().screen === 'ACTIVE_RIDE'
     );
 
     const isBeforeNavigation = storeState.screen !== 'ACTIVE_RIDE';

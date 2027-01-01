@@ -91,7 +91,11 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
       className="relative h-[100dvh] min-h-screen w-full bg-[#0A0E14] text-white overflow-hidden select-none"
     >
       {/* Mapa de ecrã inteiro (oculto apenas quando em modo OLED / Sol) */}
-      {!isOledSolMode && <div className="absolute inset-0 z-0">{MapSlot}</div>}
+      <div
+        className={`absolute inset-0 z-0 ${isOledSolMode ? 'opacity-0 pointer-events-none' : ''}`}
+      >
+        {MapSlot}
+      </div>
 
       {/* Vista dedicada de alto contraste: Ecrã Preto OLED & Modo Sol / LCD */}
       {isOledSolMode && (
@@ -107,6 +111,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
           isJoiningRoute={isJoiningRoute}
           offRouteDistanceM={offRouteDistM}
           currentRoadName={currentRoadName}
+          mapSlot={MapSlot}
           onRepeatVoice={handleRepeatVoice}
         />
       )}
