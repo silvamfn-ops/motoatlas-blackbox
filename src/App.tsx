@@ -74,40 +74,58 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!('geolocation' in navigator)) return;
 
+    let firstFixCentered = false;
+    const handlePosition = (position: GeolocationPosition) => {
+      const { latitude, longitude, altitude, speed, heading, accuracy } = position.coords;
+      const rawSpeedKmh = speed !== null && speed >= 0 ? speed * 3.6 : 0;
+      const rawHeading = heading !== null && !Number.isNaN(heading) ? heading : 0;
+
+      const filtered = filterGpsReading(
+        latitude,
+        longitude,
+        altitude ?? 0,
+        rawSpeedKmh,
+        rawHeading,
+        accuracy,
+        position.timestamp
+      );
+
+      navigationEngine.processGpsFix(
+        filtered.pos,
+        filtered.speedKmh,
+        filtered.heading,
+        accuracy
+      );
+
+      if (!firstFixCentered) {
+        firstFixCentered = true;
+        rideStore.triggerMapRecenter();
+      }
+
+      const activeRoute = rideStore.getState().activeRoute;
+      evaluateProximityRadars(
+        filtered.pos,
+        filtered.heading,
+        activeRoute?.polyline ?? null
+      );
+
+      if (rideStore.getState().isRecordingBlackbox) {
+        copilotSafetyService.updateRidingTimer(filtered.speedKmh);
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      handlePosition,
+      (err) => console.warn('[GPS] Aviso inicial:', err.message),
+      {
+        enableHighAccuracy: true,
+        maximumAge: 15000,
+        timeout: 6000,
+      }
+    );
+
     const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const { latitude, longitude, altitude, speed, heading, accuracy } = position.coords;
-        const rawSpeedKmh = speed !== null && speed >= 0 ? speed * 3.6 : 0;
-        const rawHeading = heading !== null && !Number.isNaN(heading) ? heading : 0;
-
-        const filtered = filterGpsReading(
-          latitude,
-          longitude,
-          altitude ?? 0,
-          rawSpeedKmh,
-          rawHeading,
-          accuracy,
-          position.timestamp
-        );
-
-        navigationEngine.processGpsFix(
-          filtered.pos,
-          filtered.speedKmh,
-          filtered.heading,
-          accuracy
-        );
-
-        const activeRoute = rideStore.getState().activeRoute;
-        evaluateProximityRadars(
-          filtered.pos,
-          filtered.heading,
-          activeRoute?.polyline ?? null
-        );
-
-        if (rideStore.getState().isRecordingBlackbox) {
-          copilotSafetyService.updateRidingTimer(filtered.speedKmh);
-        }
-      },
+      handlePosition,
       (err) => console.warn('[GPS] Aviso de leitura:', err.message),
       {
         enableHighAccuracy: true,

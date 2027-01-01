@@ -4,8 +4,8 @@ type TelemetryListener = (frame: TelemetryFrame) => void;
 
 const INITIAL_FRAME: TelemetryFrame = {
   timestamp: Date.now(),
-  lat: 38.7223,
-  lon: -9.1393,
+  lat: 37.7225,
+  lon: -8.7828,
   alt: 0,
   speedKmh: 0,
   heading: 0,
@@ -13,8 +13,8 @@ const INITIAL_FRAME: TelemetryFrame = {
   leanAngleDeg: 0,
   accelLongG: 0,
   accelLatG: 0,
-  snappedLat: 38.7223,
-  snappedLon: -9.1393,
+  snappedLat: 37.7225,
+  snappedLon: -8.7828,
   activeSegmentIndex: 0,
   distanceAlongRouteM: 0,
   distanceToNextManeuverM: 0,
@@ -31,13 +31,25 @@ const INITIAL_FRAME: TelemetryFrame = {
 
 class TelemetryBus {
   private latestFrame: TelemetryFrame = { ...INITIAL_FRAME };
+  private hasRealGpsFix = false;
   private listeners: Set<TelemetryListener> = new Set();
 
   public getLatest(): TelemetryFrame {
     return this.latestFrame;
   }
 
+  public hasGpsFix(): boolean {
+    return this.hasRealGpsFix;
+  }
+
   public publish(partial: Partial<TelemetryFrame>): TelemetryFrame {
+    if (
+      typeof partial.lat === 'number' &&
+      typeof partial.lon === 'number' &&
+      (partial.gpsAccuracyM ?? 99) < 80
+    ) {
+      this.hasRealGpsFix = true;
+    }
     this.latestFrame = {
       ...this.latestFrame,
       ...partial,
@@ -76,6 +88,7 @@ class TelemetryBus {
 
   public reset(): void {
     this.latestFrame = { ...INITIAL_FRAME, timestamp: Date.now() };
+    this.hasRealGpsFix = false;
   }
 }
 

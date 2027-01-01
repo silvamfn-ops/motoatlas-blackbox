@@ -426,6 +426,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const routeToDraw = activeRoute ?? previewRoute;
   const routeRef = useRef(routeToDraw);
   const userFreePanRef = useRef(false);
+  const initialCenteredOnFixRef = useRef(false);
   const programmaticMoveRef = useRef(false);
   const lastCameraApplyRef = useRef(0);
   routeRef.current = routeToDraw;
@@ -874,7 +875,26 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       }
 
       if (userFreePanRef.current) return;
-      if (rideStore.getState().screen !== 'ACTIVE_RIDE') return;
+      if (rideStore.getState().screen !== 'ACTIVE_RIDE') {
+        if (!initialCenteredOnFixRef.current && (frame.gpsAccuracyM ?? 99) < 80) {
+          initialCenteredOnFixRef.current = true;
+          const cam = getCameraForViewMode(mapUiRef.current.viewMode);
+          const pad = getCameraPadding(
+            containerRef.current,
+            mapUiRef.current.panelSide,
+            mapUiRef.current.orientation
+          );
+          runProgrammaticEaseTo({
+            center: lngLat,
+            zoom: Math.max(15.2, cam.zoom - 0.8),
+            pitch: mapUiRef.current.viewMode === 'BIRD_VIEW' ? Math.min(44, cam.pitch) : cam.pitch,
+            bearing: mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading,
+            padding: pad,
+            duration: 500,
+          });
+        }
+        return;
+      }
 
       const now = Date.now();
       if (now - lastCameraApplyRef.current < 450) return;
@@ -1020,8 +1040,12 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     programmaticMoveRef.current = true;
     map.easeTo({
       center: targetCenter,
-      zoom: isBeforeNavigation ? Math.max(14.5, cam.zoom - 1.2) : cam.zoom,
-      pitch: isBeforeNavigation ? 0 : cam.pitch,
+      zoom: isBeforeNavigation ? Math.max(15.2, cam.zoom - 0.8) : cam.zoom,
+      pitch: isBeforeNavigation
+        ? mapUi.viewMode === 'BIRD_VIEW'
+          ? Math.min(44, cam.pitch)
+          : 0
+        : cam.pitch,
       bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
       padding: pad,
       duration: 500,
