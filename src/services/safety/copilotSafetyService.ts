@@ -17,8 +17,7 @@ export type SafetyTriggerCategory =
   | 'ROAD_CLOSED'
   | 'TRAFFIC_HEAVY'
   | 'WEATHER_ADVERSE'
-  | 'FATIGUE'
-  | 'BLACKSPOT';
+  | 'FATIGUE';
 
 export interface CopilotTelemetryInput {
   perfil_conducao: RiderProfile;
@@ -435,10 +434,13 @@ export function emitBlackspotAlert(params: {
       ? `${(params.distanceMeters / 1000).toFixed(1)} km`
       : `${Math.max(20, Math.round(params.distanceMeters))} metros`;
 
+  const uiSeverity: ActiveSafetyAlert['severity'] =
+    params.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING';
+
   const alert: Omit<ActiveSafetyAlert, 'expiresAt'> = {
     id: `blackspot_${params.id}`,
-    category: 'BLACKSPOT' as ActiveSafetyAlert['category'],
-    severity: params.severity,
+    category: 'BLACKSPOT',
+    severity: uiSeverity,
     title: `PONTO NEGRO · ${params.road}`,
     subtitle: `${params.name} a ${distText} — ${params.reason}`,
   };
@@ -446,13 +448,14 @@ export function emitBlackspotAlert(params: {
   rideStore.showSafetyAlert(alert, 7500);
 
   if (params.speak) {
-    const audioPriority =
-      params.severity === 'CRITICAL' ? AudioPriority.CRITICAL : AudioPriority.WARNING;
+    const audioPriority: AudioPriority = params.severity === 'CRITICAL' ? 1 : 2;
+    const now = Date.now();
     intercomAudioEngine.enqueue({
-      id: `voice_bs_${params.id}_${Math.floor(Date.now() / 30000)}`,
+      id: `voice_bs_${params.id}_${Math.floor(now / 30000)}`,
       priority: audioPriority,
       text: `Atenção, ponto negro em ${params.road} a ${distText}. ${params.reason}.`,
-      expiresAt: Date.now() + 8000,
+      createdAt: now,
+      expiresAt: now + 8000,
     });
   }
 }

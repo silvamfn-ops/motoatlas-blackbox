@@ -1,3 +1,4 @@
+import { blackspotMatcher } from '../core/navigation/BlackspotMatcher';
 import { navigationEngine } from '../core/navigation/NavigationEngine';
 import { rideStore } from '../store/rideStore';
 import { telemetryBus } from '../store/telemetryBus';
@@ -7,6 +8,7 @@ import {
   BlackboxAlertRecord,
   copilotSafetyService,
   CopilotTelemetryInput,
+  emitBlackspotAlert,
 } from './safety/copilotSafetyService';
 
 export interface BlackboxTrackPoint {

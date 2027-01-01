@@ -99,7 +99,10 @@ export interface TelemetryFrame {
   isJoiningRoute?: boolean;
   offRouteDistanceM: number;
   currentRoadName: string;
+  roadClass?: string | null;
   currentSpeedLimitKmh: number | null;
+  speedLimitSource?: 'RADAR' | 'OSM_GPS' | 'ROAD_CLASS' | 'FALLBACK_URBAN' | null;
+  isRoadNameStale?: boolean;
   activeRadarWarning: RadarWarningState | null;
   averageSpeedZone: AverageSpeedZoneState | null;
   continuousRidingMinutes: number;
@@ -108,7 +111,7 @@ export interface TelemetryFrame {
 export interface ActiveSafetyAlert {
   id: string;
   severity: 'CRITICAL' | 'WARNING' | 'INFO';
-  category: 'RADAR' | 'AVERAGE_SPEED' | 'TRAFFIC' | 'ROAD_CLOSED' | 'WEATHER' | 'FATIGUE' | 'REROUTE';
+  category: 'RADAR' | 'AVERAGE_SPEED' | 'TRAFFIC' | 'ROAD_CLOSED' | 'WEATHER' | 'FATIGUE' | 'REROUTE' | 'BLACKSPOT';
   title: string;
   subtitle: string;
   expiresAt: number;
