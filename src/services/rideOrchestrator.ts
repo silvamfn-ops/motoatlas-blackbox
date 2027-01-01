@@ -1,4 +1,5 @@
 import { blackspotMatcher } from '../core/navigation/BlackspotMatcher';
+import { liveEnvironmentService } from './context/liveEnvironmentService';
 import { navigationEngine } from '../core/navigation/NavigationEngine';
 import { rideStore } from '../store/rideStore';
 import { telemetryBus } from '../store/telemetryBus';
@@ -248,11 +249,7 @@ class RideOrchestrator {
           : (f.currentSpeedLimitKmh ?? 50) >= 70
           ? 'IC / Nacional'
           : 'Urbana',
-      transito: {
-        nivel: 'Fluido',
-        via_cortada: false,
-        distancia_evento_m: null,
-      },
+      transito: liveEnvironmentService.getCached().traffic,
       radares: f.averageSpeedZone
         ? {
             id_radar: f.averageSpeedZone.zoneId,
@@ -276,12 +273,7 @@ class RideOrchestrator {
             limite_radar_kmh: null,
             velocidade_media_trecho_kmh: null,
           },
-      meteorologia: {
-        condicao: 'Limpo',
-        vento_rajada_kmh: 0,
-        precipitacao_mm: 0,
-        distancia_frente_m: null,
-      },
+      meteorologia: liveEnvironmentService.getCached().weather,
       tempo_conducao_continua_min: f.continuousRidingMinutes,
     };
 
@@ -304,6 +296,7 @@ class RideOrchestrator {
       });
     }
 
+    void liveEnvironmentService.refreshIfStale(f.lat, f.lon, f.timestamp);
     await copilotSafetyService.processTelemetrySnapshot(payload);
   }
 

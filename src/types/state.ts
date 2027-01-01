@@ -124,6 +124,8 @@ export interface MapUiConfig {
   panelSide: PanelHorizontalSide;
   dynamicZoom: boolean;
   recenterTrigger: number;
+  showRadars?: boolean;
+  showBlackspots?: boolean;
 }
 
 export interface SavedPlaceItem {

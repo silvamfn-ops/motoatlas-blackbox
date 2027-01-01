@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { PONTOS_NEGROS_PT } from '../../data/pontosNegrosPT';
+import { shouldProbeRoadFeatures } from '../../core/navigation/NavigationCameraController';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { ActiveRouteData, MapColorScheme, MapViewMode, RoutePreference } from '../../types/state';
@@ -914,6 +915,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
               ],
             },
           });
+          const bsVis = rideStore.getState().mapUi.showBlackspots === false ? 'none' : 'visible';
+          mapRef.current.setLayoutProperty('motoatlas-blackspots-halo', 'visibility', bsVis);
           mapRef.current.addLayer({
             id: 'motoatlas-blackspots-core',
             type: 'circle',

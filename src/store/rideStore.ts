@@ -57,6 +57,8 @@ function loadPersistedData(): {
           panelSide: parsed.mapUi?.panelSide ?? 'ESQUERDA',
           dynamicZoom: parsed.mapUi?.dynamicZoom ?? true,
           recenterTrigger: 0,
+    showRadars: true,
+    showBlackspots: true,
         },
         favorites: Array.isArray(parsed.favorites) && parsed.favorites.length > 0 ? parsed.favorites : DEFAULT_FAVORITES,
         recents: Array.isArray(parsed.recents) ? parsed.recents : DEFAULT_RECENTS,

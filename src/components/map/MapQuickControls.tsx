@@ -503,6 +503,14 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
           </div>
         </div>
       )}
-    </>
+    
+      <button
+        type="button"
+        onClick={() => rideStore.updateMapUi({ showBlackspots: rideStore.getState().mapUi.showBlackspots === false })}
+        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-black/75 text-amber-300 border border-white/15"
+      >
+        PN {rideStore.getState().mapUi.showBlackspots === false ? 'OFF' : 'ON'}
+      </button>
+</>
   );
 };

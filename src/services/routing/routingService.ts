@@ -1,3 +1,4 @@
+import { habitLearningService, HabitRoadCategory } from './habitLearningService';
 import { detectPoiCategoryFromQuery, searchNearbyMapPois } from '../poiMapSearchService';
 import {
   ActiveRouteData,
@@ -472,4 +473,15 @@ export async function calculateDeterministicRoute(
     preference
   );
   return primaryRoute;
+}
+
+
+export async function calibrateRouteEtaSeconds(params: {
+  baseDurationS: number;
+  profile: 'STANDARD' | 'URBAN_RIDER' | 'TOURING';
+  roadCategory?: HabitRoadCategory;
+}): Promise<number> {
+  const category = params.roadCategory ?? (params.profile === 'URBAN_RIDER' ? 'URBAN' : 'REGIONAL');
+  const factor = await habitLearningService.getCalibrationFactor(params.profile, category);
+  return Math.round(params.baseDurationS * factor);
 }
