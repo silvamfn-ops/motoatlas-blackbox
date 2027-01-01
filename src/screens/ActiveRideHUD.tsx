@@ -33,7 +33,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
     if (!isOledSolMode) return;
     const checkLandscape = () => {
       if (window.innerWidth > window.innerHeight + 24) {
-        rideStore.setMapUi({ viewMode: 'BIRD_VIEW' });
+        (rideStore as unknown as { setMapUi?: (patch: { viewMode: string }) => void }).setMapUi?.({ viewMode: 'BIRD_VIEW' });
       }
     };
     checkLandscape();
