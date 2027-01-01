@@ -970,7 +970,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         Boolean(frame.averageSpeedZone?.isExceedingThreshold) ||
         Boolean(safetyAlert && safetyAlert.severity === 'CRITICAL');
 
-      const targetBearing =
+      const targetBearing = isOledSol ? map.getBearing() :
         mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading;
       const pad = getCameraPadding(
         containerRef.current,
@@ -987,6 +987,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
       const isDynamicZoomEnabled = mapUiRef.current.dynamicZoom !== false;
       const isBirdView = mapUiRef.current.viewMode === 'BIRD_VIEW';
+      const isOledSol = (mapUiRef.current.viewMode as string) === 'OLED_SOL';
 
       const speedShift =
         isDynamicZoomEnabled && isBirdView
@@ -1018,7 +1019,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         center: lngLat,
         bearing: targetBearing,
         pitch: dynamicPitch,
-        zoom: Math.max(12, Math.min(19.6, baseCam.zoom + zoomOffset + speedShift + eventZoomBoost)),
+        zoom: Math.max(12, Math.min(19.6, baseCam.zoom + zoomOffset + (typeof speedShiftOledSafe === 'number' ? speedShiftOledSafe : speedShift) + eventZoomBoost)),
         padding: pad,
         duration: 850,
         easing: (t) => t,
@@ -1046,6 +1047,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     if (!map) return;
 
     applyResolvedStyle(map);
+    window.requestAnimationFrame(() => map.resize());
 
     if (userFreePanRef.current) return;
 

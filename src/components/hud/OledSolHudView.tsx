@@ -211,7 +211,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   return (
     <div
       style={{ backgroundColor: bg, color: fg }}
-      className="relative z-20 h-full w-full grid grid-cols-[minmax(190px,28vw)_1fr_minmax(175px,24vw)] select-none overflow-hidden"
+      className="relative z-20 h-full w-full grid grid-cols-[minmax(170px,26vw)_1fr_206px] select-none overflow-hidden"
     >
       {/* Coluna 1: Distância gigante + Seta / Vias / Rotunda */}
       <button

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { intercomAudioEngine } from '../core/audio/IntercomAudioEngine';
 import { useTelemetrySelector } from '../hooks/useTelemetrySelector';
 import { rideStore, useRideStore } from '../store/rideStore';
@@ -27,6 +27,23 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const mapUi = useRideStore((s) => s.mapUi);
   const panelSide = mapUi.panelSide;
   const isOledSolMode = (mapUi.viewMode as string) === 'OLED_SOL';
+
+  // Se o aparelho for colocado na horizontal em modo OLED, regressa automaticamente para BIRD_VIEW
+  useEffect(() => {
+    if (!isOledSolMode) return;
+    const checkLandscape = () => {
+      if (window.innerWidth > window.innerHeight + 24) {
+        rideStore.setMapViewMode('BIRD_VIEW');
+      }
+    };
+    checkLandscape();
+    window.addEventListener('resize', checkLandscape);
+    window.addEventListener('orientationchange', checkLandscape);
+    return () => {
+      window.removeEventListener('resize', checkLandscape);
+      window.removeEventListener('orientationchange', checkLandscape);
+    };
+  }, [isOledSolMode]);
 
   const weather = useRideStore(
     (s) =>
