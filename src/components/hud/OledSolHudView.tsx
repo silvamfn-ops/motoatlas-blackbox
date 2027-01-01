@@ -211,14 +211,14 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   return (
     <div
       style={{ backgroundColor: bg, color: fg }}
-      className="relative z-20 h-full w-full grid grid-cols-1 landscape:grid-cols-[minmax(165px,26vw)_1fr_224px] select-none overflow-hidden"
+      className="relative z-20 h-full w-full grid grid-rows-[auto_1fr_auto] landscape:grid-rows-1 landscape:grid-cols-[minmax(165px,26vw)_1fr_224px] select-none overflow-hidden"
     >
       {/* Coluna 1: Distância gigante + Seta / Vias / Rotunda */}
       <button
         type="button"
         onClick={onRepeatVoice}
         style={{ borderColor: dividerColor }}
-        className="flex flex-col justify-between px-4 pt-14 pb-3 landscape:h-full landscape:pb-4 landscape:border-r text-left active:opacity-80 transition-opacity min-w-0"
+        className="flex flex-row landscape:flex-col items-center landscape:items-stretch justify-between gap-3 px-4 pt-16 pb-2 landscape:pt-14 landscape:pb-4 landscape:h-full landscape:border-r text-left active:opacity-80 transition-opacity min-w-0"
       >
         <div className="tabular-nums leading-none">
           {isOffRoute ? (

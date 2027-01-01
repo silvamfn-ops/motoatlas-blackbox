@@ -28,6 +28,32 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const panelSide = mapUi.panelSide;
   const isOledSolMode = (mapUi.viewMode as string) === 'OLED_SOL';
 
+  // Se o aparelho estiver ou for colocado na horizontal em modo OLED, regressa automaticamente para BIRD_VIEW
+  useEffect(() => {
+    if (!isOledSolMode) return;
+    const checkLandscape = () => {
+      const isLandscapeBySize = window.innerWidth > window.innerHeight + 12;
+      const isLandscapeByMedia =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(orientation: landscape)').matches;
+      if (isLandscapeBySize || isLandscapeByMedia) {
+        rideStore.updateMapUi({ viewMode: 'BIRD_VIEW' });
+      }
+    };
+    checkLandscape();
+    const timer = window.setTimeout(checkLandscape, 120);
+    window.addEventListener('resize', checkLandscape);
+    window.addEventListener('orientationchange', checkLandscape);
+    const screenOrientation = window.screen?.orientation;
+    screenOrientation?.addEventListener?.('change', checkLandscape);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', checkLandscape);
+      window.removeEventListener('orientationchange', checkLandscape);
+      screenOrientation?.removeEventListener?.('change', checkLandscape);
+    };
+  }, [isOledSolMode]);
+
   // Força atualização única do Service Worker / cache do bundle nesta revisão
   useEffect(() => {
     const BUILD_TAG = 'motoatlas_build_v4_oled_fix_1';
