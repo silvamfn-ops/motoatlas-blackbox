@@ -60,7 +60,8 @@ export const PoiPickerSheet: React.FC<PoiPickerSheetProps> = ({
   }, [items, brandFilter, onlyOpen24h, sortMode]);
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 max-h-[62dvh] flex flex-col rounded-t-[26px] bg-[#0D131E]/98 border-t-2 border-x border-[#00E5FF]/65 shadow-[0_-14px_40px_rgba(0,0,0,0.94)] text-white pointer-events-auto">
+    <div style={{ backgroundColor: '#0D131E', paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
+      className="fixed inset-x-0 bottom-0 z-50 max-h-[64dvh] flex flex-col rounded-t-[26px] bg-[#0D131E] border-t-2 border-x border-[#00E5FF]/75 shadow-[0_-16px_44px_rgba(0,0,0,0.98)] text-white pointer-events-auto landscape:max-w-md landscape:left-auto landscape:right-3 landscape:bottom-2 landscape:rounded-2xl landscape:border">
       {/* Cabeçalho */}
       <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-slate-800/90 shrink-0">
         <div className="flex items-center gap-2 min-w-0">

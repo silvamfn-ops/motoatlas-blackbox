@@ -449,7 +449,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
       )}
 
       {/* ESTADO 1: PAINEL COLAPSADO / PRÉ-VISUALIZAÇÃO COMPACTA */}
-      {!isExpanded && (
+      {!isExpanded && !poiPickerCategory && (
         <aside
           className={`relative z-10 h-full w-full flex flex-col justify-end pointer-events-none px-2 sm:px-3 landscape:px-0 landscape:w-[315px] landscape:py-1.5 ${
             isLeftSide
