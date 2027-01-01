@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { ActiveRouteData, MapColorScheme, MapViewMode, RoutePreference } from '../../types/state';
+import { formatPoiDistance, MapPoiItem } from '../../services/poiMapSearchService';
 import {
   ensureRegionRegisteredInProtocol,
   getSharedPmtilesProtocol,
@@ -17,6 +18,9 @@ interface TacticalMapViewProps {
   alternativeRoutes?: ActiveRouteData[];
   onSelectAlternativeRoute?: (route: ActiveRouteData) => void;
   interactiveTouchSelect?: boolean;
+  poiPins?: MapPoiItem[];
+  selectedPoiId?: string | null;
+  onSelectPoiPin?: (poi: MapPoiItem) => void;
 }
 
 type MapSourceTier = 'OFFLINE_PMTILES' | 'ONLINE_VECTOR' | 'ONLINE_RASTER_FALLBACK';
@@ -406,11 +410,17 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   alternativeRoutes = [],
   onSelectAlternativeRoute,
   interactiveTouchSelect = false,
+  poiPins = [],
+  selectedPoiId = null,
+  onSelectPoiPin,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const pinMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const poiMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const onSelectPoiPinRef = useRef(onSelectPoiPin);
+  onSelectPoiPinRef.current = onSelectPoiPin;
 
   const styleSignatureRef = useRef<string>('');
   const offlineUrlRef = useRef<string | null>(null);
@@ -974,6 +984,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       map.off('touchstart', handleUserPanStart);
       map.off('wheel', handleUserPanStart);
       unsub();
+      poiMarkersRef.current.forEach((m) => m.remove());
+      poiMarkersRef.current = [];
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
@@ -1088,6 +1100,96 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       map.once('style.load', renderRoutes);
     }
   }, [routeToDraw, alternativeRoutes, activeRoute]);
+
+  // PINs georreferenciados de POIs (Combustível, Parques, Oficinas) no mapa
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    poiMarkersRef.current.forEach((m) => m.remove());
+    poiMarkersRef.current = [];
+
+    if (!poiPins || poiPins.length === 0) return;
+
+    const bounds = new maplibregl.LngLatBounds();
+    const latest = telemetryBus.getLatest();
+    if (Math.abs(latest.lat) > 0.001 || Math.abs(latest.lon) > 0.001) {
+      bounds.extend([latest.lon, latest.lat]);
+    }
+
+    poiPins.forEach((poi) => {
+      const isSelected = selectedPoiId === poi.id;
+      const iconEmoji =
+        poi.poiCategory === 'FUEL'
+          ? '⛽'
+          : poi.poiCategory === 'PARKING'
+          ? '🅿️'
+          : '🔧';
+
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.setAttribute('aria-label', `${poi.name} (${formatPoiDistance(poi.distanceMeters)})`);
+      el.style.cssText = `
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 9999px;
+        border: 2px solid ${isSelected ? '#FFFFFF' : '#F59E0B'};
+        background: ${isSelected ? '#00E5FF' : '#0D131E'};
+        color: ${isSelected ? '#0A0E14' : '#FFFFFF'};
+        font-size: 11px;
+        font-weight: 900;
+        line-height: 1.1;
+        white-space: nowrap;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.72);
+        cursor: pointer;
+        transform: ${isSelected ? 'scale(1.12)' : 'scale(1)'};
+        z-index: ${isSelected ? '20' : '10'};
+      `;
+      el.innerHTML = `<span>${iconEmoji}</span><span>${formatPoiDistance(poi.distanceMeters)}</span>`;
+
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSelectPoiPinRef.current?.(poi);
+      });
+
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([poi.lon, poi.lat])
+        .addTo(map);
+
+      poiMarkersRef.current.push(marker);
+      bounds.extend([poi.lon, poi.lat]);
+    });
+
+    const selectedPoi = poiPins.find((p) => p.id === selectedPoiId);
+    if (selectedPoi) {
+      userFreePanRef.current = true;
+      programmaticMoveRef.current = true;
+      map.easeTo({
+        center: [selectedPoi.lon, selectedPoi.lat],
+        zoom: Math.max(map.getZoom(), 14.5),
+        padding: { top: 70, bottom: 320, left: 24, right: 24 },
+        duration: 450,
+      });
+      window.setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, 550);
+    } else if (!bounds.isEmpty()) {
+      userFreePanRef.current = true;
+      programmaticMoveRef.current = true;
+      map.fitBounds(bounds, {
+        padding: { top: 76, bottom: 330, left: 32, right: 32 },
+        maxZoom: 14.2,
+        pitch: 0,
+        bearing: 0,
+        duration: 550,
+      });
+      window.setTimeout(() => {
+        programmaticMoveRef.current = false;
+      }, 650);
+    }
+  }, [poiPins, selectedPoiId]);
 
   // Pin de ponto tocado no mapa
   useEffect(() => {
