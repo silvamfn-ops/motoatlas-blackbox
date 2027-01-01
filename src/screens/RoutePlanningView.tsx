@@ -115,7 +115,7 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
       );
       setRoutesByPref(allRoutes);
       setPreviewRoute(primaryRoute);
-      if (!displayLabel) {
+      if (!displayLabel || displayLabel.includes('Próximo')) {
         setSelectedLabel(primaryRoute.destinationLabel);
       }
       rideStore.addRecent({

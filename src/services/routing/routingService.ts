@@ -1,3 +1,4 @@
+import { detectPoiCategoryFromQuery, searchNearbyMapPois } from '../poiMapSearchService';
 import {
   ActiveRouteData,
   ManeuverStep,
@@ -393,7 +394,30 @@ export async function calculateAllRoutePreferences(
   routesByPref: Partial<Record<RoutePreference, ActiveRouteData>>;
   primaryRoute: ActiveRouteData;
 }> {
-  const { destCoord, destLabel } = await resolveDestination(destinationQuery);
+  const poiCategory = detectPoiCategoryFromQuery(destinationQuery);
+  let destCoord: RouteCoordinate;
+  let destLabel: string;
+  if (poiCategory) {
+    const pois = await searchNearbyMapPois({
+      category: poiCategory,
+      lat: origin.lat,
+      lon: origin.lon,
+      radiusMeters: 15000,
+    });
+    const nearest = pois[0];
+    if (nearest) {
+      destCoord = { lat: nearest.lat, lon: nearest.lon };
+      destLabel = nearest.name;
+    } else {
+      const resolved = await resolveDestination(destinationQuery);
+      destCoord = resolved.destCoord;
+      destLabel = resolved.destLabel;
+    }
+  } else {
+    const resolved = await resolveDestination(destinationQuery);
+    destCoord = resolved.destCoord;
+    destLabel = resolved.destLabel;
+  }
   const prefs: RoutePreference[] = ['RAPIDO', 'SEM_PORTAGENS', 'NACIONAIS', 'TOURING'];
 
   const valhallaResults = await Promise.all(
