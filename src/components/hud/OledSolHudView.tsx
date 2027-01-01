@@ -211,18 +211,18 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   return (
     <div
       style={{ backgroundColor: bg, color: fg }}
-      className="relative z-20 h-full w-full grid grid-cols-[minmax(156px,26vw)_1fr_214px] sm:grid-cols-[minmax(170px,26vw)_1fr_230px] select-none overflow-hidden"
+      className="relative z-20 h-full w-full grid grid-cols-1 landscape:grid-cols-[minmax(165px,26vw)_1fr_224px] select-none overflow-hidden"
     >
       {/* Coluna 1: Distância gigante + Seta / Vias / Rotunda */}
       <button
         type="button"
         onClick={onRepeatVoice}
         style={{ borderColor: dividerColor }}
-        className="h-full flex flex-col justify-between px-4 pt-14 pb-4 border-r text-left active:opacity-80 transition-opacity min-w-0"
+        className="flex flex-col justify-between px-4 pt-14 pb-3 landscape:h-full landscape:pb-4 landscape:border-r text-left active:opacity-80 transition-opacity min-w-0"
       >
         <div className="tabular-nums leading-none">
           {isOffRoute ? (
-            <div className="text-2xl sm:text-3xl font-black uppercase text-amber-400">
+            <div className="text-base sm:text-3xl font-black uppercase text-amber-400 truncate">
               FORA DE ROTA
             </div>
           ) : isJoiningRoute ? (
@@ -314,22 +314,13 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       {/* Coluna 2: Mapa central a preencher toda a altura (sem molduras/barras azuis) */}
       <div
         style={{ borderColor: dividerColor }}
-        className="relative h-full w-full border-r overflow-hidden min-w-0"
+        className="relative flex-1 min-h-[220px] landscape:h-full w-full landscape:border-r overflow-hidden min-w-0"
       >
         {mapSlot ? (
           <div className="absolute inset-0 h-full w-full pointer-events-none">{mapSlot}</div>
         ) : null}
 
-        {/* Eixo discreto de progresso/radar na margem direita do mapa */}
-        <div className="pointer-events-none absolute right-2.5 top-14 bottom-12 w-1.5 rounded-full bg-white/15 overflow-hidden">
-          <div
-            style={{
-              height: `${Math.round(progressRatio * 100)}%`,
-              backgroundColor: radar ? '#FF2A4B' : '#00E5FF',
-            }}
-            className="absolute bottom-0 inset-x-0 rounded-full"
-          />
-        </div>
+
 
         {/* Etiqueta da estrada atual em baixo ao centro */}
         <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/75 border border-white/15 text-xs font-black tracking-widest uppercase text-white whitespace-nowrap">
@@ -338,7 +329,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       </div>
 
       {/* Coluna 3: Velocidade, Sinal de Limite, Radar/Trânsito e ETA */}
-      <div className="h-full flex flex-col justify-between px-4 pt-14 pb-4 min-w-0">
+      <div className="flex flex-col justify-between px-4 pt-3 landscape:pt-14 pb-4 landscape:h-full min-w-0">
         <div className="flex items-start justify-between gap-2 tabular-nums">
           <div className="flex flex-col leading-none">
             <span

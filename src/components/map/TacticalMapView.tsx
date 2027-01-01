@@ -389,13 +389,14 @@ function getCameraPadding(
   const isLandscape = width > height;
 
   if (isOledSol) {
-    const bottomPad = 56;
+    const sidePad = Math.max(6, Math.min(24, Math.round(width * 0.04)));
+    const bottomPad = Math.max(36, Math.round(height * 0.12));
     const targetCursorY = Math.round(height * 0.76);
     const topPad = Math.max(
-      72,
-      Math.min(Math.round(height * 0.72), 2 * targetCursorY - height + bottomPad)
+      48,
+      Math.min(Math.round(height * 0.65), 2 * targetCursorY - height + bottomPad)
     );
-    return { top: topPad, bottom: bottomPad, left: 10, right: 10 };
+    return { top: topPad, bottom: bottomPad, left: sidePad, right: sidePad };
   }
 
   // Na fórmula do MapLibre GL, o centro (cursor da mota) é colocado em:
