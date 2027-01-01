@@ -211,7 +211,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   return (
     <div
       style={{ backgroundColor: bg, color: fg }}
-      className="relative z-20 h-full w-full grid grid-cols-[minmax(170px,26vw)_1fr_206px] select-none overflow-hidden"
+      className="relative z-20 h-full w-full grid grid-cols-[minmax(156px,26vw)_1fr_214px] sm:grid-cols-[minmax(170px,26vw)_1fr_230px] select-none overflow-hidden"
     >
       {/* Coluna 1: Distância gigante + Seta / Vias / Rotunda */}
       <button
@@ -317,7 +317,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
         className="relative h-full w-full border-r overflow-hidden min-w-0"
       >
         {mapSlot ? (
-          <div className="absolute inset-0">{mapSlot}</div>
+          <div className="absolute inset-0 h-full w-full pointer-events-none">{mapSlot}</div>
         ) : null}
 
         {/* Eixo discreto de progresso/radar na margem direita do mapa */}

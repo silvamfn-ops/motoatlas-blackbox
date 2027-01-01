@@ -381,11 +381,22 @@ function getCameraPadding(
   container: HTMLElement | null,
   panelSide: PanelSide,
   _orientation: 'MARCHA' | 'NORTE',
-  isActiveRide = true
+  isActiveRide = true,
+  isOledSol = false
 ): { top: number; bottom: number; left: number; right: number } {
   const width = container?.clientWidth || window.innerWidth;
   const height = container?.clientHeight || window.innerHeight;
   const isLandscape = width > height;
+
+  if (isOledSol) {
+    const bottomPad = 56;
+    const targetCursorY = Math.round(height * 0.76);
+    const topPad = Math.max(
+      72,
+      Math.min(Math.round(height * 0.72), 2 * targetCursorY - height + bottomPad)
+    );
+    return { top: topPad, bottom: bottomPad, left: 10, right: 10 };
+  }
 
   // Na fórmula do MapLibre GL, o centro (cursor da mota) é colocado em:
   // Y_cursor = top + (height - top - bottom) / 2 = (height + top - bottom) / 2.
@@ -460,6 +471,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const userFreePanRef = useRef(false);
   const initialCenteredOnFixRef = useRef(false);
   const programmaticMoveRef = useRef(false);
+  const oledLockedBearingRef = useRef<number | null>(null);
   const lastCameraApplyRef = useRef(0);
   routeRef.current = routeToDraw;
 
@@ -688,7 +700,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       containerRef.current,
       mapUiRef.current.panelSide,
       mapUiRef.current.orientation,
-      rideStore.getState().screen === 'ACTIVE_RIDE'
+      rideStore.getState().screen === 'ACTIVE_RIDE',
+      (mapUiRef.current.viewMode as string) === 'OLED_SOL'
     );
 
     const map = new maplibregl.Map({
@@ -708,6 +721,16 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     });
 
     map.setPadding(initialPadding);
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && containerRef.current
+        ? new ResizeObserver(() => {
+            map.resize();
+          })
+        : null;
+    if (resizeObserver && containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
 
     const el = document.createElement('div');
     el.innerHTML = `
@@ -893,6 +916,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
 
     const handleUserPanStart = (evt?: { originalEvent?: unknown }) => {
       if (programmaticMoveRef.current) return;
+      if ((mapUiRef.current.viewMode as string) === 'OLED_SOL') return;
       if (evt && evt.originalEvent) {
         userFreePanRef.current = true;
       }
@@ -929,7 +953,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         updateJoiningLine(mapRef.current, frame);
       }
 
-      if (userFreePanRef.current) return;
+      userFreePanRef.current = false;
       if (rideStore.getState().screen !== 'ACTIVE_RIDE') {
         if (!initialCenteredOnFixRef.current && (frame.gpsAccuracyM ?? 99) < 80) {
           initialCenteredOnFixRef.current = true;
@@ -971,13 +995,23 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         Boolean(safetyAlert && safetyAlert.severity === 'CRITICAL');
 
       const isOledSol = (mapUiRef.current.viewMode as string) === 'OLED_SOL';
-      const targetBearing = isOledSol ? map.getBearing() :
-        mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading;
+      if (isOledSol && oledLockedBearingRef.current === null) {
+        oledLockedBearingRef.current =
+          mapUiRef.current.orientation === 'NORTE' ? 0 : frame.heading || map.getBearing();
+      } else if (!isOledSol) {
+        oledLockedBearingRef.current = null;
+      }
+      const targetBearing = isOledSol
+        ? (oledLockedBearingRef.current ?? 0)
+        : mapUiRef.current.orientation === 'NORTE'
+        ? 0
+        : frame.heading;
       const pad = getCameraPadding(
         containerRef.current,
         mapUiRef.current.panelSide,
         mapUiRef.current.orientation,
-        true
+        true,
+        isOledSol
       );
 
       const baseCam = getCameraForViewMode(mapUiRef.current.viewMode);
@@ -1019,7 +1053,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         center: lngLat,
         bearing: targetBearing,
         pitch: dynamicPitch,
-        zoom: Math.max(12, Math.min(19.6, baseCam.zoom + zoomOffset + (isOledSol ? 0 : speedShift) + eventZoomBoost)),
+        zoom: isOledSol ? baseCam.zoom : Math.max(12, Math.min(19.6, baseCam.zoom + zoomOffset + speedShift + eventZoomBoost)),
         padding: pad,
         duration: 850,
         easing: (t) => t,
@@ -1027,6 +1061,7 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     }, 300);
 
     return () => {
+      resizeObserver?.disconnect();
       window.removeEventListener('motoatlas:pmtiles-changed', onPmtilesChanged);
       map.off('dragstart', handleUserPanStart);
       map.off('touchstart', handleUserPanStart);
@@ -1047,21 +1082,32 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     if (!map) return;
 
     applyResolvedStyle(map);
+    map.resize();
     window.requestAnimationFrame(() => map.resize());
+    const resizeTimer1 = window.setTimeout(() => map.resize(), 120);
+    const resizeTimer2 = window.setTimeout(() => map.resize(), 360);
 
-    if (userFreePanRef.current) return;
+    userFreePanRef.current = false;
+    const isOledSolNow = (mapUi.viewMode as string) === 'OLED_SOL';
+    const latest = telemetryBus.getLatest();
+    if (isOledSolNow) {
+      oledLockedBearingRef.current =
+        mapUi.orientation === 'NORTE' ? 0 : latest.heading || map.getBearing();
+    } else {
+      oledLockedBearingRef.current = null;
+    }
 
     const cam = getCameraForViewMode(mapUi.viewMode);
     const zoomOffset =
       typeof (mapUi as unknown as { zoomOffset?: number }).zoomOffset === 'number'
         ? (mapUi as unknown as { zoomOffset: number }).zoomOffset
         : 0;
-    const latest = telemetryBus.getLatest();
     const pad = getCameraPadding(
       containerRef.current,
       mapUi.panelSide,
       mapUi.orientation,
-      rideStore.getState().screen === 'ACTIVE_RIDE'
+      rideStore.getState().screen === 'ACTIVE_RIDE',
+      isOledSolNow
     );
 
     const isActiveRideNow = rideStore.getState().screen === 'ACTIVE_RIDE';
@@ -1079,14 +1125,24 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         : mapUi.viewMode === 'BIRD_VIEW'
         ? Math.min(44, cam.pitch)
         : 0,
-      zoom: Math.max(8, Math.min(19.5, cam.zoom + zoomOffset)),
-      bearing: mapUi.orientation === 'NORTE' ? 0 : latest.heading,
+      zoom: isOledSolNow ? cam.zoom : Math.max(8, Math.min(19.5, cam.zoom + zoomOffset)),
+      bearing: isOledSolNow
+        ? (oledLockedBearingRef.current ?? 0)
+        : mapUi.orientation === 'NORTE'
+        ? 0
+        : latest.heading,
       padding: pad,
       duration: 450,
     });
-    window.setTimeout(() => {
+    const moveTimer = window.setTimeout(() => {
       programmaticMoveRef.current = false;
     }, 570);
+
+    return () => {
+      window.clearTimeout(resizeTimer1);
+      window.clearTimeout(resizeTimer2);
+      window.clearTimeout(moveTimer);
+    };
   }, [mapUi]);
 
   // Botão "Recentrar na Mota" / Origem
@@ -1101,7 +1157,8 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
       containerRef.current,
       mapUi.panelSide,
       mapUi.orientation,
-      rideStore.getState().screen === 'ACTIVE_RIDE'
+      rideStore.getState().screen === 'ACTIVE_RIDE',
+      (mapUi.viewMode as string) === 'OLED_SOL'
     );
 
     const isBeforeNavigation = storeState.screen !== 'ACTIVE_RIDE';
