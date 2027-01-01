@@ -28,35 +28,35 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
   const panelSide = mapUi.panelSide;
   const isOledSolMode = (mapUi.viewMode as string) === 'OLED_SOL';
 
-  // Se o aparelho estiver ou for colocado na horizontal em modo OLED, regressa automaticamente para BIRD_VIEW
+  // Se o aparelho estiver ou for colocado na VERTICAL em modo OLED, regressa automaticamente para BIRD_VIEW
   useEffect(() => {
     if (!isOledSolMode) return;
-    const checkLandscape = () => {
-      const isLandscapeBySize = window.innerWidth > window.innerHeight + 12;
-      const isLandscapeByMedia =
+    const checkPortrait = () => {
+      const isPortraitBySize = window.innerHeight > window.innerWidth + 12;
+      const isPortraitByMedia =
         typeof window.matchMedia === 'function' &&
-        window.matchMedia('(orientation: landscape)').matches;
-      if (isLandscapeBySize || isLandscapeByMedia) {
+        window.matchMedia('(orientation: portrait)').matches;
+      if (isPortraitBySize || isPortraitByMedia) {
         rideStore.updateMapUi({ viewMode: 'BIRD_VIEW' });
       }
     };
-    checkLandscape();
-    const timer = window.setTimeout(checkLandscape, 120);
-    window.addEventListener('resize', checkLandscape);
-    window.addEventListener('orientationchange', checkLandscape);
+    checkPortrait();
+    const timer = window.setTimeout(checkPortrait, 120);
+    window.addEventListener('resize', checkPortrait);
+    window.addEventListener('orientationchange', checkPortrait);
     const screenOrientation = window.screen?.orientation;
-    screenOrientation?.addEventListener?.('change', checkLandscape);
+    screenOrientation?.addEventListener?.('change', checkPortrait);
     return () => {
       window.clearTimeout(timer);
-      window.removeEventListener('resize', checkLandscape);
-      window.removeEventListener('orientationchange', checkLandscape);
-      screenOrientation?.removeEventListener?.('change', checkLandscape);
+      window.removeEventListener('resize', checkPortrait);
+      window.removeEventListener('orientationchange', checkPortrait);
+      screenOrientation?.removeEventListener?.('change', checkPortrait);
     };
   }, [isOledSolMode]);
 
   // Força atualização única do Service Worker / cache do bundle nesta revisão
   useEffect(() => {
-    const BUILD_TAG = 'motoatlas_build_v4_oled_fix_1';
+    const BUILD_TAG = 'motoatlas_build_v4_oled_landscape_2';
     try {
       if (localStorage.getItem('motoatlas_active_build') !== BUILD_TAG) {
         localStorage.setItem('motoatlas_active_build', BUILD_TAG);

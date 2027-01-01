@@ -211,14 +211,14 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
   return (
     <div
       style={{ backgroundColor: bg, color: fg }}
-      className="relative z-20 h-full w-full grid grid-rows-[auto_1fr_auto] landscape:grid-rows-1 landscape:grid-cols-[minmax(165px,26vw)_1fr_224px] select-none overflow-hidden"
+      className="relative z-20 h-full w-full grid grid-cols-[minmax(175px,26vw)_1fr_224px] select-none overflow-hidden"
     >
       {/* Coluna 1: Distância gigante + Seta / Vias / Rotunda */}
       <button
         type="button"
         onClick={onRepeatVoice}
         style={{ borderColor: dividerColor }}
-        className="flex flex-row landscape:flex-col items-center landscape:items-stretch justify-between gap-3 px-4 pt-16 pb-2 landscape:pt-14 landscape:pb-4 landscape:h-full landscape:border-r text-left active:opacity-80 transition-opacity min-w-0"
+        className="h-full flex flex-col justify-between px-4 pt-14 pb-4 border-r text-left active:opacity-80 transition-opacity min-w-0"
       >
         <div className="tabular-nums leading-none">
           {isOffRoute ? (
@@ -314,7 +314,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       {/* Coluna 2: Mapa central a preencher toda a altura (sem molduras/barras azuis) */}
       <div
         style={{ borderColor: dividerColor }}
-        className="relative flex-1 min-h-[220px] landscape:h-full w-full landscape:border-r overflow-hidden min-w-0"
+        className="relative h-full w-full border-r overflow-hidden min-w-0"
       >
         {mapSlot ? (
           <div className="absolute inset-0 h-full w-full pointer-events-none">{mapSlot}</div>
@@ -329,7 +329,7 @@ export const OledSolHudView: React.FC<OledSolHudViewProps> = ({
       </div>
 
       {/* Coluna 3: Velocidade, Sinal de Limite, Radar/Trânsito e ETA */}
-      <div className="flex flex-col justify-between px-4 pt-3 landscape:pt-14 pb-4 landscape:h-full min-w-0">
+      <div className="h-full flex flex-col justify-between px-4 pt-14 pb-4 min-w-0">
         <div className="flex items-start justify-between gap-2 tabular-nums">
           <div className="flex flex-col leading-none">
             <span
