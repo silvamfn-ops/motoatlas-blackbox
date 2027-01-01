@@ -419,8 +419,11 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const pinMarkerRef = useRef<maplibregl.Marker | null>(null);
   const poiMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const poiPinsRef = useRef<MapPoiItem[]>(poiPins);
+  poiPinsRef.current = poiPins;
   const onSelectPoiPinRef = useRef(onSelectPoiPin);
   onSelectPoiPinRef.current = onSelectPoiPin;
+  const lastPoiTapTsRef = useRef<number>(0);
 
   const styleSignatureRef = useRef<string>('');
   const offlineUrlRef = useRef<string | null>(null);
@@ -773,6 +776,28 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     });
 
     map.on('click', (e) => {
+      if (poiPinsRef.current && poiPinsRef.current.length > 0) {
+        // Se o toque caiu perto de algum PIN de POI ativo, seleciona esse POI diretamente
+        const tapPt = map.project(e.lngLat);
+        let closestPoi: MapPoiItem | null = null;
+        let closestDistPx = 34;
+        for (const p of poiPinsRef.current) {
+          const pPt = map.project([p.lon, p.lat]);
+          const distPx = Math.hypot(tapPt.x - pPt.x, tapPt.y - pPt.y);
+          if (distPx <= closestDistPx) {
+            closestDistPx = distPx;
+            closestPoi = p;
+          }
+        }
+        if (closestPoi) {
+          const now = Date.now();
+          if (now - lastPoiTapTsRef.current > 350) {
+            lastPoiTapTsRef.current = now;
+            onSelectPoiPinRef.current?.(closestPoi);
+          }
+          return;
+        }
+      }
       if (!interactiveTouchSelect) return;
       rideStore.setLastTouchedMapCoord({
         lat: Number(e.lngLat.lat.toFixed(5)),
@@ -1133,30 +1158,96 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        padding: 4px 9px;
+        min-height: 34px;
+        padding: 6px 11px;
         border-radius: 9999px;
         border: 2px solid ${isSelected ? '#FFFFFF' : '#F59E0B'};
         background: ${isSelected ? '#00E5FF' : '#0D131E'};
         color: ${isSelected ? '#0A0E14' : '#FFFFFF'};
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 900;
         line-height: 1.1;
         white-space: nowrap;
-        box-shadow: 0 4px 14px rgba(0,0,0,0.72);
+        box-shadow: 0 4px 14px rgba(0,0,0,0.78);
         cursor: pointer;
+        pointer-events: auto;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
         transform: ${isSelected ? 'scale(1.12)' : 'scale(1)'};
-        z-index: ${isSelected ? '20' : '10'};
+        z-index: ${isSelected ? '25' : '15'};
       `;
       el.innerHTML = `<span>${iconEmoji}</span><span>${formatPoiDistance(poi.distanceMeters)}</span>`;
 
-      el.addEventListener('click', (ev) => {
+      const triggerSelect = (ev: Event) => {
         ev.stopPropagation();
+        if (ev.cancelable) ev.preventDefault();
+        const now = Date.now();
+        if (now - lastPoiTapTsRef.current < 350) return;
+        lastPoiTapTsRef.current = now;
         onSelectPoiPinRef.current?.(poi);
-      });
+      };
+
+      let downX = 0;
+      let downY = 0;
+      let moved = false;
+
+      const onPointerDown = (ev: PointerEvent) => {
+        ev.stopPropagation();
+        downX = ev.clientX;
+        downY = ev.clientY;
+        moved = false;
+      };
+      const onPointerMove = (ev: PointerEvent) => {
+        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 14) {
+          moved = true;
+        }
+      };
+      const onPointerUp = (ev: PointerEvent) => {
+        ev.stopPropagation();
+        if (moved) return;
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        triggerSelect(ev);
+      };
+
+      let touchStartX = 0;
+      let touchStartY = 0;
+      const onTouchStart = (ev: TouchEvent) => {
+        ev.stopPropagation();
+        const t = ev.touches[0];
+        if (t) {
+          touchStartX = t.clientX;
+          touchStartY = t.clientY;
+        }
+      };
+      const onTouchEnd = (ev: TouchEvent) => {
+        ev.stopPropagation();
+        const t = ev.changedTouches[0];
+        if (t && Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 14) {
+          return;
+        }
+        // No Android Chrome, evitar preventDefault no touchend para não bloquear o ciclo nativo
+        const now = Date.now();
+        if (now - lastPoiTapTsRef.current < 350) return;
+        lastPoiTapTsRef.current = now;
+        onSelectPoiPinRef.current?.(poi);
+      };
+
+      el.addEventListener('pointerdown', onPointerDown);
+      el.addEventListener('pointermove', onPointerMove);
+      el.addEventListener('pointerup', onPointerUp);
+      el.addEventListener('touchstart', onTouchStart, { passive: true });
+      el.addEventListener('touchend', onTouchEnd, { passive: true });
+      el.addEventListener('click', triggerSelect);
 
       const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
         .setLngLat([poi.lon, poi.lat])
         .addTo(map);
+      const markerRoot = marker.getElement();
+      if (markerRoot) {
+        markerRoot.style.zIndex = isSelected ? '30' : '20';
+        markerRoot.style.pointerEvents = 'auto';
+        markerRoot.style.touchAction = 'manipulation';
+      }
 
       poiMarkersRef.current.push(marker);
       bounds.extend([poi.lon, poi.lat]);
