@@ -195,9 +195,22 @@ class TelemetryBus {
     return this.latestFrame;
   }
 
-  public subscribe(listener: TelemetryListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  public subscribe(listener: TelemetryListener, throttleMs = 0): () => void {
+    if (throttleMs <= 0) {
+      this.listeners.add(listener);
+      return () => this.listeners.delete(listener);
+    }
+
+    let lastCall = 0;
+    const throttled: TelemetryListener = (frame) => {
+      const now = Date.now();
+      if (now - lastCall >= throttleMs) {
+        lastCall = now;
+        listener(frame);
+      }
+    };
+    this.listeners.add(throttled);
+    return () => this.listeners.delete(throttled);
   }
 }
 
