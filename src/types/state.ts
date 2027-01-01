@@ -99,7 +99,10 @@ export interface TelemetryFrame {
   isJoiningRoute?: boolean;
   offRouteDistanceM: number;
   currentRoadName: string;
+  roadClass?: string | null;
   currentSpeedLimitKmh: number | null;
+  speedLimitSource?: 'RADAR' | 'OSM_GPS' | 'ROAD_CLASS' | 'FALLBACK_URBAN' | null;
+  isRoadNameStale?: boolean;
   activeRadarWarning: RadarWarningState | null;
   averageSpeedZone: AverageSpeedZoneState | null;
   continuousRidingMinutes: number;

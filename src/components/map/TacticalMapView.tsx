@@ -871,6 +871,42 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
     syncOfflineSource(initial.lat, initial.lon);
 
     const onPmtilesChanged = () => {
+      if (rideStore.getState().rideMode === 'FREE_RIDE') {
+        try {
+          const anchorPt = map.project([
+            frame.snappedLon || frame.lon,
+            frame.snappedLat || frame.lat,
+          ]);
+          const box: [maplibregl.PointLike, maplibregl.PointLike] = [
+            [anchorPt.x - 48, anchorPt.y - 48],
+            [anchorPt.x + 48, anchorPt.y + 48],
+          ];
+          const feats = map.queryRenderedFeatures(box);
+          const roadFeat = feats.find((ft) => {
+            const p = ft.properties || {};
+            const n = p.name || p.name_pt || p.ref || p.street;
+            return typeof n === 'string' && n.trim().length > 1;
+          });
+          if (roadFeat && roadFeat.properties) {
+            const p = roadFeat.properties as Record<string, unknown>;
+            const foundName = String(p.name || p.name_pt || p.ref || p.street || '').trim();
+            const foundClass =
+              typeof p.class === 'string'
+                ? p.class
+                : typeof p.highway === 'string'
+                ? p.highway
+                : undefined;
+            if (foundName && foundName !== frame.currentRoadName) {
+              telemetryBus.publish({
+                currentRoadName: foundName,
+                roadClass: foundClass ?? null,
+              });
+            }
+          }
+        } catch {
+          // Ignorar falhas em camadas não carregadas
+        }
+      }
       const latest = telemetryBus.getLatest();
       syncOfflineSource(latest.snappedLat || latest.lat, latest.snappedLon || latest.lon);
     };

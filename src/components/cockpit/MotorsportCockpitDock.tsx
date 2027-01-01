@@ -22,13 +22,14 @@ export const MotorsportCockpitDock: React.FC<MotorsportCockpitDockProps> = ({
   const currentRoad = useTelemetrySelector((f) => f.currentRoadName, 500);
   const radar = useTelemetrySelector((f) => f.activeRadarWarning, 250);
   const roadLimit = useTelemetrySelector((f) => f.currentSpeedLimitKmh, 500);
+  const limitSource = useTelemetrySelector((f) => f.speedLimitSource, 500);
 
   const effectiveLimit: number | null =
     typeof radar?.speedLimitKmh === 'number' && radar.speedLimitKmh > 0
       ? radar.speedLimitKmh
       : typeof roadLimit === 'number' && roadLimit > 0
       ? roadLimit
-      : null;
+      : 50;
   const isOverLimit =
     effectiveLimit !== null && speedKmh > effectiveLimit + 3;
 

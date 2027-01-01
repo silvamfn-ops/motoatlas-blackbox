@@ -14,7 +14,7 @@ export const FreeRideHudBanner: React.FC<FreeRideHudBannerProps> = ({
   const displayRoad =
     currentRoadName && currentRoadName.trim().length > 0
       ? currentRoadName.trim()
-      : 'A localizar via atual...';
+      : 'Via sem nome registado';
 
   return (
     <div
