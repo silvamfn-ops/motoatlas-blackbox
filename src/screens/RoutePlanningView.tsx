@@ -12,6 +12,12 @@ import { TacticalMapView } from '../components/map/TacticalMapView';
 import { calculateAllRoutePreferences } from '../services/routing/routingService';
 import { telemetryBus } from '../store/telemetryBus';
 import { MapQuickControls } from '../components/map/MapQuickControls';
+import { PoiPickerSheet } from '../components/planning/PoiPickerSheet';
+import {
+  MapPoiCategory,
+  MapPoiItem,
+  searchNearbyMapPois,
+} from '../services/poiMapSearchService';
 
 interface RoutePlanningViewProps {
   onCalculateDeterministicRoute: (
@@ -49,6 +55,9 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   const [isFavoritesManagerOpen, setIsFavoritesManagerOpen] = useState(false);
   const [isCompactRoutePreview, setIsCompactRoutePreview] = useState(false);
   const [isMapMenuOpen, setIsMapMenuOpen] = useState(false);
+  const [poiPickerCategory, setPoiPickerCategory] = useState<MapPoiCategory | null>(null);
+  const [poiItems, setPoiItems] = useState<MapPoiItem[]>([]);
+  const [isLoadingPois, setIsLoadingPois] = useState(false);
   const [isPortraitSheetMinimized, setIsPortraitSheetMinimized] = useState(false);
 
   const [destination, setDestination] = useState('');
@@ -214,7 +223,46 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   };
 
   const handlePoiQuickSearch = (label: string, query: string) => {
-    void runRouteCalculation(query, label, undefined, true);
+    const category: MapPoiCategory = query.toLowerCase().includes('estacion') || query.toLowerCase().includes('parque')
+      ? 'PARKING'
+      : query.toLowerCase().includes('oficina')
+      ? 'MOTORCYCLE_SERVICE'
+      : 'FUEL';
+
+    const latest = telemetryBus.getLatest();
+    const hasGps = Math.abs(latest.lat) > 0.001 || Math.abs(latest.lon) > 0.001;
+    const origin = hasGps
+      ? { lat: latest.lat, lon: latest.lon }
+      : { lat: 37.7167, lon: -8.7833 };
+
+    setPoiPickerCategory(category);
+    setPoiItems([]);
+    setIsLoadingPois(true);
+    setIsExpanded(false);
+    setErrorMsg(null);
+
+    void searchNearbyMapPois({
+      category,
+      lat: origin.lat,
+      lon: origin.lon,
+      radiusMeters: 15000,
+    })
+      .then((results) => {
+        setPoiItems(results);
+      })
+      .catch(() => {
+        void runRouteCalculation(query, label, undefined, true);
+        setPoiPickerCategory(null);
+      })
+      .finally(() => {
+        setIsLoadingPois(false);
+      });
+  };
+
+  const handleSelectPoiFromSheet = (poi: MapPoiItem) => {
+    setPoiPickerCategory(null);
+    const coordQuery = `${poi.lat.toFixed(6)}, ${poi.lon.toFixed(6)}`;
+    void runRouteCalculation(coordQuery, poi.name, undefined, true);
   };
 
   const isCurrentFavorite = favorites.some(
@@ -378,6 +426,16 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
           interactiveTouchSelect={true}
         />
       </div>
+
+      {poiPickerCategory && (
+        <PoiPickerSheet
+          category={poiPickerCategory}
+          items={poiItems}
+          isLoading={isLoadingPois}
+          onSelectPoi={handleSelectPoiFromSheet}
+          onClose={() => setPoiPickerCategory(null)}
+        />
+      )}
 
       {/* Controlos Superiores e Laterais do Mapa */}
       {!isExpanded && (

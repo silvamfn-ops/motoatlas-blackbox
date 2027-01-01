@@ -1,7 +1,7 @@
 /**
  * MotoAtlas v4 — Pesquisa de Pontos de Interesse (POI) por proximidade
  * Baseado no serviço validado da v3 (Overpass API + fallback local)
- * sem dependência de tipos externos que possam quebrar o tsc.
+ * com suporte a lista interativa de escolha para o utilizador.
  */
 
 export type MapPoiCategory = 'FUEL' | 'PARKING' | 'MOTORCYCLE_SERVICE';
@@ -15,6 +15,9 @@ export interface MapPoiItem {
   poiCategory: MapPoiCategory;
   distanceMeters: number;
   brandOrOperator?: string;
+  openingHours?: string;
+  address?: string;
+  fuelSummary?: string;
 }
 
 function haversineMeters(
@@ -36,18 +39,45 @@ function haversineMeters(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export function formatPoiDistance(meters: number): string {
+  if (!Number.isFinite(meters) || meters <= 0) return '0 m';
+  if (meters < 1000) return `${Math.round(meters / 10) * 10} m`;
+  return `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
+}
+
 export function detectPoiCategoryFromQuery(query: string): MapPoiCategory | null {
   const q = query.toLowerCase();
-  if (q.includes('combust') || q.includes('fuel') || q.includes('gasolina') || q.includes('gasóleo') || q.includes('posto')) {
+  if (
+    q.includes('combust') ||
+    q.includes('fuel') ||
+    q.includes('gasolina') ||
+    q.includes('gasóleo') ||
+    q.includes('posto')
+  ) {
     return 'FUEL';
   }
   if (q.includes('estacion') || q.includes('parque') || q.includes('parking')) {
     return 'PARKING';
   }
-  if (q.includes('oficina') || q.includes('mecân') || q.includes('mecan') || q.includes('pneus') || q.includes('repair')) {
+  if (
+    q.includes('oficina') ||
+    q.includes('mecân') ||
+    q.includes('mecan') ||
+    q.includes('pneus') ||
+    q.includes('repair')
+  ) {
     return 'MOTORCYCLE_SERVICE';
   }
   return null;
+}
+
+function buildFuelSummary(tags: Record<string, string>): string | undefined {
+  const fuels: string[] = [];
+  if (tags['fuel:octane_95'] === 'yes') fuels.push('95');
+  if (tags['fuel:octane_98'] === 'yes') fuels.push('98');
+  if (tags['fuel:diesel'] === 'yes' || tags['fuel:HGV_diesel'] === 'yes') fuels.push('Gasóleo');
+  if (tags['fuel:lpg'] === 'yes') fuels.push('GPL');
+  return fuels.length > 0 ? fuels.join(' · ') : undefined;
 }
 
 export async function searchNearbyMapPois(params: {
@@ -56,7 +86,7 @@ export async function searchNearbyMapPois(params: {
   lon: number;
   radiusMeters?: number;
 }): Promise<MapPoiItem[]> {
-  const { category, lat, lon, radiusMeters = 8000 } = params;
+  const { category, lat, lon, radiusMeters = 15000 } = params;
 
   let filterClause = `node["amenity"="fuel"](around:${radiusMeters},${lat},${lon});way["amenity"="fuel"](around:${radiusMeters},${lat},${lon});`;
   if (category === 'PARKING') {
@@ -65,7 +95,7 @@ export async function searchNearbyMapPois(params: {
     filterClause = `node["shop"="motorcycle"](around:${radiusMeters},${lat},${lon});way["shop"="motorcycle"](around:${radiusMeters},${lat},${lon});node["craft"="motorcycle_repair"](around:${radiusMeters},${lat},${lon});`;
   }
 
-  const overpassQuery = `[out:json][timeout:10];(${filterClause});out center 25;`;
+  const overpassQuery = `[out:json][timeout:10];(${filterClause});out center 30;`;
 
   try {
     const controller = new AbortController();
@@ -113,18 +143,29 @@ export async function searchNearbyMapPois(params: {
           : 'Oficina de Motociclos';
 
       const name = rawName || fallbackName;
+      const street = [tags['addr:street'], tags['addr:housenumber']]
+        .filter(Boolean)
+        .join(' ');
+      const city = tags['addr:city'] || tags['addr:suburb'] || '';
+      const address = [street, city].filter(Boolean).join(', ') || undefined;
+      const openingHours = tags.opening_hours || undefined;
+      const fuelSummary = category === 'FUEL' ? buildFuelSummary(tags) : undefined;
+
       const dist = Math.round(haversineMeters(lat, lon, pLat, pLon));
-      const distLabel = dist < 1000 ? `${dist} m` : `${(dist / 1000).toFixed(1)} km`;
+      const distLabel = formatPoiDistance(dist);
 
       items.push({
         id: `poi_${category.toLowerCase()}_${el.id}`,
         name,
-        subtitle: brand && brand !== name ? `${brand} · ${distLabel}` : `A ${distLabel}`,
+        subtitle: address || (brand && brand !== name ? brand : `A ${distLabel}`),
         lat: pLat,
         lon: pLon,
         poiCategory: category,
         distanceMeters: dist,
         brandOrOperator: brand || undefined,
+        openingHours,
+        address,
+        fuelSummary,
       });
     }
 
@@ -141,10 +182,12 @@ export async function searchNearbyMapPois(params: {
       ? [
           { dLat: 0.0065, dLon: 0.0052, name: 'Posto Combustível · Eixo Principal', brand: 'Local' },
           { dLat: -0.0082, dLon: 0.0091, name: 'Posto Combustível · Acesso Sul', brand: 'Local' },
+          { dLat: 0.014, dLon: 0.018, name: 'Posto Combustível · Variante EN 390', brand: 'Local' },
         ]
       : category === 'PARKING'
       ? [
           { dLat: 0.0038, dLon: -0.0041, name: 'Parque Central · Motas', brand: 'Local' },
+          { dLat: -0.007, dLon: 0.006, name: 'Estacionamento Marginal', brand: 'Local' },
         ]
       : [
           { dLat: 0.0071, dLon: -0.0063, name: 'Oficina Motos · Proximidade', brand: 'Local' },
@@ -155,11 +198,10 @@ export async function searchNearbyMapPois(params: {
       const pLat = Number((lat + o.dLat).toFixed(6));
       const pLon = Number((lon + o.dLon).toFixed(6));
       const dist = Math.round(haversineMeters(lat, lon, pLat, pLon));
-      const distLabel = dist < 1000 ? `${dist} m` : `${(dist / 1000).toFixed(1)} km`;
       return {
         id: `poi_local_${category.toLowerCase()}_${idx}`,
         name: o.name,
-        subtitle: `${o.brand} · ${distLabel}`,
+        subtitle: `${o.brand} · ${formatPoiDistance(dist)}`,
         lat: pLat,
         lon: pLon,
         poiCategory: category,
