@@ -13,6 +13,7 @@ import { calculateAllRoutePreferences } from '../services/routing/routingService
 import { telemetryBus } from '../store/telemetryBus';
 import { MapQuickControls } from '../components/map/MapQuickControls';
 import { PoiPickerSheet } from '../components/planning/PoiPickerSheet';
+import { PoiMapPinsOverlay } from '../components/planning/PoiMapPinsOverlay';
 import {
   MapPoiCategory,
   MapPoiItem,
@@ -58,6 +59,11 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
   const [poiPickerCategory, setPoiPickerCategory] = useState<MapPoiCategory | null>(null);
   const [poiItems, setPoiItems] = useState<MapPoiItem[]>([]);
   const [isLoadingPois, setIsLoadingPois] = useState(false);
+  const [selectedPoiId, setSelectedPoiId] = useState<string | null>(null);
+  const [poiOrigin, setPoiOrigin] = useState<{ lat: number; lon: number }>({
+    lat: 37.7167,
+    lon: -8.7833,
+  });
   const [isPortraitSheetMinimized, setIsPortraitSheetMinimized] = useState(false);
 
   const [destination, setDestination] = useState('');
@@ -235,6 +241,8 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
       ? { lat: latest.lat, lon: latest.lon }
       : { lat: 37.7167, lon: -8.7833 };
 
+    setPoiOrigin(origin);
+    setSelectedPoiId(null);
     setPoiPickerCategory(category);
     setPoiItems([]);
     setIsLoadingPois(true);
@@ -428,13 +436,28 @@ export const RoutePlanningView: React.FC<RoutePlanningViewProps> = ({
       </div>
 
       {poiPickerCategory && (
-        <PoiPickerSheet
-          category={poiPickerCategory}
-          items={poiItems}
-          isLoading={isLoadingPois}
-          onSelectPoi={handleSelectPoiFromSheet}
-          onClose={() => setPoiPickerCategory(null)}
-        />
+        <>
+          <PoiMapPinsOverlay
+            category={poiPickerCategory}
+            origin={poiOrigin}
+            items={poiItems}
+            selectedPoiId={selectedPoiId}
+            onFocusPoi={(poi) => setSelectedPoiId(poi.id)}
+            onSelectPoi={handleSelectPoiFromSheet}
+          />
+          <PoiPickerSheet
+            category={poiPickerCategory}
+            items={poiItems}
+            selectedPoiId={selectedPoiId}
+            isLoading={isLoadingPois}
+            onFocusPoi={(poi) => setSelectedPoiId(poi.id)}
+            onSelectPoi={handleSelectPoiFromSheet}
+            onClose={() => {
+              setPoiPickerCategory(null);
+              setSelectedPoiId(null);
+            }}
+          />
+        </>
       )}
 
       {/* Controlos Superiores e Laterais do Mapa */}

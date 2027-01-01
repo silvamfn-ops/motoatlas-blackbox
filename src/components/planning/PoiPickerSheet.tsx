@@ -8,7 +8,9 @@ import {
 interface PoiPickerSheetProps {
   category: MapPoiCategory;
   items: MapPoiItem[];
+  selectedPoiId?: string | null;
   isLoading: boolean;
+  onFocusPoi?: (poi: MapPoiItem) => void;
   onSelectPoi: (poi: MapPoiItem) => void;
   onClose: () => void;
 }
@@ -18,7 +20,9 @@ type SortMode = 'DISTANCE' | 'BRAND';
 export const PoiPickerSheet: React.FC<PoiPickerSheetProps> = ({
   category,
   items,
+  selectedPoiId = null,
   isLoading,
+  onFocusPoi,
   onSelectPoi,
   onClose,
 }) => {
@@ -142,8 +146,14 @@ export const PoiPickerSheet: React.FC<PoiPickerSheetProps> = ({
               <button
                 key={poi.id}
                 type="button"
+                onMouseEnter={() => onFocusPoi?.(poi)}
+                onFocus={() => onFocusPoi?.(poi)}
                 onClick={() => onSelectPoi(poi)}
-                className="w-full text-left px-3 py-3 hover:bg-slate-800/55 active:bg-slate-800 transition-colors flex items-start justify-between gap-3"
+                className={`w-full text-left px-3 py-3 transition-colors flex items-start justify-between gap-3 ${
+                  selectedPoiId === poi.id
+                    ? 'bg-cyan-500/15 border-l-4 border-[#00E5FF]'
+                    : 'hover:bg-slate-800/55 active:bg-slate-800'
+                }`}
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2">
