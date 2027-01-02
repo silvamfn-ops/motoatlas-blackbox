@@ -1,7 +1,7 @@
 /**
  * MotoAtlas v4 — Pesquisa de Pontos de Interesse (POI) por proximidade
- * Baseado no serviço validado da v3 (Overpass API + fallback local)
- * com suporte a lista interativa de escolha para o utilizador.
+ * Consulta multi-mirror Overpass API + cache geográfica local (100% offline-safe),
+ * sem coordenadas sintéticas fictícias.
  */
 
 export type MapPoiCategory = 'FUEL' | 'PARKING' | 'MOTORCYCLE_SERVICE';
@@ -19,6 +19,29 @@ export interface MapPoiItem {
   address?: string;
   fuelSummary?: string;
 }
+
+const POI_CACHE_KEY = 'motoatlas_poi_cache_v4';
+const POI_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000; // 14 dias
+
+interface CachedPoiRecord {
+  id: string;
+  name: string;
+  subtitle: string;
+  lat: number;
+  lon: number;
+  poiCategory: MapPoiCategory;
+  brandOrOperator?: string;
+  openingHours?: string;
+  address?: string;
+  fuelSummary?: string;
+  cachedAt: number;
+}
+
+const OVERPASS_MIRRORS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
 
 function haversineMeters(
   lat1: number,
@@ -80,13 +103,149 @@ function buildFuelSummary(tags: Record<string, string>): string | undefined {
   return fuels.length > 0 ? fuels.join(' · ') : undefined;
 }
 
+function readCachedPois(): CachedPoiRecord[] {
+  try {
+    const raw = localStorage.getItem(POI_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CachedPoiRecord[];
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed.filter(
+      (item) =>
+        item &&
+        typeof item.lat === 'number' &&
+        typeof item.lon === 'number' &&
+        now - (item.cachedAt || 0) <= POI_CACHE_MAX_AGE_MS
+    );
+  } catch {
+    return [];
+  }
+}
+
+function savePoisToCache(items: MapPoiItem[]): void {
+  if (items.length === 0) return;
+  try {
+    const existing = readCachedPois();
+    const byId = new Map<string, CachedPoiRecord>();
+    for (const oldItem of existing) {
+      byId.set(oldItem.id, oldItem);
+    }
+    const now = Date.now();
+    for (const item of items) {
+      byId.set(item.id, {
+        id: item.id,
+        name: item.name,
+        subtitle: item.subtitle,
+        lat: item.lat,
+        lon: item.lon,
+        poiCategory: item.poiCategory,
+        brandOrOperator: item.brandOrOperator,
+        openingHours: item.openingHours,
+        address: item.address,
+        fuelSummary: item.fuelSummary,
+        cachedAt: now,
+      });
+    }
+    const trimmed = Array.from(byId.values())
+      .sort((a, b) => b.cachedAt - a.cachedAt)
+      .slice(0, 400);
+    localStorage.setItem(POI_CACHE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignorar quota excedida em Safari privado
+  }
+}
+
+function getCachedPoisNear(
+  category: MapPoiCategory,
+  lat: number,
+  lon: number,
+  radiusMeters: number
+): MapPoiItem[] {
+  const cached = readCachedPois();
+  const matches: MapPoiItem[] = [];
+  for (const c of cached) {
+    if (c.poiCategory !== category) continue;
+    const dist = Math.round(haversineMeters(lat, lon, c.lat, c.lon));
+    if (dist <= radiusMeters) {
+      matches.push({
+        id: c.id,
+        name: c.name,
+        subtitle: c.address || c.brandOrOperator || `A ${formatPoiDistance(dist)} (Offline)`,
+        lat: c.lat,
+        lon: c.lon,
+        poiCategory: c.poiCategory,
+        distanceMeters: dist,
+        brandOrOperator: c.brandOrOperator,
+        openingHours: c.openingHours,
+        address: c.address,
+        fuelSummary: c.fuelSummary,
+      });
+    }
+  }
+  matches.sort((a, b) => a.distanceMeters - b.distanceMeters);
+  return matches.slice(0, 20);
+}
+
+async function queryOverpassMirrors(
+  overpassQuery: string,
+  timeoutMs = 7000
+): Promise<{
+  elements?: Array<{
+    id: number;
+    lat?: number;
+    lon?: number;
+    center?: { lat: number; lon: number };
+    tags?: Record<string, string>;
+  }>;
+} | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+
+  for (const endpoint of OVERPASS_MIRRORS) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: `data=${encodeURIComponent(overpassQuery)}`,
+        signal: controller?.signal,
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        elements?: Array<{
+          id: number;
+          lat?: number;
+          lon?: number;
+          center?: { lat: number; lon: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+      if (Array.isArray(json.elements)) {
+        return json;
+      }
+    } catch {
+      // Tentar o próximo mirror
+    } finally {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    }
+  }
+
+  return null;
+}
+
 export async function searchNearbyMapPois(params: {
   category: MapPoiCategory;
   lat: number;
   lon: number;
   radiusMeters?: number;
 }): Promise<MapPoiItem[]> {
-  const { category, lat, lon, radiusMeters = 15000 } = params;
+  const { category, lat, lon, radiusMeters = 20000 } = params;
 
   let filterClause = `node["amenity"="fuel"](around:${radiusMeters},${lat},${lon});way["amenity"="fuel"](around:${radiusMeters},${lat},${lon});`;
   if (category === 'PARKING') {
@@ -95,37 +254,12 @@ export async function searchNearbyMapPois(params: {
     filterClause = `node["shop"="motorcycle"](around:${radiusMeters},${lat},${lon});way["shop"="motorcycle"](around:${radiusMeters},${lat},${lon});node["craft"="motorcycle_repair"](around:${radiusMeters},${lat},${lon});`;
   }
 
-  const overpassQuery = `[out:json][timeout:10];(${filterClause});out center 30;`;
+  const overpassQuery = `[out:json][timeout:10];(${filterClause});out center 35;`;
+  const data = await queryOverpassMirrors(overpassQuery, 7500);
 
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
-    const res = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-
-    const data = (await res.json()) as {
-      elements?: Array<{
-        id: number;
-        lat?: number;
-        lon?: number;
-        center?: { lat: number; lon: number };
-        tags?: Record<string, string>;
-      }>;
-    };
-
+  if (data && Array.isArray(data.elements)) {
     const items: MapPoiItem[] = [];
-    for (const el of data.elements ?? []) {
+    for (const el of data.elements) {
       const pLat = el.lat ?? el.center?.lat;
       const pLon = el.lon ?? el.center?.lon;
       if (typeof pLat !== 'number' || typeof pLon !== 'number') continue;
@@ -146,7 +280,7 @@ export async function searchNearbyMapPois(params: {
       const street = [tags['addr:street'], tags['addr:housenumber']]
         .filter(Boolean)
         .join(' ');
-      const city = tags['addr:city'] || tags['addr:suburb'] || '';
+      const city = tags['addr:city'] || tags['addr:village'] || tags['addr:town'] || tags['addr:suburb'] || '';
       const address = [street, city].filter(Boolean).join(', ') || undefined;
       const openingHours = tags.opening_hours || undefined;
       const fuelSummary = category === 'FUEL' ? buildFuelSummary(tags) : undefined;
@@ -171,45 +305,12 @@ export async function searchNearbyMapPois(params: {
 
     items.sort((a, b) => a.distanceMeters - b.distanceMeters);
     if (items.length > 0) {
+      savePoisToCache(items);
       return items.slice(0, 20);
     }
-  } catch {
-    // Fallback local de proximidade abaixo
   }
 
-  const offsets =
-    category === 'FUEL'
-      ? [
-          { dLat: 0.0065, dLon: 0.0052, name: 'Posto Combustível · Eixo Principal', brand: 'Local' },
-          { dLat: -0.0082, dLon: 0.0091, name: 'Posto Combustível · Acesso Sul', brand: 'Local' },
-          { dLat: 0.014, dLon: 0.018, name: 'Posto Combustível · Variante EN 390', brand: 'Local' },
-        ]
-      : category === 'PARKING'
-      ? [
-          { dLat: 0.0038, dLon: -0.0041, name: 'Parque Central · Motas', brand: 'Local' },
-          { dLat: -0.007, dLon: 0.006, name: 'Estacionamento Marginal', brand: 'Local' },
-        ]
-      : [
-          { dLat: 0.0071, dLon: -0.0063, name: 'Oficina Motos · Proximidade', brand: 'Local' },
-        ];
-
-  return offsets
-    .map((o, idx): MapPoiItem => {
-      const pLat = Number((lat + o.dLat).toFixed(6));
-      const pLon = Number((lon + o.dLon).toFixed(6));
-      const dist = Math.round(haversineMeters(lat, lon, pLat, pLon));
-      return {
-        id: `poi_local_${category.toLowerCase()}_${idx}`,
-        name: o.name,
-        subtitle: `${o.brand} · ${formatPoiDistance(dist)}`,
-        lat: pLat,
-        lon: pLon,
-        poiCategory: category,
-        distanceMeters: dist,
-        brandOrOperator: o.brand,
-      };
-    })
-    .sort((a, b) => a.distanceMeters - b.distanceMeters);
+  return getCachedPoisNear(category, lat, lon, radiusMeters);
 }
 
 export interface NamedPlaceSuggestion {

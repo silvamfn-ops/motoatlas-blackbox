@@ -136,8 +136,17 @@ export const PoiPickerSheet: React.FC<PoiPickerSheetProps> = ({
             A procurar opções na proximidade...
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="py-8 text-center text-sm font-bold text-slate-400">
-            Nenhum posto/local encontrado com estes filtros.
+          <div className="py-8 px-4 text-center space-y-1">
+            <div className="text-sm font-bold text-slate-300">
+              {items.length === 0
+                ? 'Sem dados reais disponíveis para esta zona.'
+                : 'Nenhum resultado corresponde aos filtros ativos.'}
+            </div>
+            {items.length === 0 && (
+              <div className="text-xs text-slate-400">
+                Verifica a ligação de dados ou aproxima o mapa de uma área já consultada.
+              </div>
+            )}
           </div>
         ) : (
           filteredItems.map((poi) => {
