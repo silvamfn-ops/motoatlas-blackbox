@@ -498,6 +498,9 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
                 <line x1="2" y1="12" x2="4" y2="12" />
                 <line x1="20" y1="12" x2="22" y2="12" />
               </svg>
+              <span>Mota</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
