@@ -1,3 +1,27 @@
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (response: {
+              access_token?: string;
+              expires_in?: number;
+              error?: string;
+              error_description?: string;
+            }) => void;
+          }) => { requestAccessToken: (overrideConfig?: { prompt?: string }) => void };
+        };
+      };
+    };
+  }
+}
+
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file openid email profile';
+
 import { localDatabase } from '../db/localDatabase';
 import { MotoAtlasBlackBoxLogV3 } from './rideOrchestrator';
 import { buildDriveLogTitle } from './driveLogNaming';
@@ -128,6 +152,52 @@ Content-Type: application/json
     }
     return syncedCount;
   }
+
+  public async signInWithGoogleIdentity(clientId: string): Promise<GoogleUserSession> {
+    const trimmedId = clientId.trim();
+    if (!trimmedId) {
+      throw new Error('OAuth 2.0 Client ID não configurado.');
+    }
+
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2?.initTokenClient) {
+      throw new Error('Google Identity Services indisponível (sem ligação ou bloqueado).');
+    }
+
+    const tokenData = await new Promise<{ accessToken: string; expiresInSec: number }>((resolve, reject) => {
+      const tokenClient = oauth2.initTokenClient({
+        client_id: trimmedId,
+        scope: DRIVE_SCOPE,
+        callback: (resp) => {
+          if (resp.error || !resp.access_token) {
+            reject(new Error(resp.error_description || resp.error || 'Autenticação Google cancelada.'));
+            return;
+          }
+          resolve({
+            accessToken: resp.access_token,
+            expiresInSec: typeof resp.expires_in === 'number' ? resp.expires_in : 3600,
+          });
+        },
+      });
+      tokenClient.requestAccessToken({ prompt: 'select_account' });
+    });
+
+    let email = 'conta.google@motoatlas.local';
+    try {
+      const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.accessToken}` },
+      });
+      if (infoRes.ok) {
+        const info = (await infoRes.json()) as { email?: string };
+        if (info.email) email = info.email;
+      }
+    } catch {
+      // Mantém email genérico se userinfo não responder
+    }
+
+    return this.signInWithToken(email, tokenData.accessToken, tokenData.expiresInSec);
+  }
 }
+
 
 export const googleDriveSyncService = new GoogleDriveSyncService();
