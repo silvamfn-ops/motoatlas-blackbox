@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import maplibregl, { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { PONTOS_NEGROS_PT } from '../../data/pontosNegrosPT';
-import { shouldProbeRoadFeatures } from '../../core/navigation/NavigationCameraController';
 import { telemetryBus } from '../../store/telemetryBus';
 import { rideStore, useRideStore } from '../../store/rideStore';
 import { ActiveRouteData, MapColorScheme, MapViewMode, RoutePreference } from '../../types/state';
@@ -915,8 +914,6 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
               ],
             },
           });
-          const bsVis = rideStore.getState().mapUi.showBlackspots === false ? 'none' : 'visible';
-          mapRef.current.setLayoutProperty('motoatlas-blackspots-halo', 'visibility', bsVis);
           mapRef.current.addLayer({
             id: 'motoatlas-blackspots-core',
             type: 'circle',
@@ -1020,18 +1017,18 @@ export const TacticalMapView: React.FC<TacticalMapViewProps> = ({
             frame.snappedLat || frame.lat,
           ]);
           const box: [maplibregl.PointLike, maplibregl.PointLike] = [
-            [anchorPt.x - 48, anchorPt.y - 48],
-            [anchorPt.x + 48, anchorPt.y + 48],
+            [anchorPt.x - 96, anchorPt.y - 96],
+            [anchorPt.x + 96, anchorPt.y + 96],
           ];
           const feats = mapRef.current.queryRenderedFeatures(box);
           const roadFeat = feats.find((ft) => {
             const p = ft.properties || {};
-            const n = p.name || p.name_pt || p.ref || p.street;
+            const n = p.name || p.name_pt || p.name_en || p.ref || p.street || p.road_name || p.title;
             return typeof n === 'string' && n.trim().length > 1;
           });
           if (roadFeat && roadFeat.properties) {
             const p = roadFeat.properties as Record<string, unknown>;
-            const foundName = String(p.name || p.name_pt || p.ref || p.street || '').trim();
+            const foundName = String(p.name || p.name_pt || p.name_en || p.ref || p.street || p.road_name || p.title || '').trim();
             const foundClass =
               typeof p.class === 'string'
                 ? p.class

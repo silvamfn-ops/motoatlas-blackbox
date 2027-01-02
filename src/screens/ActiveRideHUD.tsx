@@ -181,7 +181,7 @@ export const ActiveRideHUD: React.FC<ActiveRideHUDProps> = ({
       {/* Coluna do Cockpit Tático */}
       {!isOledSolMode && (
         <div
-          className={`relative z-10 h-full w-full sm:w-[340px] landscape:w-[315px] px-2.5 pt-14 pb-2 portrait:pt-[76px] portrait:pb-1.5 landscape:p-2 flex flex-col justify-between pointer-events-none ${
+          className={`relative z-10 h-full max-h-[100dvh] w-full sm:w-[340px] landscape:w-[315px] px-2.5 pt-14 pb-2 portrait:pt-[76px] portrait:pb-1.5 landscape:p-1.5 landscape:gap-1.5 overflow-y-auto flex flex-col justify-between pointer-events-none ${
             isLeft ? 'mr-auto' : 'ml-auto'
           }`}
         >

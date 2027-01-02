@@ -498,19 +498,29 @@ export const MapQuickControls: React.FC<MapQuickControlsProps> = ({
                 <line x1="2" y1="12" x2="4" y2="12" />
                 <line x1="20" y1="12" x2="22" y2="12" />
               </svg>
-              <span>Mota</span>
+            <button
+              type="button"
+              onClick={() => {
+                const current = rideStore.getState().mapUi.showBlackspots !== false;
+                rideStore.updateMapUi({ showBlackspots: !current });
+              }}
+              aria-label="Alternar pontos negros no mapa"
+              className="min-h-[48px] landscape:min-h-[42px] px-2.5 rounded-2xl bg-[#1E1418] hover:bg-[#2B1B21] border-2 border-amber-400/70 text-amber-300 font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+            >
+              <span>PN</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
+                  rideStore.getState().mapUi.showBlackspots !== false
+                    ? 'bg-amber-400 text-[#0A0E14]'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {rideStore.getState().mapUi.showBlackspots !== false ? 'ON' : 'OFF'}
+              </span>
             </button>
           </div>
         </div>
       )}
-    
-      <button
-        type="button"
-        onClick={() => rideStore.updateMapUi({ showBlackspots: rideStore.getState().mapUi.showBlackspots === false })}
-        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-black/75 text-amber-300 border border-white/15"
-      >
-        PN {rideStore.getState().mapUi.showBlackspots === false ? 'OFF' : 'ON'}
-      </button>
-</>
+    </>
   );
 };
